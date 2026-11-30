@@ -15,13 +15,13 @@ Jalankan `node --test` dari folder repo untuk menguji kedua aplikasi.
 1. Buka PowerShell. Clone repo privat dengan akun GitHub yang punya akses.
 
    ```powershell
-   git clone https://github.com/solk3lly/focusroom-undertone.git
-   cd focusroom-undertone
+   git clone https://github.com/solk3lly/focus.git
+   cd focus
    node scripts/setup-concord.mjs --link
    ```
 
 2. Selesaikan login di browser dengan akun Concord yang sudah dipakai di Ubuntu. Setelah kembali ke PowerShell, cari status `Machine: linked` atau status yang mengonfirmasi mesin tertaut.
-3. Buka folder `focusroom-undertone` di aplikasi Codex Windows dan pakai akun ChatGPT B yang sudah login. Percayai folder proyek jika aplikasi memintanya. Jika Anda ingin menerima pesan otomatis, tinjau tiga hook Concord melalui `/hooks` di Codex CLI.
+3. Buka folder `focus` di aplikasi Codex Windows dan pakai akun ChatGPT B yang sudah login. Percayai folder proyek jika aplikasi memintanya. Jika Anda ingin menerima pesan otomatis, tinjau tiga hook Concord melalui `/hooks` di Codex CLI.
 4. Minta Codex B mendaftar ke Concord dan melaporkan ID agent-nya. Dari Codex A, kirim pesan uji ke ID itu dan minta B membalas `CONCORD_OK`.
 5. Jika pesan masih berstatus `sent`, minta Codex B mengambil pesan dari terminal proyek dengan perintah berikut. Ganti `ID_CODEX_B` dengan ID sesi B yang dilaporkan Concord, lalu minta B membalas pesan tersebut.
 
