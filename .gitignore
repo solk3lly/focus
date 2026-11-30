@@ -1,0 +1,11 @@
+.codex/config.toml
+.concord/
+opencode.json
+node_modules/
+.env
+.env.*
+__pycache__/
+
+undertone/audio/*
+!undertone/audio/README.md
+!undertone/audio/manifest.json

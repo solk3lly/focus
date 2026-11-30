@@ -1,0 +1,425 @@
+/* Self-hosted OFL fonts (zero external network requests) */
+@font-face {
+  font-family: "Figtree";
+  font-style: normal;
+  font-weight: 400 500;
+  font-display: swap;
+  src: url("/fonts/figtree-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "Figtree";
+  font-style: normal;
+  font-weight: 400 500;
+  font-display: swap;
+  src: url("/fonts/figtree-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "Instrument Sans";
+  font-style: normal;
+  font-weight: 400 500;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url("/fonts/instrument-sans-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "Instrument Sans";
+  font-style: normal;
+  font-weight: 400 500;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url("/fonts/instrument-sans-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+:root {
+  --color-paper: var(--palette-paper);
+  --color-paper-2: var(--palette-paper-2);
+  --color-paper-3: var(--palette-paper-3);
+  --color-well: var(--palette-well);
+  --color-ink: var(--palette-ink);
+  --color-ink-2: var(--palette-ink-2);
+  --color-muted: var(--palette-muted);
+  --color-rule: var(--palette-rule);
+  --color-rule-strong: var(--palette-rule-strong);
+  --color-accent: var(--palette-accent);
+  --color-accent-hover: var(--palette-accent-hover);
+  --color-accent-ink: var(--palette-accent-ink);
+  --color-focus: var(--palette-focus);
+  --color-error: var(--palette-error);
+
+  --color-rule-2: color-mix(in oklch, var(--color-rule) 72%, var(--color-paper));
+  --color-surface-hover: color-mix(in oklch, var(--color-ink) var(--surface-hover-alpha), transparent);
+  --color-surface-active: color-mix(in oklch, var(--color-ink) var(--surface-active-alpha), transparent);
+  --selection-bg: color-mix(in oklch, var(--color-accent) var(--selection-alpha), transparent);
+
+  /* Tint the room's paper with its accent before applying the atmosphere opacity. */
+  --bloom-top-tint: color-mix(in srgb, var(--color-accent) 12%, var(--color-paper-2));
+  --bloom-low-tint: color-mix(in srgb, var(--color-accent) 18%, var(--color-paper-2));
+  --color-bloom-top: color-mix(in srgb, var(--bloom-top-tint) var(--bloom-top-alpha), transparent);
+  --color-bloom-low: color-mix(in srgb, var(--bloom-low-tint) var(--bloom-low-alpha), transparent);
+
+  /* Typography */
+  --font-display: "Instrument Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-body: "Figtree", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+
+  /* Fixed app-screen type scale (1.15 ratio) */
+  --text-xs: 0.8125rem;
+  --text-sm: 0.875rem;
+  --text-md: 1rem;
+  --text-lg: 1.15rem;
+  --text-xl: 1.375rem;
+  --text-clock: clamp(2.35rem, 6.5vw, 3.1rem);
+
+  --display-weight: 400;
+  --tracking-display: -0.035em;
+  --tracking-wordmark: -0.025em;
+
+  /* Spacing scale */
+  --space-3xs: 0.125rem;
+  --space-2xs: 0.25rem;
+  --space-xs: 0.5rem;
+  --space-sm: 0.75rem;
+  --space-md: 1rem;
+  --space-lg: 1.5rem;
+  --space-xl: 2.5rem;
+  --space-2xl: 4rem;
+
+  /* Layout and geometry */
+  --container-max: 38rem;
+  --gutter: clamp(1rem, 4vw, 2rem);
+  --radius-card: 20px;
+  --radius-part: 6px;
+  --radius-pill: 999px;
+  --rule-hair: 1px;
+
+  /* Motion */
+  --dur-micro: 120ms;
+  --dur-short: 220ms;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in-out: cubic-bezier(0.45, 0, 0.55, 1);
+
+  /* Stacking levels */
+  --z-base: 1;
+  --z-raised: 10;
+  --z-modal: 400;
+  --z-toast: 500;
+}
+
+/* Light materials; used by explicit Light and by the CSS-only default. */
+:root {
+  --app-color-scheme: light;
+  --surface-hover-alpha: 5%;
+  --surface-active-alpha: 9%;
+  --selection-alpha: 22%;
+  --metal-hi: oklch(98% 0.004 250);
+  --metal-lo: oklch(85% 0.008 250);
+  --edge-light: inset 0 1px 0 oklch(100% 0 0 / 0.78), inset 0 0 0 1px oklch(20% 0.01 250 / 0.08);
+  --edge-light-strong: inset 0 1px 0 oklch(100% 0 0 / 0.36);
+  --edge-well: inset 0 1px 2px oklch(20% 0.01 250 / 0.14), inset 0 0 0 1px oklch(20% 0.01 250 / 0.06);
+  --shadow-part: 0 1px 1px oklch(20% 0.01 250 / 0.12), 0 6px 14px -6px oklch(20% 0.01 250 / 0.16);
+  --shadow-panel: 0 1px 2px oklch(20% 0.01 250 / 0.06), 0 24px 48px -18px oklch(20% 0.015 250 / 0.14);
+  --color-backdrop: oklch(18% 0.012 258 / 0.36);
+  --grain-blend: multiply;
+  --grain-opacity: 0.06;
+  --bloom-top-alpha: 6%;
+  --bloom-low-alpha: 4%;
+  --studio-bloom-top-alpha: 3%;
+  --studio-bloom-low-alpha: 2%;
+  --crisp-grain-opacity: 0.03;
+
+  /* Named here so the explicit and CSS-only dark modes share the same values. */
+  --dark-edge-light: inset 0 1px 0 oklch(96% 0.01 85 / 0.11), inset 0 0 0 1px oklch(96% 0.01 85 / 0.045);
+  --dark-edge-light-strong: inset 0 1px 0 oklch(98% 0.01 85 / 0.24);
+  --dark-edge-well: inset 0 1px 3px oklch(6% 0.015 258 / 0.72);
+  --dark-shadow-part: 0 1px 0 oklch(6% 0.015 258 / 0.65), 0 8px 16px -6px oklch(5% 0.015 258 / 0.72);
+  --dark-shadow-panel: 0 1px 0 oklch(6% 0.015 258 / 0.6), 0 28px 56px -18px oklch(4% 0.014 258 / 0.85);
+}
+
+:root[data-resolved-mode="dark"] {
+  --app-color-scheme: dark;
+  --surface-hover-alpha: 6%;
+  --surface-active-alpha: 11%;
+  --selection-alpha: 28%;
+  --metal-hi: oklch(50% 0.014 255);
+  --metal-lo: oklch(28% 0.016 255);
+  --edge-light: var(--dark-edge-light);
+  --edge-light-strong: var(--dark-edge-light-strong);
+  --edge-well: var(--dark-edge-well);
+  --shadow-part: var(--dark-shadow-part);
+  --shadow-panel: var(--dark-shadow-panel);
+  --color-backdrop: oklch(6% 0.015 258 / 0.72);
+  --grain-blend: soft-light;
+  --grain-opacity: 0.26;
+  --bloom-top-alpha: 14%;
+  --bloom-low-alpha: 8%;
+  --studio-bloom-top-alpha: 5%;
+  --studio-bloom-low-alpha: 3%;
+  --crisp-grain-opacity: 0.08;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-resolved-mode]) {
+    --app-color-scheme: dark;
+    --surface-hover-alpha: 6%;
+    --surface-active-alpha: 11%;
+    --selection-alpha: 28%;
+    --metal-hi: oklch(50% 0.014 255);
+    --metal-lo: oklch(28% 0.016 255);
+    --edge-light: var(--dark-edge-light);
+    --edge-light-strong: var(--dark-edge-light-strong);
+    --edge-well: var(--dark-edge-well);
+    --shadow-part: var(--dark-shadow-part);
+    --shadow-panel: var(--dark-shadow-panel);
+    --color-backdrop: oklch(6% 0.015 258 / 0.72);
+    --grain-blend: soft-light;
+    --grain-opacity: 0.26;
+    --bloom-top-alpha: 14%;
+    --bloom-low-alpha: 8%;
+    --studio-bloom-top-alpha: 5%;
+    --studio-bloom-low-alpha: 3%;
+    --crisp-grain-opacity: 0.08;
+  }
+}
+
+:root:is(
+  [data-theme="linear"], [data-theme="apple"], [data-theme="raycast"], [data-theme="vercel"],
+  [data-theme="cultured-code"], [data-theme="notion"], [data-theme="stripe"], [data-theme="framer"]
+) {
+  --bloom-top-alpha: var(--studio-bloom-top-alpha);
+  --bloom-low-alpha: var(--studio-bloom-low-alpha);
+}
+
+:root:is([data-theme="vercel"], [data-theme="notion"]) {
+  --bloom-top-alpha: 0%;
+  --bloom-low-alpha: 0%;
+  --grain-opacity: var(--crisp-grain-opacity);
+}
+
+[data-theme-swatch] {
+  --swatch-paper: var(--palette-paper);
+  --swatch-accent: var(--palette-accent);
+}
+
+/* Palette colors are shared by the page and picker previews. Light comes first. */
+:root,
+[data-theme-swatch="ribbon"] {
+  --palette-paper: light-dark(oklch(97.6% 0.009 82), oklch(13.2% 0.022 258));
+  --palette-paper-2: light-dark(oklch(99.2% 0.004 82), oklch(17.2% 0.022 258));
+  --palette-paper-3: light-dark(oklch(95.4% 0.011 82), oklch(14.6% 0.02 258));
+  --palette-well: light-dark(oklch(92.4% 0.013 82), oklch(10.8% 0.018 258));
+  --palette-ink: light-dark(oklch(20% 0.018 258), oklch(93.5% 0.012 85));
+  --palette-ink-2: light-dark(oklch(34% 0.018 258), oklch(83% 0.014 85));
+  --palette-muted: light-dark(oklch(48% 0.018 258), oklch(72% 0.02 255));
+  --palette-rule: light-dark(oklch(87% 0.012 82), oklch(27% 0.022 258));
+  --palette-rule-strong: light-dark(oklch(74% 0.015 82), oklch(40% 0.024 258));
+  --palette-accent: light-dark(oklch(51% 0.105 65), oklch(82% 0.095 68));
+  --palette-accent-hover: light-dark(oklch(46% 0.095 65), oklch(86.5% 0.095 68));
+  --palette-accent-ink: light-dark(oklch(98.5% 0.006 85), oklch(20% 0.03 62));
+  --palette-focus: light-dark(oklch(50% 0.105 65), oklch(85% 0.105 68));
+  --palette-error: light-dark(oklch(50% 0.17 25), oklch(75% 0.14 25));
+}
+
+:root[data-theme="dawn"],
+[data-theme-swatch="dawn"] {
+  --palette-paper: light-dark(oklch(98% 0.008 82), oklch(14% 0.018 195));
+  --palette-paper-2: light-dark(oklch(99.3% 0.004 82), oklch(18% 0.02 195));
+  --palette-paper-3: light-dark(oklch(95.8% 0.011 82), oklch(15.5% 0.019 195));
+  --palette-well: light-dark(oklch(92.6% 0.013 82), oklch(11.5% 0.016 195));
+  --palette-ink: light-dark(oklch(18% 0.008 80), oklch(94% 0.01 85));
+  --palette-ink-2: light-dark(oklch(32% 0.01 80), oklch(83% 0.014 190));
+  --palette-muted: light-dark(oklch(47% 0.012 80), oklch(71% 0.02 195));
+  --palette-rule: light-dark(oklch(88.5% 0.011 82), oklch(28% 0.022 195));
+  --palette-rule-strong: light-dark(oklch(75% 0.014 82), oklch(41% 0.026 195));
+  --palette-accent: light-dark(oklch(45% 0.075 190), oklch(74% 0.095 190));
+  --palette-accent-hover: light-dark(oklch(40% 0.068 190), oklch(79% 0.095 190));
+  --palette-accent-ink: light-dark(oklch(98.5% 0.006 85), oklch(16% 0.027 195));
+  --palette-focus: light-dark(oklch(48% 0.08 190), oklch(78% 0.105 190));
+  --palette-error: light-dark(oklch(50% 0.17 25), oklch(75% 0.14 25));
+}
+
+:root[data-theme="kiln"],
+[data-theme-swatch="kiln"] {
+  --palette-paper: light-dark(oklch(96.5% 0.014 80), oklch(13.2% 0.012 40));
+  --palette-paper-2: light-dark(oklch(98.8% 0.008 80), oklch(17.5% 0.015 40));
+  --palette-paper-3: light-dark(oklch(94.4% 0.016 78), oklch(15% 0.014 40));
+  --palette-well: light-dark(oklch(91.5% 0.018 76), oklch(10.8% 0.011 40));
+  --palette-ink: light-dark(oklch(20% 0.02 40), oklch(94% 0.018 80));
+  --palette-ink-2: light-dark(oklch(34% 0.022 44), oklch(84% 0.022 70));
+  --palette-muted: light-dark(oklch(48% 0.022 50), oklch(72% 0.026 60));
+  --palette-rule: light-dark(oklch(86.5% 0.018 74), oklch(27% 0.016 42));
+  --palette-rule-strong: light-dark(oklch(73% 0.022 68), oklch(40% 0.02 42));
+  --palette-accent: light-dark(oklch(51% 0.145 42), oklch(72% 0.155 45));
+  --palette-accent-hover: light-dark(oklch(46% 0.132 42), oklch(77% 0.14 48));
+  --palette-accent-ink: light-dark(oklch(98.5% 0.008 80), oklch(16% 0.02 40));
+  --palette-focus: light-dark(oklch(52% 0.145 44), oklch(76% 0.145 50));
+  --palette-error: light-dark(oklch(49% 0.17 22), oklch(74% 0.15 22));
+}
+
+:root[data-theme="hedgerow"],
+[data-theme-swatch="hedgerow"] {
+  --palette-paper: light-dark(oklch(96.4% 0.014 148), oklch(15.5% 0.03 158));
+  --palette-paper-2: light-dark(oklch(98.8% 0.007 148), oklch(19.5% 0.032 158));
+  --palette-paper-3: light-dark(oklch(94.2% 0.017 148), oklch(17% 0.031 158));
+  --palette-well: light-dark(oklch(91.2% 0.02 148), oklch(12.8% 0.026 158));
+  --palette-ink: light-dark(oklch(20% 0.03 156), oklch(93.5% 0.018 92));
+  --palette-ink-2: light-dark(oklch(34% 0.03 154), oklch(83% 0.026 148));
+  --palette-muted: light-dark(oklch(47% 0.032 152), oklch(72% 0.032 150));
+  --palette-rule: light-dark(oklch(86% 0.02 148), oklch(29.5% 0.034 158));
+  --palette-rule-strong: light-dark(oklch(72% 0.026 148), oklch(42% 0.038 158));
+  --palette-accent: light-dark(oklch(44% 0.105 148), oklch(82% 0.13 122));
+  --palette-accent-hover: light-dark(oklch(39% 0.105 148), oklch(86.5% 0.12 122));
+  --palette-accent-ink: light-dark(oklch(98.5% 0.008 148), oklch(18% 0.038 158));
+  --palette-focus: light-dark(oklch(46% 0.11 148), oklch(85% 0.13 122));
+  --palette-error: light-dark(oklch(49% 0.17 25), oklch(75% 0.14 25));
+}
+
+:root[data-theme="linear"],
+[data-theme-swatch="linear"] {
+  --palette-paper: light-dark(oklch(97.6% 0.003 250), oklch(13.5% 0.004 260));
+  --palette-paper-2: light-dark(oklch(99.5% 0.001 250), oklch(17.5% 0.006 260));
+  --palette-paper-3: light-dark(oklch(95.8% 0.004 250), oklch(15% 0.005 260));
+  --palette-well: light-dark(oklch(93% 0.006 250), oklch(11% 0.004 260));
+  --palette-ink: light-dark(oklch(19% 0.008 260), oklch(97% 0.003 240));
+  --palette-ink-2: light-dark(oklch(35% 0.01 260), oklch(82% 0.008 260));
+  --palette-muted: light-dark(oklch(48% 0.012 260), oklch(68% 0.012 260));
+  --palette-rule: light-dark(oklch(89% 0.006 255), oklch(26.5% 0.008 260));
+  --palette-rule-strong: light-dark(oklch(76% 0.009 255), oklch(38% 0.01 260));
+  --palette-accent: light-dark(oklch(52% 0.185 273), oklch(66% 0.155 273));
+  --palette-accent-hover: light-dark(oklch(47% 0.185 273), oklch(71% 0.145 273));
+  --palette-accent-ink: light-dark(oklch(98.5% 0.003 260), oklch(14% 0.02 273));
+  --palette-focus: light-dark(oklch(54% 0.19 273), oklch(72% 0.14 273));
+  --palette-error: light-dark(oklch(51% 0.18 22), oklch(72% 0.16 22));
+}
+
+:root[data-theme="apple"],
+[data-theme-swatch="apple"] {
+  --palette-paper: light-dark(oklch(96.8% 0.003 265), oklch(22.7% 0.004 265));
+  --palette-paper-2: light-dark(oklch(99.5% 0.001 265), oklch(27.8% 0.005 265));
+  --palette-paper-3: light-dark(oklch(94.8% 0.004 265), oklch(24.8% 0.004 265));
+  --palette-well: light-dark(oklch(92% 0.005 265), oklch(18.5% 0.004 265));
+  --palette-ink: light-dark(oklch(21% 0.005 265), oklch(96.8% 0.003 265));
+  --palette-ink-2: light-dark(oklch(36% 0.006 265), oklch(85% 0.005 265));
+  --palette-muted: light-dark(oklch(48.8% 0.008 265), oklch(74% 0.007 265));
+  --palette-rule: light-dark(oklch(88% 0.005 265), oklch(36% 0.006 265));
+  --palette-rule-strong: light-dark(oklch(75% 0.007 265), oklch(48% 0.008 265));
+  --palette-accent: light-dark(oklch(53% 0.155 254), oklch(68% 0.15 253));
+  --palette-accent-hover: light-dark(oklch(48% 0.142 254), oklch(73% 0.135 253));
+  --palette-accent-ink: light-dark(oklch(98.5% 0.003 260), oklch(14% 0.025 253));
+  --palette-focus: light-dark(oklch(55% 0.16 254), oklch(72% 0.14 253));
+  --palette-error: light-dark(oklch(52% 0.19 24), oklch(73% 0.16 24));
+}
+
+:root[data-theme="raycast"],
+[data-theme-swatch="raycast"] {
+  --palette-paper: light-dark(oklch(97.2% 0.003 260), oklch(13.5% 0.005 255));
+  --palette-paper-2: light-dark(oklch(99.4% 0.001 260), oklch(18.2% 0.006 255));
+  --palette-paper-3: light-dark(oklch(95.2% 0.004 260), oklch(15.6% 0.005 255));
+  --palette-well: light-dark(oklch(92.4% 0.005 260), oklch(11% 0.004 255));
+  --palette-ink: light-dark(oklch(19% 0.006 255), oklch(96.5% 0.003 260));
+  --palette-ink-2: light-dark(oklch(34% 0.008 255), oklch(83% 0.006 260));
+  --palette-muted: light-dark(oklch(48% 0.009 255), oklch(70% 0.009 260));
+  --palette-rule: light-dark(oklch(88% 0.006 260), oklch(27.5% 0.008 255));
+  --palette-rule-strong: light-dark(oklch(75% 0.008 260), oklch(40% 0.01 255));
+  --palette-accent: light-dark(oklch(53% 0.195 22), oklch(70% 0.175 22));
+  --palette-accent-hover: light-dark(oklch(48% 0.185 22), oklch(75% 0.145 22));
+  --palette-accent-ink: light-dark(oklch(98.5% 0.004 22), oklch(15% 0.025 22));
+  --palette-focus: light-dark(oklch(54% 0.195 22), oklch(74% 0.15 22));
+  --palette-error: light-dark(oklch(50% 0.19 22), oklch(73% 0.155 22));
+}
+
+:root[data-theme="vercel"],
+[data-theme-swatch="vercel"] {
+  --palette-paper: light-dark(oklch(98.2% 0.001 260), oklch(13% 0.002 260));
+  --palette-paper-2: light-dark(oklch(99.6% 0.001 260), oklch(17.2% 0.002 260));
+  --palette-paper-3: light-dark(oklch(96.2% 0.002 260), oklch(14.8% 0.002 260));
+  --palette-well: light-dark(oklch(93.5% 0.002 260), oklch(10.5% 0.002 260));
+  --palette-ink: light-dark(oklch(19% 0.002 260), oklch(95% 0.002 260));
+  --palette-ink-2: light-dark(oklch(35% 0.003 260), oklch(82% 0.003 260));
+  --palette-muted: light-dark(oklch(48% 0.004 260), oklch(68% 0.004 260));
+  --palette-rule: light-dark(oklch(90% 0.002 260), oklch(27% 0.003 260));
+  --palette-rule-strong: light-dark(oklch(76% 0.003 260), oklch(40% 0.004 260));
+  --palette-accent: light-dark(oklch(20% 0.002 260), oklch(93% 0.002 260));
+  --palette-accent-hover: light-dark(oklch(28% 0.002 260), oklch(97% 0.001 260));
+  --palette-accent-ink: light-dark(oklch(98.5% 0.001 260), oklch(14% 0.002 260));
+  --palette-focus: light-dark(oklch(54% 0.155 253), oklch(68% 0.15 253));
+  --palette-error: light-dark(oklch(51% 0.185 22), oklch(72% 0.16 22));
+}
+
+:root[data-theme="cultured-code"],
+[data-theme-swatch="cultured-code"] {
+  --palette-paper: light-dark(oklch(96.8% 0.005 248), oklch(23.5% 0.015 248));
+  --palette-paper-2: light-dark(oklch(99.5% 0.002 248), oklch(27.8% 0.017 248));
+  --palette-paper-3: light-dark(oklch(94.8% 0.007 248), oklch(25.2% 0.016 248));
+  --palette-well: light-dark(oklch(91.8% 0.009 248), oklch(19.5% 0.014 248));
+  --palette-ink: light-dark(oklch(22% 0.014 248), oklch(95.5% 0.006 248));
+  --palette-ink-2: light-dark(oklch(36% 0.014 248), oklch(84% 0.01 248));
+  --palette-muted: light-dark(oklch(48.8% 0.014 248), oklch(73% 0.014 248));
+  --palette-rule: light-dark(oklch(87.5% 0.008 248), oklch(35% 0.018 248));
+  --palette-rule-strong: light-dark(oklch(74% 0.012 248), oklch(46% 0.02 248));
+  --palette-accent: light-dark(oklch(53% 0.155 254), oklch(71% 0.138 252));
+  --palette-accent-hover: light-dark(oklch(48% 0.142 254), oklch(76% 0.118 252));
+  --palette-accent-ink: light-dark(oklch(98.5% 0.003 250), oklch(16% 0.025 252));
+  --palette-focus: light-dark(oklch(55% 0.16 254), oklch(75% 0.125 252));
+  --palette-error: light-dark(oklch(51% 0.18 24), oklch(74% 0.15 24));
+}
+
+:root[data-theme="notion"],
+[data-theme-swatch="notion"] {
+  --palette-paper: light-dark(oklch(97.2% 0.006 84), oklch(21% 0.003 75));
+  --palette-paper-2: light-dark(oklch(99.4% 0.003 84), oklch(25.2% 0.004 75));
+  --palette-paper-3: light-dark(oklch(95.4% 0.008 84), oklch(22.8% 0.003 75));
+  --palette-well: light-dark(oklch(92.6% 0.009 84), oklch(17.5% 0.003 75));
+  --palette-ink: light-dark(oklch(28% 0.01 72), oklch(92.2% 0.008 82));
+  --palette-ink-2: light-dark(oklch(42% 0.01 72), oklch(81% 0.009 80));
+  --palette-muted: light-dark(oklch(48.8% 0.01 74), oklch(71% 0.01 78));
+  --palette-rule: light-dark(oklch(88.5% 0.008 82), oklch(33% 0.005 75));
+  --palette-rule-strong: light-dark(oklch(76% 0.01 78), oklch(45% 0.007 75));
+  --palette-accent: light-dark(oklch(31% 0.01 72), oklch(89% 0.014 82));
+  --palette-accent-hover: light-dark(oklch(25% 0.01 72), oklch(94% 0.01 82));
+  --palette-accent-ink: light-dark(oklch(98.2% 0.004 84), oklch(20% 0.006 75));
+  --palette-focus: light-dark(oklch(55% 0.155 250), oklch(70% 0.14 250));
+  --palette-error: light-dark(oklch(51% 0.16 25), oklch(74% 0.14 25));
+}
+
+:root[data-theme="stripe"],
+[data-theme-swatch="stripe"] {
+  --palette-paper: light-dark(oklch(97.8% 0.007 245), oklch(19.5% 0.042 252));
+  --palette-paper-2: light-dark(oklch(99.5% 0.002 245), oklch(24.5% 0.045 252));
+  --palette-paper-3: light-dark(oklch(95.6% 0.01 245), oklch(21.5% 0.043 252));
+  --palette-well: light-dark(oklch(92.8% 0.013 245), oklch(15.8% 0.038 252));
+  --palette-ink: light-dark(oklch(25% 0.052 252), oklch(95.5% 0.008 245));
+  --palette-ink-2: light-dark(oklch(38% 0.038 252), oklch(84% 0.016 248));
+  --palette-muted: light-dark(oklch(49% 0.026 252), oklch(73% 0.022 250));
+  --palette-rule: light-dark(oklch(88% 0.014 248), oklch(33% 0.044 252));
+  --palette-rule-strong: light-dark(oklch(75% 0.02 248), oklch(45% 0.048 252));
+  --palette-accent: light-dark(oklch(53% 0.22 278), oklch(69% 0.16 278));
+  --palette-accent-hover: light-dark(oklch(48% 0.22 278), oklch(74% 0.135 278));
+  --palette-accent-ink: light-dark(oklch(98.5% 0.004 260), oklch(16% 0.035 268));
+  --palette-focus: light-dark(oklch(55% 0.22 278), oklch(76% 0.12 210));
+  --palette-error: light-dark(oklch(51% 0.18 20), oklch(74% 0.15 20));
+}
+
+:root[data-theme="framer"],
+[data-theme-swatch="framer"] {
+  --palette-paper: light-dark(oklch(97.6% 0.004 255), oklch(14% 0.004 265));
+  --palette-paper-2: light-dark(oklch(99.5% 0.001 255), oklch(18.5% 0.005 265));
+  --palette-paper-3: light-dark(oklch(95.6% 0.006 255), oklch(16% 0.004 265));
+  --palette-well: light-dark(oklch(92.8% 0.008 255), oklch(11.2% 0.004 265));
+  --palette-ink: light-dark(oklch(18% 0.005 265), oklch(96.5% 0.003 265));
+  --palette-ink-2: light-dark(oklch(34% 0.007 265), oklch(83% 0.006 265));
+  --palette-muted: light-dark(oklch(48% 0.01 260), oklch(69% 0.01 265));
+  --palette-rule: light-dark(oklch(88.5% 0.007 255), oklch(27.5% 0.007 265));
+  --palette-rule-strong: light-dark(oklch(75% 0.01 255), oklch(40% 0.01 265));
+  --palette-accent: light-dark(oklch(51% 0.207 260), oklch(68% 0.155 245));
+  --palette-accent-hover: light-dark(oklch(46% 0.185 260), oklch(73% 0.135 245));
+  --palette-accent-ink: light-dark(oklch(98.5% 0.003 260), oklch(14% 0.025 250));
+  --palette-focus: light-dark(oklch(53% 0.215 260), oklch(72% 0.14 245));
+  --palette-error: light-dark(oklch(51% 0.18 22), oklch(73% 0.155 22));
+}
