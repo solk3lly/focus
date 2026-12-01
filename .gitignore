@@ -1,5 +1,4 @@
 .codex/config.toml
-.concord/
 opencode.json
 node_modules/
 .env
