@@ -4,7 +4,15 @@ node_modules/
 .env
 .env.*
 __pycache__/
+.focus/
 
 undertone/audio/*
 !undertone/audio/README.md
 !undertone/audio/manifest.json
+
+audio/*
+!audio/README.md
+!audio/manifest.json
+
+# Local multi-agent coordination log
+COLLABORATION.md

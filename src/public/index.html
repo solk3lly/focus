@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Focus tracks study time by subject, logs sessions on a calendar, and plays curated background audio.">
+  <meta name="theme-color" content="#f5f4ee" data-theme-color>
+  <title>Focus, Timer</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <script src="/theme-boot.js"></script>
+  <link rel="stylesheet" href="/styles/tokens.css">
+  <link rel="stylesheet" href="/styles/focus.css">
+</head>
+<body>
+  <a class="skip-link" href="#content" data-action="skip">Skip to content</a>
+  <div class="workspace">
+    <aside class="sidebar" aria-label="Workspace navigation">
+      <a class="brand" href="#timer">
+        <span class="brand-mark"><svg class="icon" aria-hidden="true" focusable="false"><use href="/icons.svg#focus-mark"></use></svg></span>
+        <span>Focus</span>
+      </a>
+      <nav class="navigation" aria-label="Primary">
+        <a href="#timer" data-view="timer"><svg class="icon" aria-hidden="true" focusable="false"><use href="/icons.svg#timer"></use></svg><span>Timer</span></a>
+        <a href="#studio" data-view="studio"><svg class="icon" aria-hidden="true" focusable="false"><use href="/icons.svg#headphones"></use></svg><span>Studio</span></a>
+        <a href="#calendar" data-view="calendar"><svg class="icon" aria-hidden="true" focusable="false"><use href="/icons.svg#calendar"></use></svg><span>Calendar</span></a>
+        <a href="#stats" data-view="stats"><svg class="icon" aria-hidden="true" focusable="false"><use href="/icons.svg#chart-no-axes-column"></use></svg><span>Stats</span></a>
+        <a href="#progress" data-view="progress"><svg class="icon" aria-hidden="true" focusable="false"><use href="/icons.svg#trending-up"></use></svg><span>Progress</span></a>
+      </nav>
+      <div class="sidebar-bottom">
+        <button class="help-link" type="button" data-action="about">
+          <svg class="icon" aria-hidden="true" focusable="false"><use href="/icons.svg#book-open"></use></svg>
+          <span>Import guide</span>
+        </button>
+      </div>
+    </aside>
+    <div class="work-area">
+      <header class="topbar">
+        <div class="topbar-title">
+          <span class="brand-mark mobile-mark"><svg class="icon" aria-hidden="true" focusable="false"><use href="/icons.svg#focus-mark"></use></svg></span>
+          <span class="topbar-section" id="topbar-section">Timer</span>
+        </div>
+        <div class="topbar-actions">
+          <div class="now-playing" data-now-playing data-playing="false" hidden>
+            <a class="now-playing-link" href="#studio">
+              <svg class="icon" aria-hidden="true" focusable="false"><use href="/icons.svg#headphones"></use></svg>
+              <span data-now-playing-label>Studio audio</span>
+            </a>
+            <button class="icon-button" type="button" data-action="audio-toggle" data-now-playing-toggle aria-label="Play audio" data-tooltip="Play or pause audio" data-shortcut-key="P" aria-keyshortcuts="p">
+              <svg class="icon" aria-hidden="true" focusable="false"><use href="/icons.svg#play"></use></svg>
+            </button>
+          </div>
+          <span id="data-source" class="source-badge">Loading study data</span>
+          <button class="button button-light button-sm" type="button" data-action="owner" hidden>Owner access</button>
+          <button class="icon-button" type="button" data-action="theme" aria-label="Appearance and metrics" data-tooltip="Appearance and metrics" aria-haspopup="dialog">
+            <svg class="icon" aria-hidden="true" focusable="false"><use href="/icons.svg#sliders"></use></svg>
+          </button>
+          <button class="icon-button" type="button" data-action="shortcuts-open" aria-label="Keyboard shortcuts" data-tooltip="Keyboard shortcuts" data-shortcut-key="?" aria-keyshortcuts="?" aria-haspopup="dialog">
+            <svg class="icon" aria-hidden="true" focusable="false"><use href="/icons.svg#keyboard"></use></svg>
+          </button>
+          <button class="icon-button" type="button" data-action="refresh" aria-label="Refresh data" data-tooltip="Refresh data">
+            <svg class="icon" aria-hidden="true" focusable="false"><use href="/icons.svg#refresh-cw"></use></svg>
+          </button>
+        </div>
+      </header>
+      <p class="notice" id="notice" role="status" aria-live="polite"></p>
+      <main id="content" class="content" tabindex="-1"></main>
+      <p id="announcement" class="sr-only" aria-live="polite"></p>
+    </div>
+  </div>
+  <dialog id="detail" class="dialog" aria-labelledby="detail-title">
+    <div class="dialog-header">
+      <h2 id="detail-title">Details</h2>
+      <button class="icon-button" type="button" data-action="close" aria-label="Close dialog">
+        <svg class="icon" aria-hidden="true" focusable="false"><use href="/icons.svg#x"></use></svg>
+      </button>
+    </div>
+    <div id="detail-body"></div>
+  </dialog>
+  <dialog id="shortcuts-dialog" class="dialog" aria-labelledby="shortcuts-title">
+    <div class="dialog-header">
+      <h2 id="shortcuts-title">Keyboard shortcuts</h2>
+      <button class="icon-button" type="button" data-action="close" aria-label="Close keyboard shortcuts">
+        <svg class="icon" aria-hidden="true" focusable="false"><use href="/icons.svg#x"></use></svg>
+      </button>
+    </div>
+    <div class="editor-form">
+      <label class="switch">
+        <input class="switch__input" type="checkbox" data-control="shortcuts-enabled" data-shortcuts-enabled checked>
+        <span class="switch__track" aria-hidden="true"></span>
+        <span>Enable single-key shortcuts</span>
+      </label>
+      <div class="shortcut-list" data-shortcut-list data-disabled="false">
+        <div class="shortcut-row"><span>Play or pause audio</span><kbd class="keycap">P</kbd></div>
+        <div class="shortcut-row"><span>Mute or unmute audio</span><kbd class="keycap">M</kbd></div>
+        <div class="shortcut-row"><span>Step volume by 5 percent</span><kbd class="keycap">- / = / +</kbd></div>
+        <div class="shortcut-row"><span>Step volume by 1 percent</span><kbd class="keycap">[ / ]</kbd></div>
+        <div class="shortcut-row"><span>Select audio source</span><kbd class="keycap">1 to 5</kbd></div>
+        <div class="shortcut-row"><span>Start or pause study timer</span><kbd class="keycap">S</kbd></div>
+        <div class="shortcut-row"><span>Toggle audio-only Zen mode in Studio</span><kbd class="keycap">Z</kbd></div>
+        <div class="shortcut-row"><span>Focus session intention in Studio</span><kbd class="keycap">I</kbd></div>
+        <div class="shortcut-row"><span>Open or close keyboard shortcuts</span><kbd class="keycap">?</kbd></div>
+        <div class="shortcut-row" data-always-available="true"><span>Close dialog or blur intention</span><kbd class="keycap">Esc</kbd></div>
+      </div>
+    </div>
+  </dialog>
+  <div id="control-tooltip" class="control-tooltip" role="tooltip" hidden>
+    <span data-tooltip-text></span>
+    <kbd class="keycap" data-tooltip-key hidden></kbd>
+  </div>
+  <script type="module" src="/app.mjs"></script>
+</body>
+</html>

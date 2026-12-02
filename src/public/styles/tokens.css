@@ -1,0 +1,219 @@
+/* Focus design tokens: self-hosted WOFF2 fonts, WCAG-verified palettes, concentric radii, and motion curves. */
+
+@font-face {
+  font-family: "Instrument Sans";
+  font-style: normal;
+  font-weight: 400 700;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url("/fonts/instrument-sans-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "Instrument Sans";
+  font-style: normal;
+  font-weight: 400 700;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url("/fonts/instrument-sans-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "Instrument Sans Fallback";
+  src: local("Arial"), local("Helvetica Neue"), local("Liberation Sans");
+  size-adjust: 97%;
+  ascent-override: 96%;
+  descent-override: 24%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: "Figtree";
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("/fonts/figtree-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "Figtree";
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("/fonts/figtree-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "Figtree Fallback";
+  src: local("Arial"), local("Helvetica Neue"), local("Liberation Sans");
+  size-adjust: 99%;
+  ascent-override: 95%;
+  descent-override: 24%;
+  line-gap-override: 0%;
+}
+
+:root {
+  color-scheme: light;
+
+  /* Typography */
+  --font-display: "Instrument Sans", "Instrument Sans Fallback", ui-sans-serif, system-ui, sans-serif;
+  --font-body: "Figtree", "Figtree Fallback", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+
+  /* Light mode: Archival Paper (90-95% neutral canvas and panels) */
+  --canvas: #f5f4ee;
+  --panel: #fcfcf8;
+  --raised: #ffffff;
+  --chrome: #ecebe2;
+  --ink: #19201d;
+  --muted: #4f5954;
+  --line: #dadcd3;
+  --control-line: #c2c7bc;
+  --overlay: rgb(18 25 21 / 0.56);
+
+  /* Default accent: Botanical Spruce (hue ~155 deg, zero violet chrome) */
+  --accent: #1f5c3e;
+  --accent-hover: #174931;
+  --accent-tint: #e3efe6;
+  --accent-bar: #8eb89c;
+  --accent-ink: #fcfcf8;
+
+  /* Semantic feedback */
+  --danger: #a12634;
+  --danger-tint: #fcecee;
+  --success: #1f5c3e;
+  --success-tint: #e3efe6;
+  --caution: #77520f;
+  --caution-tint: #f8eed6;
+
+  /* Studio acoustic stage and timer console (Focus-native instrument layer) */
+  --stage: #17231d;
+  --stage-lift: #23352c;
+  --stage-rule: #34473d;
+  --stage-edge: #53685d;
+  --stage-wash: #2c3f35;
+  --stage-ink: #f3f1e4;
+  --stage-muted: #b9c8be;
+  --stage-key: #d9e8b8;
+  --stage-key-hover: #ebf3d4;
+  --stage-warm: #efd6a0;
+  --flip-seam: rgb(10 16 13 / 0.42);
+
+  /* Dedicated pure-black OLED clock face inside Studio */
+  --oled: #060606;
+  --oled-ink: #e4e4e7;
+  --oled-muted: #a1a1aa;
+
+  /* Subject data colors (distinct from UI chrome; keeps legacy keys intact for saved GitHub snapshots) */
+  --subj-biru: #2c74aa;
+  --subj-hijau: #357c53;
+  --subj-jingga: #b95f28;
+  --subj-merah: #b84252;
+  --subj-teal: #287a78;
+  --subj-kuning: #966f14;
+  --subj-merah-muda: #ab477e;
+  --subj-ungu: #6f6199;
+
+  /* Concentric geometry (inner = outer - inset) */
+  --r-panel: 16px;
+  --r-inset: 8px;
+  --r-control: 8px;
+  --r-pill: 999px;
+
+  /* Layout and rhythm */
+  --gutter: clamp(16px, 3vw, 40px);
+  --space: clamp(16px, 2vw, 24px);
+  --measure: 1320px;
+  --rail-width: 212px;
+  --topbar-height: 64px;
+
+  /* Quiet two-layer shadow reserved for elevated dialogs and popovers */
+  --shadow-float: 0 2px 6px rgb(16 24 20 / 0.08), 0 16px 36px rgb(16 24 20 / 0.14);
+
+  /* Frequency-calibrated motion */
+  --m-press: 90ms;
+  --m-out: 120ms;
+  --m-in: 150ms;
+  --m-panel: 220ms;
+  --ease-ui: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-settle: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+:root[data-resolved-mode="dark"] {
+  color-scheme: dark;
+
+  /* Dark mode: 3-tier Slate Study container ramp (canvas -> panel -> raised) */
+  --canvas: #131715;
+  --chrome: #0f1311;
+  --panel: #1c221f;
+  --raised: #252c28;
+  --ink: #ecebe3;
+  --muted: #a7b3ab;
+  --line: #2f3833;
+  --control-line: #445149;
+  --overlay: rgb(5 8 6 / 0.72);
+
+  /* Recalibrated dark Spruce accent */
+  --accent: #91d1aa;
+  --accent-hover: #a7dec0;
+  --accent-tint: #243b2e;
+  --accent-bar: #68a883;
+  --accent-ink: #0e2217;
+
+  /* Recalibrated dark semantic feedback */
+  --danger: #f7a6ae;
+  --danger-tint: #49272d;
+  --success: #91d1aa;
+  --success-tint: #243b2e;
+  --caution: #f2cf83;
+  --caution-tint: #3f3523;
+
+  --stage: #111b16;
+  --stage-lift: #1d2d25;
+  --shadow-float: 0 2px 8px rgb(0 0 0 / 0.36), 0 20px 44px rgb(0 0 0 / 0.52);
+}
+
+/* Optional non-violet accents: Cobalt (hue ~242 deg) and Ochre (hue ~58 deg) */
+:root[data-accent="cobalt"] {
+  --accent: #1f5382;
+  --accent-hover: #174066;
+  --accent-tint: #e4effa;
+  --accent-bar: #91b8db;
+  --accent-ink: #fcfcf8;
+}
+
+:root[data-resolved-mode="dark"][data-accent="cobalt"] {
+  --accent: #96c7f2;
+  --accent-hover: #aed4f5;
+  --accent-tint: #20364a;
+  --accent-bar: #6d9ec9;
+  --accent-ink: #0f2336;
+}
+
+:root[data-accent="ochre"] {
+  --accent: #8a4814;
+  --accent-hover: #6e380e;
+  --accent-tint: #faece0;
+  --accent-bar: #d9a477;
+  --accent-ink: #fcfcf8;
+}
+
+:root[data-resolved-mode="dark"][data-accent="ochre"] {
+  --accent: #f0b67d;
+  --accent-hover: #f5c697;
+  --accent-tint: #422a17;
+  --accent-bar: #c98f59;
+  --accent-ink: #2c1908;
+}
+
+/* Pause transitions for two frames during theme snap so icons, borders, and panels switch in sync. */
+.theme-switching,
+.theme-switching *,
+.theme-switching *::before,
+.theme-switching *::after {
+  transition: none !important;
+}
