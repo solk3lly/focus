@@ -1,4 +1,8 @@
-import {normalizeSnapshot, shiftDay, subtests, todayKey} from "./data.mjs";
+import {
+  DEFAULT_TIMEZONE, STUDY_DAY_START_HOUR, dateRange, daysInMonthOf, getActiveTimeZone,
+  isValidTimeZone, localDateTimeToUtc, localHourOf, normalizeSnapshot, shiftDay, shiftMonth,
+  subtests, timeZoneOffsetMs, todayKey,
+} from "./data.mjs";
 
 export const subjectColors = ["ungu", "biru", "hijau", "jingga", "merah", "teal", "kuning", "merah-muda"];
 export const subjectColorLabels = {
@@ -11,7 +15,7 @@ const dayLength = 24 * hour;
 const requiredArrays = ["subjects", "practice", "sessions", "studyDays", "practiceVolume", "evidence"];
 const optionalArrays = ["breaks", "tasks", "ddays", "dayOffs", "syllabus", "seasons"];
 
-export const defaultSettings = () => ({dailyGoalMinutes: 240, streakMinMinutes: 60});
+export const defaultSettings = () => ({dailyGoalMinutes: 240, streakMinMinutes: 60, timeZone: DEFAULT_TIMEZONE});
 
 export function emptyState() {
   return {
@@ -35,12 +39,18 @@ export function subjectKey(value) {
 
 export const findSubject = (data, id) => data.subjects.find(subject => subject.id === id);
 export const displaySubject = (data, id, fallback) => findSubject(data, id)?.name ?? fallback ?? "No subject";
-export const studyDay = (time = Date.now()) => todayKey(new Date(time - 5 * hour));
-export const dayStart = date => Date.parse(`${date}T05:00:00+08:00`);
+export function studyDay(time = Date.now(), tz = getActiveTimeZone()) {
+  const ms = time instanceof Date ? time.getTime() : Number(time);
+  const date = todayKey(ms, tz);
+  const localHour = localHourOf(ms, timeZoneOffsetMs(ms, tz));
+  return localHour < STUDY_DAY_START_HOUR ? shiftDay(date, -1) : date;
+}
+export const dayStart = (date, tz = getActiveTimeZone()) => localDateTimeToUtc(date, STUDY_DAY_START_HOUR, 0, tz);
 
-export function studyTimestamp(date, time) {
-  const timestamp = Date.parse(`${date}T${time}:00+08:00`);
-  return timestamp < dayStart(date) ? timestamp + dayLength : timestamp;
+export function studyTimestamp(date, time, tz = getActiveTimeZone()) {
+  const [h, m] = String(time).split(":").map(Number);
+  const targetDate = h < STUDY_DAY_START_HOUR ? shiftDay(date, 1) : date;
+  return localDateTimeToUtc(targetDate, h, m, tz);
 }
 
 function legacySubject(data, value) {
@@ -81,6 +91,7 @@ function normalizedSettings(raw) {
   const base = defaultSettings();
   base.dailyGoalMinutes = validInt(raw?.dailyGoalMinutes, 15, 1440) ?? base.dailyGoalMinutes;
   base.streakMinMinutes = validInt(raw?.streakMinMinutes, 5, 720) ?? base.streakMinMinutes;
+  if (isValidTimeZone(raw?.timeZone)) base.timeZone = raw.timeZone.trim();
   return base;
 }
 
@@ -104,7 +115,7 @@ export function fromSnapshot(input) {
 export function segmentsOnDay(segments, date) {
   if (!Array.isArray(segments)) return 0;
   const start = dayStart(date);
-  const end = start + dayLength;
+  const end = dayStart(shiftDay(date, 1));
   return segments.reduce((sum, [a, b]) => sum + Math.max(0, Math.min(b, end) - Math.max(a, start)), 0) / 1000;
 }
 
@@ -113,18 +124,78 @@ export function sessionOnDay(session, date) {
   return segmentsOnDay(session.segments, date);
 }
 
-export function breakFor(data, date) {
-  return (data.breaks ?? []).reduce((sum, row) => sum + segmentsOnDay(row.segments, date), 0);
+export function breakFor(data, date, index = null) {
+  const rows = index ? (index.breaksByDay.get(date) ?? []) : (data.breaks ?? []);
+  return rows.reduce((sum, row) => sum + segmentsOnDay(row.segments, date), 0);
 }
 
-export function studyFor(data, date) {
-  const legacy = data.studyDays.find(day => day.date === date);
+function addDaysForSegments(targetMap, row, segments) {
+  if (!Array.isArray(segments) || !segments.length) return;
+  const seen = new Set();
+  for (const [a, b] of segments) {
+    if (!Number.isFinite(a) || !Number.isFinite(b) || b <= a) continue;
+    const first = studyDay(a);
+    const last = studyDay(b - 1);
+    let cursor = first;
+    for (let guard = 0; guard < 366; guard++) {
+      if (!seen.has(cursor)) {
+        seen.add(cursor);
+        let bucket = targetMap.get(cursor);
+        if (!bucket) { bucket = []; targetMap.set(cursor, bucket); }
+        bucket.push(row);
+      }
+      if (cursor >= last) break;
+      cursor = shiftDay(cursor, 1);
+    }
+  }
+}
+
+export function indexStudyData(data) {
+  const sessionsByDay = new Map();
+  const breaksByDay = new Map();
+  const legacyByDay = new Map();
+  const dayOffSet = new Set(data.dayOffs ?? []);
+  const studyDates = new Set();
+
+  for (const row of data.studyDays ?? []) {
+    if (row?.date) {
+      legacyByDay.set(row.date, row);
+      if (row.durationSeconds > 0) studyDates.add(row.date);
+    }
+  }
+  for (const session of data.sessions ?? []) {
+    if (session.kind === "legacy") {
+      if (!session.date) continue;
+      let bucket = sessionsByDay.get(session.date);
+      if (!bucket) { bucket = []; sessionsByDay.set(session.date, bucket); }
+      bucket.push(session);
+      if (session.durationSeconds > 0) studyDates.add(session.date);
+    } else {
+      addDaysForSegments(sessionsByDay, session, session.segments);
+    }
+  }
+  for (const date of sessionsByDay.keys()) studyDates.add(date);
+  for (const row of data.breaks ?? []) {
+    addDaysForSegments(breaksByDay, row, row.segments);
+  }
+  return {
+    sessionsByDay,
+    breaksByDay,
+    legacyByDay,
+    dayOffSet,
+    sortedStudyDates: [...studyDates].sort(),
+  };
+}
+
+export function studyFor(data, date, index = null) {
+  const legacy = index ? index.legacyByDay.get(date) : data.studyDays.find(day => day.date === date);
   const totals = new Map();
   let durationSeconds = legacy?.durationSeconds ?? 0;
   for (const subject of legacy?.subjects ?? []) totals.set(subject.subjectId, subject.durationSeconds);
 
   const sessions = [];
-  for (const session of data.sessions) {
+  const candidateSessions = index ? (index.sessionsByDay.get(date) ?? []) : data.sessions;
+  for (const session of candidateSessions) {
     const seconds = sessionOnDay(session, date);
     if (!seconds) continue;
     sessions.push({...session, durationSeconds: seconds});
@@ -132,17 +203,35 @@ export function studyFor(data, date) {
     durationSeconds += seconds;
     totals.set(session.subjectId, (totals.get(session.subjectId) ?? 0) + seconds);
   }
+
+  const candidateBreaks = index ? (index.breaksByDay.get(date) ?? []) : (data.breaks ?? []);
+  const breaks = [];
+  let breakSeconds = 0;
+  for (const row of candidateBreaks) {
+    const seconds = segmentsOnDay(row.segments, date);
+    if (!seconds) continue;
+    breakSeconds += seconds;
+    breaks.push({...row, durationSeconds: seconds});
+  }
+
   return {
-    date, durationSeconds, breakSeconds: breakFor(data, date),
-    dayOff: (data.dayOffs ?? []).includes(date), sessions, totals,
+    date, durationSeconds, breakSeconds, breaks,
+    dayOff: index ? index.dayOffSet.has(date) : (data.dayOffs ?? []).includes(date),
+    sessions, totals,
   };
 }
 
-export function heatmapLevel(seconds) {
+export function heatmapThresholds(dailyGoalMinutes = 240) {
+  const goal = Math.max(15, Number(dailyGoalMinutes) || 240) * 60;
+  return {t1: Math.round(goal * 0.5), t2: goal, t3: Math.round(goal * 1.5)};
+}
+
+export function heatmapLevel(seconds, dailyGoalMinutes = 240) {
   if (seconds <= 0) return 0;
-  if (seconds < 14400) return 1;
-  if (seconds < 25200) return 2;
-  if (seconds < 36000) return 3;
+  const {t1, t2, t3} = heatmapThresholds(dailyGoalMinutes);
+  if (seconds < t1) return 1;
+  if (seconds < t2) return 2;
+  if (seconds < t3) return 3;
   return 4;
 }
 
@@ -167,20 +256,49 @@ export function primaryDday(ddays, today) {
   return annotated.sort((a, b) => b.diff - a.diff)[0];
 }
 
-export function streakCount(data, today) {
+export function streakCount(data, today, index = null) {
+  const idx = index ?? indexStudyData(data);
   const minSeconds = (data.settings?.streakMinMinutes ?? 60) * 60;
-  const dayOffSet = new Set(data.dayOffs ?? []);
   let cursor = today;
-  const todayStudy = studyFor(data, today).durationSeconds;
-  if (todayStudy < minSeconds && !dayOffSet.has(today)) cursor = shiftDay(today, -1);
+  const todayStudy = studyFor(data, today, idx).durationSeconds;
+  if (todayStudy < minSeconds && !idx.dayOffSet.has(today)) cursor = shiftDay(today, -1);
   let count = 0;
   for (let step = 0; step < 366; step++) {
-    const seconds = studyFor(data, cursor).durationSeconds;
+    const seconds = studyFor(data, cursor, idx).durationSeconds;
     if (seconds >= minSeconds) count++;
-    else if (!dayOffSet.has(cursor)) break;
+    else if (!idx.dayOffSet.has(cursor)) break;
     cursor = shiftDay(cursor, -1);
   }
   return count;
+}
+
+export function bestStreakCount(data, index = null) {
+  const idx = index ?? indexStudyData(data);
+  const minSeconds = (data.settings?.streakMinMinutes ?? 60) * 60;
+  let best = 0;
+  let run = 0;
+  let previous = null;
+  for (const date of idx.sortedStudyDates) {
+    const seconds = studyFor(data, date, idx).durationSeconds;
+    if (seconds < minSeconds) {
+      if (!idx.dayOffSet.has(date)) { run = 0; previous = null; }
+      continue;
+    }
+    if (previous) {
+      const gap = dayDiff(date, previous) - 1;
+      if (gap > 0) {
+        let bridged = gap <= idx.dayOffSet.size;
+        for (let step = 1; bridged && step <= gap; step++) {
+          if (!idx.dayOffSet.has(shiftDay(previous, step))) bridged = false;
+        }
+        if (!bridged) run = 0;
+      }
+    }
+    run += 1;
+    if (run > best) best = run;
+    previous = date;
+  }
+  return best;
 }
 
 function collectFallbacks(days) {
@@ -206,21 +324,31 @@ export function durationsBySubject(data, days) {
   return rows.sort((a, b) => b[1] - a[1]);
 }
 
-export function datesInPeriod(date, period) {
-  const first = period === "bulan" ? `${date.slice(0, 7)}-01` : shiftDay(date, period === "minggu" ? -6 : 0);
-  const length = (dayStart(date) - dayStart(first)) / dayLength + 1;
-  return Array.from({length}, (_, i) => shiftDay(first, i));
+export function datesInPeriod(date, period, offset = 0) {
+  const step = Math.min(0, Math.trunc(Number(offset) || 0));
+  if (period === "hari") return [shiftDay(date, step)];
+  if (period === "bulan") {
+    if (step < 0) {
+      const first = shiftMonth(date, step);
+      return dateRange(first, daysInMonthOf(first));
+    }
+    const first = `${date.slice(0, 7)}-01`;
+    const length = dayDiff(date, first) + 1;
+    return dateRange(first, length);
+  }
+  return dateRange(shiftDay(date, step * 7 - 6), 7);
 }
 
-function legacyMinutes(startTime, durationSeconds) {
+function legacyMinutes(date, startTime, durationSeconds, origin, dayMinutes) {
   if (!startTime) return null;
-  const [h, m] = startTime.split(":").map(Number);
-  const raw = ((h - 5 + 24) % 24) * 60 + m;
-  return [raw, Math.min(1440, raw + Math.max(1, durationSeconds / 60))];
+  const startMs = studyTimestamp(date, startTime);
+  if (!Number.isFinite(startMs)) return null;
+  const raw = Math.max(0, Math.min(dayMinutes, (startMs - origin) / 60000));
+  return [raw, Math.min(dayMinutes, raw + Math.max(1, durationSeconds / 60))];
 }
 
-function segmentBlocks(session, origin, name, color) {
-  const end = origin + dayLength;
+function segmentBlocks(session, origin, end, name, color) {
+  const dayMinutes = Math.max(60, (end - origin) / 60000);
   const out = [];
   for (const [a, b] of session.segments) {
     const startMs = Math.max(a, origin);
@@ -228,8 +356,11 @@ function segmentBlocks(session, origin, name, color) {
     if (endMs <= startMs) continue;
     out.push({
       id: session.id, subjectName: name, color,
-      startMin: (startMs - origin) / 60000,
-      endMin: (endMs - origin) / 60000,
+      startMs,
+      endMs,
+      dayMinutes,
+      startMin: Math.min(dayMinutes, (startMs - origin) / 60000),
+      endMin: Math.min(dayMinutes, (endMs - origin) / 60000),
       durationSeconds: (endMs - startMs) / 1000,
     });
   }
@@ -238,15 +369,17 @@ function segmentBlocks(session, origin, name, color) {
 
 export function timelineBlocks(data, day) {
   const origin = dayStart(day.date);
+  const end = dayStart(shiftDay(day.date, 1));
+  const dayMinutes = Math.max(60, (end - origin) / 60000);
   const blocks = [];
   for (const session of day.sessions) {
     const color = findSubject(data, session.subjectId)?.color ?? "ungu";
     const name = displaySubject(data, session.subjectId, session.subjectName);
     if (session.segments?.length) {
-      blocks.push(...segmentBlocks(session, origin, name, color));
+      blocks.push(...segmentBlocks(session, origin, end, name, color));
       continue;
     }
-    const pair = legacyMinutes(session.startTime, session.durationSeconds);
+    const pair = legacyMinutes(day.date, session.startTime, session.durationSeconds, origin, dayMinutes);
     if (pair) blocks.push({id: session.id, subjectName: name, color, startMin: pair[0], endMin: pair[1], durationSeconds: session.durationSeconds});
   }
   return blocks.sort((a, b) => a.startMin - b.startMin);
@@ -255,18 +388,21 @@ export function timelineBlocks(data, day) {
 export function insightsFor(data, days) {
   const totalStudy = days.reduce((sum, day) => sum + day.durationSeconds, 0);
   const totalBreak = days.reduce((sum, day) => sum + day.breakSeconds, 0);
-  const sessionIds = new Set(days.flatMap(day => day.sessions.map(session => session.id)));
+  const sessions = days.flatMap(day => day.sessions);
+  const sessionIds = new Set(sessions.map(session => session.id));
+  const sessionSeconds = sessions.reduce((sum, session) => sum + session.durationSeconds, 0);
   const activeDays = days.filter(day => day.durationSeconds > 0).length;
-  const nonOffDays = days.filter(day => !day.dayOff).length;
+  const nonOffDays = days.filter(day => !day.dayOff);
+  const studyOnNonOffDays = nonOffDays.reduce((sum, day) => sum + day.durationSeconds, 0);
   return {
     totalStudy,
     totalBreak,
     sessionCount: sessionIds.size,
     activeDays,
-    dayOffCount: days.length - nonOffDays,
+    dayOffCount: days.length - nonOffDays.length,
     avgAllDays: days.length ? Math.round(totalStudy / days.length) : 0,
-    avgWithoutDayOff: nonOffDays ? Math.round(totalStudy / nonOffDays) : 0,
-    avgSession: sessionIds.size ? Math.round(totalStudy / sessionIds.size) : 0,
+    avgWithoutDayOff: nonOffDays.length ? Math.round(studyOnNonOffDays / nonOffDays.length) : 0,
+    avgSession: sessionIds.size ? Math.round(sessionSeconds / sessionIds.size) : 0,
     breakShare: totalStudy + totalBreak > 0 ? totalBreak / (totalStudy + totalBreak) : null,
   };
 }

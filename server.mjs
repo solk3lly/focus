@@ -6,12 +6,9 @@ import {fileURLToPath, pathToFileURL} from "node:url";
 import {createStore} from "./src/server/store.mjs";
 import {applyOwner} from "./src/server/mutations.mjs";
 import {InputError} from "./src/server/validation.mjs";
-import {recognize} from "./src/server/proof.mjs";
-import {createImporter} from "./src/server/importer.mjs";
 import {createConsent} from "./src/server/consent.mjs";
-import {createAudioRequestHandler} from "./src/server/audio-catalog.mjs";
-import {resolveAudioOptions} from "./src/server/audio-location.mjs";
-import {send, json, payload, requestPath, hasToken} from "./src/server/http.mjs";
+import {send, json, payload, requestPath, hasToken, buildContentPolicy} from "./src/server/http.mjs";
+import {buildSupabaseConfigScript} from "./scripts/build-static.mjs";
 
 const root = fileURLToPath(new URL("./", import.meta.url));
 const javascript = "text/javascript; charset=utf-8";
@@ -28,16 +25,18 @@ function staticFiles(publicDir) {
   }
   add("/app.mjs", "app.mjs", javascript);
   const groups = {
-    audio: ["controller", "background-audio", "noise-engine", "player-state", "tab-sync", "peripheral-status"],
-    core: ["preferences", "timer", "timer-session", "app-forms", "intention", "shortcuts", "storage", "completion-effects", "durations", "insights", "import-prompt"],
-    views: ["views", "planner-views", "studio-views", "dom-patch", "app-handlers", "radio-group", "tooltips"],
+    core: [
+      "preferences", "timer", "timer-session", "timer-favicon", "app-forms", "shortcuts",
+      "storage", "insights", "supabase-client", "data-client",
+    ],
+    views: ["views", "planner-views", "insights-views", "dom-patch", "app-handlers", "radio-group", "tooltips"],
   };
   for (const [group, names] of Object.entries(groups)) {
     for (const name of names) {
       add(`/${group}/${name}.mjs`, `${group}/${name}.mjs`, javascript);
     }
   }
-  for (const name of ["model", "data"]) {
+  for (const name of ["model", "data", "practice-result"]) {
     const target = publicDir === undefined ? join(root, "src/shared", `${name}.mjs`) : join(base, "shared", `${name}.mjs`);
     files.set(`/shared/${name}.mjs`, {file: target, type: javascript});
   }
@@ -54,10 +53,10 @@ function staticFiles(publicDir) {
   return files;
 }
 
-async function asset(request, response, entry) {
+async function asset(request, response, entry, policy) {
   try {
     const bytes = await readFile(entry.file);
-    send(response, 200, entry.type, request.method === "HEAD" ? undefined : bytes);
+    send(response, 200, entry.type, request.method === "HEAD" ? undefined : bytes, policy);
   } catch (error) {
     if (error.code !== "ENOENT" && error.code !== "ENOTDIR") throw error;
     json(response, 404, {error: "Page not found."});
@@ -81,18 +80,26 @@ function requireOwner(request, store, ownerToken, importToken) {
   }
 }
 
+function supabaseOrigin(url) {
+  try {
+    const parsed = new URL(String(url ?? "").trim());
+    return ["http:", "https:"].includes(parsed.protocol) ? parsed.origin : "";
+  } catch {
+    return "";
+  }
+}
+
 export function makeServer({
-  store = createStore(), ownerToken, importToken, ocr = recognize,
-  audioDir, catalogPath, audioRoot, publicDir, legacyCatalogPath,
+  store = createStore(), ownerToken, importToken, publicDir,
+  supabaseUrl = "", supabaseAnonKey = "",
 } = {}) {
   if (ownerToken && ownerToken === importToken) throw new Error("Owner token and import token must be different.");
   const files = staticFiles(publicDir);
-  const audioOptions = {
-    audioDir: audioDir ?? join(root, "audio"), catalogPath, audioRoot,
-    legacyCatalogPath: legacyCatalogPath ?? (audioDir === undefined && catalogPath === undefined ? join(root, "undertone/audio/catalog.json") : undefined),
-  };
-  const importer = createImporter(store, importToken, ocr);
   const consent = createConsent(store);
+  const cleanSbUrl = String(supabaseUrl ?? "").trim();
+  const cleanSbKey = String(supabaseAnonKey ?? "").trim();
+  const configScript = buildSupabaseConfigScript({url: cleanSbUrl, anonKey: cleanSbKey});
+  const policy = buildContentPolicy(cleanSbUrl && cleanSbKey ? supabaseOrigin(cleanSbUrl) : "");
   const ownerRoutes = {
     "/api/owner": res => json(res, 200, {status: "authorized"}),
     "/api/confirmation": async (res, body) => json(res, 200, await consent.issue(body)),
@@ -109,19 +116,20 @@ export function makeServer({
   async function handle(req, res) {
     const path = requestPath(req);
     if (req.method === "GET" || req.method === "HEAD") {
-      if (files.has(path)) return asset(req, res, files.get(path));
-      if (path === "/favicon.ico") return send(res, 204, "image/x-icon");
-      if (path === "/api/audio" || path.startsWith("/audio/")) {
-        const serveAudio = createAudioRequestHandler(await resolveAudioOptions(audioOptions));
-        return serveAudio(req, res);
+      if (path === "/supabase-config.js") {
+        return send(res, 200, javascript, req.method === "HEAD" ? undefined : configScript, policy);
       }
+      if (files.has(path)) return asset(req, res, files.get(path), policy);
+      if (path === "/favicon.ico") return send(res, 204, "image/x-icon", undefined, policy);
       if (path === "/api/progress") {
         const {snapshot} = await store.read();
         return json(res, 200, publicProgress(store, snapshot));
       }
       return json(res, 404, {error: "Page not found."});
     }
-    if (req.method === "POST" && path === "/api/import") return importer(req, res);
+    if (req.method === "POST" && path === "/api/import") {
+      return json(res, 410, {error: "Image import has been retired. Use Add result in Focus-Web."});
+    }
     if (req.method === "POST" && Object.hasOwn(ownerRoutes, path)) {
       requireOwner(req, store, ownerToken, importToken);
       return ownerRoutes[path](res, await payload(req));
@@ -142,11 +150,17 @@ export function makeServer({
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   try { loadEnvFile(process.env.STUDY_ENV_FILE || join(root, ".env")); }
   catch (error) { if (error.code !== "ENOENT") throw error; }
-  const repository = process.env.STUDY_GITHUB_REPO || process.env.UTBK_GITHUB_REPO;
-  const token = process.env.STUDY_GITHUB_TOKEN || process.env.UTBK_GITHUB_TOKEN;
+  const repository = process.env.STUDY_GITHUB_REPO;
+  const token = process.env.STUDY_GITHUB_TOKEN;
   const localPath = process.env.STUDY_LOCAL_PATH ? resolve(root, process.env.STUDY_LOCAL_PATH) : undefined;
   const store = createStore({repository, token, localPath});
-  const server = makeServer({store, ownerToken: process.env.STUDY_OWNER_TOKEN, importToken: process.env.STUDY_IMPORT_TOKEN});
+  const server = makeServer({
+    store,
+    ownerToken: process.env.STUDY_OWNER_TOKEN,
+    importToken: process.env.STUDY_IMPORT_TOKEN,
+    supabaseUrl: process.env.SUPABASE_URL ?? "",
+    supabaseAnonKey: process.env.SUPABASE_ANON_KEY ?? "",
+  });
   const portValue = process.env.PORT || "4327";
   const port = Number(portValue);
   if (!/^\d+$/.test(portValue) || !Number.isInteger(port) || port > 65535) {

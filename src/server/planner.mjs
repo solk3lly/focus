@@ -1,4 +1,5 @@
-import {findSubject} from "../shared/model.mjs";
+import {DEFAULT_TIMEZONE, isValidTimeZone, shiftDay} from "../shared/data.mjs";
+import {findSubject, studyDay} from "../shared/model.mjs";
 import {InputError, text} from "./validation.mjs";
 import {segmentsFrom} from "./sessions.mjs";
 
@@ -44,6 +45,10 @@ function saveBreak(data, command, now) {
   return {status: "saved", id};
 }
 
+function deleteBreak(data, command) {
+  return removeById(data.breaks, text(command.id), "Break not found.");
+}
+
 function saveTask(data, command) {
   const id = text(command.id);
   const title = text(command.title, 160);
@@ -53,6 +58,21 @@ function saveTask(data, command) {
   const status = command.status ?? "todo";
   if (!taskStates.includes(status)) throw new InputError("Invalid task status.");
   upsertById(data.tasks, {id, subjectId, title, date, status});
+  return {status: "saved", id};
+}
+
+function rescheduleTask(data, command, now) {
+  const id = text(command.id);
+  const fromDate = validDate(command.fromDate);
+  const date = validDate(command.date);
+  if (date !== shiftDay(fromDate, 1)) throw new InputError("Select the next study day.");
+  const task = data.tasks.find(row => row.id === id);
+  if (!task) throw new InputError("Task not found.", 404);
+  if (task.date === date) return {status: "unchanged", id};
+  if (fromDate !== studyDay(now, data.settings?.timeZone)) throw new InputError("The current study day has changed.", 409);
+  if (task.date !== fromDate) throw new InputError("The task date has changed.", 409);
+  if (task.status === "done") throw new InputError("This task is already done.", 409);
+  task.date = date;
   return {status: "saved", id};
 }
 
@@ -97,13 +117,20 @@ function updateGoal(data, command) {
   if (!inRangeInt(dailyGoalMinutes, 15, 1440) || !inRangeInt(streakMinMinutes, 5, 720)) {
     throw new InputError("Daily goal must be 15 to 1440 minutes and streak minimum must be 5 to 720 minutes.");
   }
-  data.settings = {dailyGoalMinutes, streakMinMinutes};
+  let timeZone = data.settings?.timeZone ?? DEFAULT_TIMEZONE;
+  if (command.timeZone !== undefined && command.timeZone !== null && command.timeZone !== "") {
+    if (!isValidTimeZone(command.timeZone)) throw new InputError("Select a valid IANA time zone.");
+    timeZone = command.timeZone.trim();
+  }
+  data.settings = {dailyGoalMinutes, streakMinMinutes, timeZone};
   return {status: "saved"};
 }
 
 export const plannerActions = {
   "break-save": saveBreak,
+  "break-delete": deleteBreak,
   "task-save": saveTask,
+  "task-reschedule": rescheduleTask,
   "task-toggle": toggleTask,
   "task-delete": deleteTask,
   "dday-save": saveDday,

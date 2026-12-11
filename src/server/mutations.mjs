@@ -3,6 +3,7 @@ import {InputError, text, checkedName} from "./validation.mjs";
 import {deleteSession, saveSession} from "./sessions.mjs";
 import {plannerActions} from "./planner.mjs";
 import {extensionActions} from "./catalog-extensions.mjs";
+import {savePracticeResult} from "./practice-results.mjs";
 
 export function existingSubject(data, name) {
   const key = subjectKey(name);
@@ -50,13 +51,22 @@ function updateSubject(data, subject, command) {
 
 function moveSubject(data, subject, direction) {
   if (!["up", "down"].includes(direction)) throw new InputError("Invalid sort direction.");
-  const active = data.subjects.filter(row => !row.archived);
+  const active = data.subjects.filter(row => !row.archived && (row.pinned === true) === (subject.pinned === true));
   const other = active[active.indexOf(subject) + (direction === "up" ? -1 : 1)];
   if (!other || subject.archived) return {status: "unchanged"};
   const i = data.subjects.indexOf(subject);
   const j = data.subjects.indexOf(other);
   [data.subjects[i], data.subjects[j]] = [data.subjects[j], data.subjects[i]];
   return {status: "saved"};
+}
+
+function pinSubject(subject, pinned) {
+  if (typeof pinned !== "boolean") throw new InputError("Choose a valid pin state.");
+  if (subject.archived) throw new InputError("Select an active subject to pin.", 409);
+  if ((subject.pinned === true) === pinned) return {status: "unchanged", id: subject.id};
+  if (pinned) subject.pinned = true;
+  else delete subject.pinned;
+  return {status: "saved", id: subject.id};
 }
 
 function verifyConsent(subject, action, consent) {
@@ -101,12 +111,14 @@ function deleteSubject(data, subject, command, consent) {
 const subjectActions = {
   "subject-update": (data, subject, cmd) => updateSubject(data, subject, cmd),
   "subject-move": (data, subject, cmd) => moveSubject(data, subject, cmd.direction),
+  "subject-pin": (_, subject, cmd) => pinSubject(subject, cmd.pinned),
   "subject-archive": (_, subject, cmd, consent) => changeVisibility(subject, cmd.action, consent),
   "subject-restore": (_, subject, cmd, consent) => changeVisibility(subject, cmd.action, consent),
   "subject-delete": (data, subject, cmd, consent) => deleteSubject(data, subject, cmd, consent),
 };
 
 const directActions = {
+  "practice-save": savePracticeResult,
   "subject-create": (data, command) => addSubject(data, command),
   "session-save": (data, command, now) => saveSession(data, command, now),
   "session-edit": (data, command, now) => saveSession(data, command, now),

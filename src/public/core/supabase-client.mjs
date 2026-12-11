@@ -1,0 +1,1047 @@
+import {DEFAULT_TIMEZONE, isValidTimeZone, shiftDay} from "../../shared/data.mjs";
+import {
+  defaultSettings, emptyState, findSubject, studyDay, subjectColors, subjectKey, subjectName,
+} from "../../shared/model.mjs";
+import {validatePracticeResult} from "../../shared/practice-result.mjs";
+import {readCanonical, writeCanonical} from "./storage.mjs";
+
+const SESSION_KEY = "focus:supabase:session";
+const MAX_BREAK_MS = 3 * 3600000;
+const MAX_TIMER_SESSION_MS = 12 * 3600000;
+const MAX_MANUAL_SESSION_MS = 24 * 3600000;
+const PAGE_SIZE = 1000;
+const REQUEST_TIMEOUT_MS = 30000;
+const TASK_STATES = ["todo", "half", "done"];
+const MASTERY_STAGES = ["untouched", "learning", "practiced", "mastered"];
+
+export const MIN_PASSWORD_LENGTH = 8;
+export const MAX_PASSWORD_LENGTH = 128;
+
+function httpError(message, status = 400) {
+  const error = new Error(message);
+  error.status = status;
+  return error;
+}
+
+export function validatePassword(password) {
+  if (typeof password !== "string" || password.length < MIN_PASSWORD_LENGTH) {
+    throw httpError(`Password must be at least ${MIN_PASSWORD_LENGTH} characters.`);
+  }
+  if (password.length > MAX_PASSWORD_LENGTH) {
+    throw httpError(`Password must be at most ${MAX_PASSWORD_LENGTH} characters.`);
+  }
+  return password;
+}
+
+function validEmail(value) {
+  const clean = validText(value, 254).toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) {
+    throw httpError("Enter a valid email address.");
+  }
+  return clean;
+}
+
+export function parseAuthHash(hash = "") {
+  const raw = String(hash ?? "").replace(/^#/, "");
+  if (!raw || (!raw.includes("access_token=") && !raw.includes("error="))) return null;
+  const params = new URLSearchParams(raw);
+  const errorDesc = params.get("error_description")?.trim() || params.get("error")?.trim();
+  if (errorDesc) return {kind: "error", error: errorDesc};
+  const accessToken = params.get("access_token")?.trim();
+  if (!accessToken) return null;
+  const type = (params.get("type") ?? "").trim().toLowerCase();
+  const refreshToken = params.get("refresh_token")?.trim() ?? "";
+  const expiresIn = Number(params.get("expires_in")) || 3600;
+  if (type === "recovery") return {kind: "recovery", accessToken, refreshToken, expiresIn};
+  if (["signup", "magiclink", "email", "invite"].includes(type)) {
+    return {kind: "signup", accessToken, refreshToken, expiresIn};
+  }
+  return null;
+}
+
+export function parseRecoveryHash(hash = "") {
+  const parsed = parseAuthHash(hash);
+  if (parsed?.kind !== "recovery") return null;
+  return {accessToken: parsed.accessToken, refreshToken: parsed.refreshToken, expiresIn: parsed.expiresIn};
+}
+
+export function isSupabaseConfigured(config) {
+  if (!config || typeof config.url !== "string" || typeof config.anonKey !== "string") return false;
+  const rawUrl = config.url.trim();
+  const rawKey = config.anonKey.trim();
+  if (!rawUrl || !rawKey) return false;
+  try {
+    const parsed = new URL(rawUrl);
+    return (parsed.protocol === "https:" || parsed.protocol === "http:")
+      && Boolean(parsed.host) && !parsed.username && !parsed.password;
+  } catch {
+    return false;
+  }
+}
+
+function cleanBaseUrl(url) {
+  return String(url ?? "").trim().replace(/\/+$/, "");
+}
+
+function checkedSubjectName(value) {
+  try { return subjectName(value); } catch (error) { throw httpError(error.message, 400); }
+}
+
+function validText(value, max = 160) {
+  if (typeof value !== "string") throw httpError("Field must be text.");
+  const trimmed = value.normalize("NFC").trim();
+  if (!trimmed || trimmed.length > max || /[\p{Cc}\p{Cf}]/u.test(trimmed)) {
+    throw httpError("Enter valid text.");
+  }
+  return trimmed;
+}
+
+function validDateStr(value) {
+  const ok = typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value);
+  const ms = ok ? Date.parse(value) : NaN;
+  if (!Number.isFinite(ms) || new Date(ms).toISOString().slice(0, 10) !== value) {
+    throw httpError("Invalid date.");
+  }
+  return value;
+}
+
+function parseSegments(segments, now, minMs = 1000, maxMs = Infinity) {
+  if (!Array.isArray(segments) || segments.length < 1 || segments.length > 500) {
+    throw httpError("Session must include study time.");
+  }
+  let previous = Date.UTC(1970, 0, 1);
+  let total = 0;
+  const parsed = segments.map(segment => {
+    if (!Array.isArray(segment) || segment.length !== 2 || !segment.every(Number.isSafeInteger)) {
+      throw httpError("Invalid session time range.");
+    }
+    const [start, end] = segment;
+    if (start < previous || end <= start || end > now + 60000) {
+      throw httpError("Check the session start and end times.");
+    }
+    previous = end;
+    total += end - start;
+    return [start, end];
+  });
+  if (total < minMs) throw httpError("Duration must be at least 1 second.");
+  if (total > maxMs) throw httpError("Duration exceeds the allowed limit.");
+  return parsed;
+}
+
+const pairOverlaps = ([a, b], [start, end]) => a < end && b > start;
+const listOverlaps = (left, right) => left.some(item => right.some(other => pairOverlaps(item, other)));
+const sessionsOverlap = (sessions, id, ranges) =>
+  sessions.some(row => row.id !== id && listOverlaps(row.segments ?? [], ranges));
+
+function timeoutSignal() {
+  return typeof AbortSignal !== "undefined" && AbortSignal.timeout
+    ? AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+    : undefined;
+}
+
+function safeParseJson(text, fallback = null) {
+  if (!text) return fallback;
+  try { return JSON.parse(text); } catch { return null; }
+}
+
+function pgQuote(value) {
+  return `"${String(value).replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+}
+
+export function createSupabaseAuth({url, anonKey, fetch: fetchFn = globalThis.fetch?.bind(globalThis), storage, now = () => Date.now()}) {
+  const base = cleanBaseUrl(url);
+  let refreshPromise = null;
+  let memorySession = null;
+  let recoverySession = null;
+  let useMemoryFallback = !storage;
+
+  function readSession() {
+    if (useMemoryFallback) return memorySession;
+    const stored = readCanonical({
+      storage,
+      key: SESSION_KEY,
+      fallback: null,
+      decode(raw) {
+        try {
+          const parsed = JSON.parse(raw);
+          const valid = Boolean(parsed && typeof parsed.access_token === "string" && typeof parsed.user?.id === "string");
+          return {valid, value: parsed};
+        } catch {
+          return {valid: false};
+        }
+      },
+    });
+    memorySession = stored;
+    return stored;
+  }
+
+  function writeSession(session) {
+    memorySession = session ?? null;
+    if (!session) {
+      try { storage?.removeItem?.(SESSION_KEY); } catch { /* ignore blocked storage */ }
+      return true;
+    }
+    const ok = writeCanonical({storage, key: SESSION_KEY, value: session});
+    useMemoryFallback = !ok;
+    return ok;
+  }
+
+  function normalizeAuthPayload(payload) {
+    const expiresIn = Number(payload?.expires_in) || 3600;
+    const expiresAt = Number.isFinite(payload?.expires_at)
+      ? payload.expires_at * 1000
+      : now() + expiresIn * 1000;
+    if (!payload?.access_token || !payload?.user?.id) {
+      throw httpError("Invalid authentication response.", 502);
+    }
+    return {
+      access_token: payload.access_token,
+      refresh_token: payload.refresh_token ?? "",
+      expires_at: expiresAt,
+      user: {id: payload.user.id, email: payload.user.email ?? ""},
+    };
+  }
+
+  async function authRequest(path, body, bearer = null, method = "POST") {
+    const headers = {apikey: anonKey, "Content-Type": "application/json"};
+    if (bearer) headers.Authorization = `Bearer ${bearer}`;
+    const signal = timeoutSignal();
+    const response = await fetchFn(`${base}${path}`, {
+      method,
+      headers,
+      body: body ? JSON.stringify(body) : undefined,
+      ...(signal ? {signal} : {}),
+    });
+    const text = await response.text();
+    const parsed = safeParseJson(text, {});
+    if (!response.ok) {
+      const message = parsed?.error_description || parsed?.msg || parsed?.message || "Authentication failed.";
+      throw httpError(message, response.status);
+    }
+    if (text && parsed === null) throw httpError("Unexpected response from authentication server.", 502);
+    return parsed ?? {};
+  }
+
+  async function signIn(email, password) {
+    const cleanEmail = validEmail(email);
+    if (typeof password !== "string" || !password) throw httpError("Enter your password.");
+    const data = await authRequest("/auth/v1/token?grant_type=password", {email: cleanEmail, password});
+    const session = normalizeAuthPayload(data);
+    recoverySession = null;
+    writeSession(session);
+    return session;
+  }
+
+  async function signUp(email, password) {
+    const cleanEmail = validEmail(email);
+    const cleanPassword = validatePassword(password);
+    const data = await authRequest("/auth/v1/signup", {email: cleanEmail, password: cleanPassword});
+    const sessionPayload = data?.access_token ? data : data?.session?.access_token ? data.session : null;
+    if (sessionPayload?.access_token && (sessionPayload?.user?.id || data?.user?.id)) {
+      const session = normalizeAuthPayload({...sessionPayload, user: sessionPayload.user ?? data.user});
+      recoverySession = null;
+      writeSession(session);
+      return {session, needsEmailConfirmation: false, email: cleanEmail};
+    }
+    return {session: null, needsEmailConfirmation: true, email: cleanEmail};
+  }
+
+  async function requestPasswordReset(email, redirectTo = "") {
+    const cleanEmail = validEmail(email);
+    const path = redirectTo
+      ? `/auth/v1/recover?redirect_to=${encodeURIComponent(redirectTo)}`
+      : "/auth/v1/recover";
+    await authRequest(path, {email: cleanEmail});
+    return {sent: true, email: cleanEmail};
+  }
+
+  function beginRecovery(tokens) {
+    if (!tokens?.accessToken) return false;
+    writeSession(null);
+    recoverySession = {
+      access_token: tokens.accessToken,
+      refresh_token: tokens.refreshToken ?? "",
+      expires_at: now() + (Number(tokens.expiresIn) || 3600) * 1000,
+    };
+    return true;
+  }
+
+  function clearRecovery() {
+    recoverySession = null;
+  }
+
+  async function updatePassword(newPassword) {
+    const cleanPassword = validatePassword(newPassword);
+    if (!recoverySession?.access_token || recoverySession.expires_at <= now()) {
+      recoverySession = null;
+      throw httpError("Your password reset link has expired. Request a new reset link.", 401);
+    }
+    const bearer = recoverySession.access_token;
+    const data = await authRequest("/auth/v1/user", {password: cleanPassword}, bearer, "PUT");
+    recoverySession = null;
+    writeSession(null);
+    return {updated: true, email: data?.email ?? data?.user?.email ?? ""};
+  }
+
+  async function refreshSession(staleAccessToken = null) {
+    const current = readSession();
+    if (!current?.refresh_token) {
+      writeSession(null);
+      return null;
+    }
+    if (staleAccessToken && current.access_token !== staleAccessToken) {
+      return current;
+    }
+    if (refreshPromise) return refreshPromise;
+    const tokenUsed = current.refresh_token;
+    refreshPromise = (async () => {
+      try {
+        const data = await authRequest("/auth/v1/token?grant_type=refresh_token", {refresh_token: tokenUsed});
+        const session = normalizeAuthPayload(data);
+        writeSession(session);
+        return session;
+      } catch (error) {
+        if (error.status === 400 || error.status === 401) writeSession(null);
+        throw error;
+      } finally {
+        refreshPromise = null;
+      }
+    })();
+    return refreshPromise;
+  }
+
+  async function getValidSession({allowTransientFallback = false} = {}) {
+    const current = readSession();
+    if (!current) return null;
+    if (current.expires_at && current.expires_at - now() <= 60000 && current.refresh_token) {
+      try {
+        return await refreshSession(current.access_token);
+      } catch (error) {
+        if (error.status === 400 || error.status === 401) return null;
+        if (allowTransientFallback) return readSession();
+        throw error;
+      }
+    }
+    return current;
+  }
+
+  async function signOut() {
+    const current = readSession();
+    recoverySession = null;
+    writeSession(null);
+    if (current?.access_token) {
+      try { await authRequest("/auth/v1/logout", null, current.access_token); } catch { /* best-effort logout */ }
+    }
+  }
+
+  function getUserEmail() {
+    return readSession()?.user?.email ?? "";
+  }
+
+  return {
+    readSession, getValidSession, signIn, signUp, requestPasswordReset,
+    beginRecovery, clearRecovery, updatePassword, refreshSession, signOut, getUserEmail,
+  };
+}
+
+function subjectFromRow(row) {
+  const out = {id: row.id, name: row.name, color: row.color, archived: Boolean(row.archived)};
+  if (row.pinned) out.pinned = true;
+  return out;
+}
+
+function sessionFromRow(row) {
+  const out = {id: row.id, subjectId: row.subject_id, kind: row.kind};
+  if (row.subject_name) out.subjectName = row.subject_name;
+  if (Array.isArray(row.segments)) out.segments = row.segments;
+  if (row.date) out.date = row.date;
+  if (row.start_time) out.startTime = row.start_time;
+  if (row.duration_seconds != null) out.durationSeconds = row.duration_seconds;
+  return out;
+}
+
+function taskFromRow(row) {
+  const out = {id: row.id, subjectId: row.subject_id ?? null, title: row.title, date: row.date, status: row.status};
+  if (row.subject_name) out.subjectName = row.subject_name;
+  return out;
+}
+
+function syllabusFromRow(row) {
+  const out = {id: row.id, subjectId: row.subject_id, parentId: row.parent_id ?? null, title: row.title, stage: row.stage};
+  if (row.subject_name) out.subjectName = row.subject_name;
+  return out;
+}
+
+function seasonFromRow(row) {
+  return {id: row.id, name: row.name, startDate: row.start_date, endDate: row.end_date ?? null, active: Boolean(row.active)};
+}
+
+function attemptFromRow(row) {
+  const out = {
+    id: row.id, date: row.date ?? null, title: row.title,
+    source: row.source ?? "", verification: row.verification,
+    durationSeconds: row.duration_seconds ?? null,
+    results: Array.isArray(row.results) ? row.results : [],
+  };
+  if (row.duration_approximate) out.durationApproximate = true;
+  if (row.provenance) out.provenance = row.provenance;
+  return out;
+}
+
+function rowsToSnapshot(tables) {
+  const snapshot = emptyState();
+  const sortedSubjects = [...(tables.subjects ?? [])]
+    .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0) || String(a.id).localeCompare(String(b.id)));
+  snapshot.subjects = sortedSubjects.map(subjectFromRow);
+  snapshot.sessions = (tables.study_sessions ?? []).map(sessionFromRow);
+  snapshot.breaks = (tables.breaks ?? []).map(row => ({id: row.id, kind: row.kind, segments: row.segments}));
+  snapshot.tasks = (tables.tasks ?? []).map(taskFromRow);
+  snapshot.ddays = (tables.ddays ?? []).map(row => ({id: row.id, title: row.title, date: row.date}));
+  snapshot.dayOffs = (tables.day_offs ?? []).map(row => row.date).sort();
+  snapshot.syllabus = (tables.syllabus_nodes ?? []).map(syllabusFromRow);
+  snapshot.seasons = (tables.focus_arcs ?? []).map(seasonFromRow).sort((a, b) => b.startDate.localeCompare(a.startDate));
+  snapshot.practice = (tables.practice_attempts ?? []).map(attemptFromRow);
+  snapshot.practiceVolume = (tables.practice_volumes ?? []).map(row => ({
+    id: row.id, source: row.source, startDate: row.start_date ?? null,
+    endDate: row.end_date ?? null, categories: Array.isArray(row.categories) ? row.categories : [],
+  }));
+  snapshot.studyDays = (tables.study_days ?? []).map(row => ({
+    date: row.date, durationSeconds: row.duration_seconds, subjects: Array.isArray(row.subjects) ? row.subjects : [],
+  }));
+  const settingsRow = (tables.user_settings ?? [])[0];
+  const savedTimeZone = isValidTimeZone(settingsRow?.time_zone) ? settingsRow.time_zone.trim() : DEFAULT_TIMEZONE;
+  snapshot.settings = settingsRow
+    ? {dailyGoalMinutes: settingsRow.daily_goal_minutes, streakMinMinutes: settingsRow.streak_min_minutes, timeZone: savedTimeZone}
+    : defaultSettings();
+  const activeRow = (tables.active_timer ?? [])[0];
+  let remoteDraft = null;
+  if (activeRow?.draft && typeof activeRow.draft === "object") {
+    const fallbackMs = activeRow.updated_at ? Date.parse(activeRow.updated_at) : NaN;
+    const updatedAt = Number.isFinite(activeRow.draft.updatedAt) ? activeRow.draft.updatedAt : fallbackMs;
+    if (Number.isFinite(updatedAt)) remoteDraft = {...activeRow.draft, updatedAt};
+  }
+  return {snapshot, sortedSubjects, hasUserSettings: Boolean(settingsRow?.time_zone), remoteDraft};
+}
+
+const TABLE_SPECS = [
+  ["subjects", "sort_order.asc,id.asc"],
+  ["study_sessions", "id.asc"],
+  ["breaks", "id.asc"],
+  ["tasks", "id.asc"],
+  ["ddays", "id.asc"],
+  ["day_offs", "date.asc"],
+  ["syllabus_nodes", "id.asc"],
+  ["focus_arcs", "id.asc"],
+  ["practice_attempts", "id.asc"],
+  ["practice_volumes", "id.asc"],
+  ["study_days", "date.asc"],
+  ["user_settings", "user_id.asc"],
+];
+
+export function createSupabaseBackend({
+  url, anonKey, fetch: fetchFn = globalThis.fetch?.bind(globalThis), storage, now = () => Date.now(), randomId = () => crypto.randomUUID(),
+}) {
+  const base = cleanBaseUrl(url);
+  const host = new URL(base).host;
+  const auth = createSupabaseAuth({url: base, anonKey, fetch: fetchFn, storage, now});
+  const consents = new Map();
+  const subjectOrders = new Map();
+
+  function scopeFor(userId) {
+    return `supabase:${host}:${String(userId).slice(0, 12)}`;
+  }
+
+  function pruneConsents(currentNow) {
+    for (const [key, entry] of consents) {
+      if (entry.expiresAt < currentNow) consents.delete(key);
+    }
+  }
+
+  async function rest(path, {method = "GET", body, prefer, headers: extraHeaders} = {}, retried = false) {
+    const session = await auth.getValidSession();
+    if (!session?.access_token) throw httpError("Sign in to your Supabase account to continue.", 401);
+    const headers = {apikey: anonKey, Authorization: `Bearer ${session.access_token}`, ...extraHeaders};
+    if (body !== undefined) headers["Content-Type"] = "application/json";
+    if (prefer) headers.Prefer = prefer;
+    const signal = timeoutSignal();
+    const response = await fetchFn(`${base}/rest/v1/${path}`, {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      ...(signal ? {signal} : {}),
+    });
+    if (response.status === 401 && !retried && session.refresh_token) {
+      await auth.refreshSession(session.access_token);
+      return rest(path, {method, body, prefer, headers: extraHeaders}, true);
+    }
+    const text = await response.text();
+    if (!response.ok) {
+      const parsed = safeParseJson(text, null);
+      const message = parsed?.message || parsed?.error_description || "Supabase request failed.";
+      throw httpError(message, response.status);
+    }
+    if (!text) return null;
+    const parsed = safeParseJson(text, null);
+    if (parsed === null) throw httpError("Unexpected response from Supabase.", 502);
+    return parsed;
+  }
+
+  async function fetchAllRows(table, order) {
+    const rows = [];
+    for (let offset = 0; ; offset += PAGE_SIZE) {
+      const page = await rest(`${table}?select=*&order=${order}`, {
+        headers: {Range: `${offset}-${offset + PAGE_SIZE - 1}`, "Range-Unit": "items"},
+      });
+      if (!Array.isArray(page) || page.length === 0) break;
+      rows.push(...page);
+      if (page.length < PAGE_SIZE) break;
+    }
+    return rows;
+  }
+
+  async function fetchActiveTimerRows() {
+    try {
+      const rows = await rest("active_timer?select=draft,updated_at&limit=1");
+      return Array.isArray(rows) ? rows : [];
+    } catch (error) {
+      if (error.status === 404) return [];
+      throw error;
+    }
+  }
+
+  async function saveActiveTimer(draft, {keepalive = false} = {}) {
+    const updatedIso = new Date(Number.isFinite(draft?.updatedAt) ? draft.updatedAt : now()).toISOString();
+    if (keepalive) {
+      const session = auth.readSession();
+      if (!session?.access_token || !session?.user?.id) return false;
+      try {
+        const response = await fetchFn(`${base}/rest/v1/active_timer`, {
+          method: "POST",
+          headers: {
+            apikey: anonKey,
+            Authorization: `Bearer ${session.access_token}`,
+            "Content-Type": "application/json",
+            Prefer: "resolution=merge-duplicates",
+          },
+          body: JSON.stringify({user_id: session.user.id, draft, updated_at: updatedIso}),
+          keepalive: true,
+        });
+        return Boolean(response?.ok);
+      } catch {
+        return false;
+      }
+    }
+    const session = await auth.getValidSession();
+    if (!session?.user?.id) return false;
+    await rest("active_timer", {
+      method: "POST",
+      prefer: "resolution=merge-duplicates",
+      body: {user_id: session.user.id, draft, updated_at: updatedIso},
+    });
+    return true;
+  }
+
+  async function loadProgress() {
+    const session = await auth.getValidSession();
+    if (!session?.user?.id) throw httpError("Sign in to your Supabase account to continue.", 401);
+    const [tableResults, activeTimerRows] = await Promise.all([
+      Promise.all(TABLE_SPECS.map(([name, order]) => fetchAllRows(name, order))),
+      fetchActiveTimerRows(),
+    ]);
+    const tables = Object.fromEntries(TABLE_SPECS.map(([name], idx) => [name, tableResults[idx]]));
+    tables.active_timer = activeTimerRows;
+    const {snapshot, sortedSubjects, hasUserSettings, remoteDraft} = rowsToSnapshot(tables);
+    subjectOrders.clear();
+    for (const row of sortedSubjects) {
+      subjectOrders.set(row.id, Number.isSafeInteger(row.sort_order) ? row.sort_order : 0);
+    }
+    return {
+      source: "supabase",
+      scope: scopeFor(session.user.id),
+      snapshot,
+      userEmail: session.user.email ?? "",
+      hasUserSettings,
+      remoteDraft,
+    };
+  }
+
+  function issueConfirmation(action, id, snapshot) {
+    if (!["subject-archive", "subject-restore", "subject-delete"].includes(action)) {
+      throw httpError("Unknown confirmation action.");
+    }
+    const subject = findSubject(snapshot, id);
+    if (!subject) throw httpError("Subject not found.", 404);
+    const currentNow = now();
+    pruneConsents(currentNow);
+    const token = randomId();
+    consents.set(token, {action, id: subject.id, name: subject.name, expiresAt: currentNow + 5 * 60000});
+    return {token, name: subject.name};
+  }
+
+  function consumeConsent(token, subject, action) {
+    const currentNow = now();
+    pruneConsents(currentNow);
+    const entry = consents.get(token);
+    consents.delete(token);
+    if (!entry || entry.expiresAt < currentNow || entry.id !== subject.id || entry.name !== subject.name || entry.action !== action) {
+      throw httpError("User confirmation is required. Please reopen the confirmation dialog.", 409);
+    }
+  }
+
+  const eq = value => `eq.${encodeURIComponent(value)}`;
+  const eqOr = value => `eq.${encodeURIComponent(pgQuote(value))}`;
+
+  async function applyCommand(command, currentSnapshot) {
+    const session = await auth.getValidSession();
+    if (!session?.user?.id) throw httpError("Sign in to your Supabase account to continue.", 401);
+    const userId = session.user.id;
+    const data = structuredClone(currentSnapshot);
+    const currentNow = now();
+    let result = {status: "saved"};
+
+    switch (command.action) {
+      case "practice-save": {
+        let input;
+        try { input = validatePracticeResult(command); }
+        catch (error) { throw httpError(error.message); }
+        const saved = await rest("rpc/save_practice_result", {method: "POST", body: {p_command: input}});
+        const attempt = attemptFromRow(saved.attempt);
+        const {subjectId} = attempt.results[0];
+        const subjectIndex = data.subjects.findIndex(row => row.id === subjectId);
+        if (saved.subject) {
+          const subject = subjectFromRow(saved.subject);
+          if (subjectIndex < 0) data.subjects.push(subject);
+          else data.subjects[subjectIndex] = subject;
+          subjectOrders.set(subjectId, saved.subject.sort_order);
+        } else if (subjectIndex >= 0) {
+          data.subjects.splice(subjectIndex, 1);
+          subjectOrders.delete(subjectId);
+        }
+        const attemptIndex = data.practice.findIndex(row => row.id === attempt.id);
+        if (attemptIndex < 0) data.practice.push(attempt);
+        else data.practice[attemptIndex] = attempt;
+        result = {status: saved.status, id: attempt.id, subjectId};
+        break;
+      }
+      case "subject-create": {
+        const name = checkedSubjectName(command.name);
+        const match = data.subjects.find(s => subjectKey(s.name) === subjectKey(name));
+        if (match?.archived) throw httpError("This subject is archived. Restore it from the Archived list instead.", 409);
+        if (match) { result = {status: "unchanged", id: match.id}; break; }
+        const id = validText(command.id, 120);
+        if (findSubject(data, id)) throw httpError("Subject ID is already in use.", 409);
+        const color = command.color ?? subjectColors[data.subjects.length % subjectColors.length];
+        if (!subjectColors.includes(color)) throw httpError("Invalid color choice.");
+        let maxOrder = -1;
+        for (const row of data.subjects) {
+          const ord = subjectOrders.has(row.id) ? subjectOrders.get(row.id) : maxOrder + 1;
+          if (ord > maxOrder) maxOrder = ord;
+        }
+        const sortOrder = maxOrder + 1;
+        await rest("subjects", {method: "POST", body: {user_id: userId, id, name, color, archived: false, pinned: false, sort_order: sortOrder}});
+        subjectOrders.set(id, sortOrder);
+        data.subjects.push({id, name, color, archived: false});
+        result = {status: "saved", id};
+        break;
+      }
+      case "subject-update": {
+        const subject = findSubject(data, command.id);
+        if (!subject) throw httpError("Subject not found.", 404);
+        const name = checkedSubjectName(command.name);
+        const dup = data.subjects.find(s => s.id !== subject.id && subjectKey(s.name) === subjectKey(name));
+        if (dup) throw httpError("A subject with this name already exists.", 409);
+        if (!subjectColors.includes(command.color)) throw httpError("Invalid color choice.");
+        if (subject.name === name && subject.color === command.color) { result = {status: "unchanged"}; break; }
+        await rest(`subjects?id=${eq(subject.id)}`, {method: "PATCH", body: {name, color: command.color}});
+        subject.name = name;
+        subject.color = command.color;
+        break;
+      }
+      case "subject-pin": {
+        const subject = findSubject(data, command.id);
+        if (!subject) throw httpError("Subject not found.", 404);
+        if (typeof command.pinned !== "boolean") throw httpError("Choose a valid pin state.");
+        if (subject.archived) throw httpError("Select an active subject to pin.", 409);
+        if ((subject.pinned === true) === command.pinned) { result = {status: "unchanged", id: subject.id}; break; }
+        await rest(`subjects?id=${eq(subject.id)}`, {method: "PATCH", body: {pinned: command.pinned}});
+        if (command.pinned) subject.pinned = true;
+        else delete subject.pinned;
+        result = {status: "saved", id: subject.id};
+        break;
+      }
+      case "subject-move": {
+        const subject = findSubject(data, command.id);
+        if (!subject) throw httpError("Subject not found.", 404);
+        if (!["up", "down"].includes(command.direction)) throw httpError("Invalid sort direction.");
+        const active = data.subjects.filter(row => !row.archived && (row.pinned === true) === (subject.pinned === true));
+        const other = active[active.indexOf(subject) + (command.direction === "up" ? -1 : 1)];
+        if (!other || subject.archived) { result = {status: "unchanged"}; break; }
+        const i = data.subjects.indexOf(subject);
+        const j = data.subjects.indexOf(other);
+        [data.subjects[i], data.subjects[j]] = [data.subjects[j], data.subjects[i]];
+        const updates = [];
+        for (let idx = 0; idx < data.subjects.length; idx++) {
+          const row = data.subjects[idx];
+          if (subjectOrders.get(row.id) !== idx) {
+            updates.push([row.id, idx]);
+          }
+        }
+        await Promise.all(updates.map(([rowId, ord]) =>
+          rest(`subjects?id=${eq(rowId)}`, {method: "PATCH", body: {sort_order: ord}})));
+        for (const [rowId, ord] of updates) subjectOrders.set(rowId, ord);
+        break;
+      }
+      case "subject-archive":
+      case "subject-restore": {
+        const subject = findSubject(data, command.id);
+        if (!subject) throw httpError("Subject not found.", 404);
+        consumeConsent(command.consent, subject, command.action);
+        const archived = command.action === "subject-archive";
+        if (subject.archived === archived) { result = {status: "unchanged"}; break; }
+        await rest(`subjects?id=${eq(subject.id)}`, {method: "PATCH", body: {archived}});
+        subject.archived = archived;
+        break;
+      }
+      case "subject-delete": {
+        const subject = findSubject(data, command.id);
+        if (!subject) throw httpError("Subject not found.", 404);
+        consumeConsent(command.consent, subject, "subject-delete");
+        if (command.agreed !== true) throw httpError("Confirm the deletion checkbox before deleting this subject.", 409);
+        const typed = typeof command.confirmName === "string" ? checkedSubjectName(command.confirmName) : "";
+        if (typed !== subject.name) throw httpError(`Type "${subject.name}" exactly to confirm permanent deletion.`, 409);
+        const practicePatches = [];
+        for (const attempt of data.practice) {
+          let changed = false;
+          for (const row of attempt.results ?? []) {
+            if (row.subjectId === subject.id && !row.subjectName) { row.subjectName = subject.name; changed = true; }
+          }
+          if (changed) practicePatches.push(rest(`practice_attempts?id=${eq(attempt.id)}`, {method: "PATCH", body: {results: attempt.results}}));
+        }
+        await Promise.all([
+          rest(`study_sessions?subject_id=${eq(subject.id)}&subject_name=is.null`, {method: "PATCH", body: {subject_name: subject.name}}),
+          rest(`tasks?subject_id=${eq(subject.id)}&subject_name=is.null`, {method: "PATCH", body: {subject_name: subject.name}}),
+          rest(`syllabus_nodes?subject_id=${eq(subject.id)}&subject_name=is.null`, {method: "PATCH", body: {subject_name: subject.name}}),
+          ...practicePatches,
+        ]);
+        await rest(`subjects?id=${eq(subject.id)}`, {method: "DELETE"});
+        for (const list of [data.sessions, data.tasks, data.syllabus]) {
+          for (const row of list) if (row.subjectId === subject.id && !row.subjectName) row.subjectName = subject.name;
+        }
+        subjectOrders.delete(subject.id);
+        data.subjects = data.subjects.filter(s => s.id !== subject.id);
+        result = {status: "saved", id: subject.id};
+        break;
+      }
+      case "session-save":
+      case "session-edit": {
+        const id = validText(command.id, 120);
+        const current = data.sessions.find(r => r.id === id);
+        const subject = findSubject(data, command.subjectId);
+        if (!subject) throw httpError("Select an existing subject.");
+        const isEdit = command.action === "session-edit";
+        if (isEdit && !current) throw httpError("Session not found.", 404);
+        if (!isEdit && current) {
+          if (JSON.stringify(current) === JSON.stringify({id, subjectId: subject.id, kind: command.kind, segments: command.segments})) {
+            result = {status: "unchanged", id}; break;
+          }
+          throw httpError("Session ID is already in use.", 409);
+        }
+        let nextSession;
+        if (isEdit && command.preserveTime === true) {
+          const {subjectName: prevName, ...baseRow} = current;
+          nextSession = subject.id === current.subjectId && prevName
+            ? {...baseRow, subjectId: subject.id, subjectName: prevName}
+            : {...baseRow, subjectId: subject.id};
+        } else {
+          const kind = isEdit ? "manual" : command.kind;
+          if (!["timer", "manual"].includes(kind)) throw httpError("Invalid session type.");
+          const maxMs = kind === "timer" ? MAX_TIMER_SESSION_MS : MAX_MANUAL_SESSION_MS;
+          nextSession = {id, subjectId: subject.id, kind, segments: parseSegments(command.segments, currentNow, 1000, maxMs)};
+        }
+        if (subject.archived && current?.subjectId !== subject.id && (current || nextSession.kind !== "timer")) {
+          throw httpError("Select an active subject.");
+        }
+        if (sessionsOverlap(data.sessions, id, nextSession.segments ?? [])) {
+          throw httpError("This session overlaps with an existing session.", 409);
+        }
+        await rest("study_sessions", {
+          method: "POST",
+          prefer: "resolution=merge-duplicates",
+          body: {
+            user_id: userId, id: nextSession.id, subject_id: nextSession.subjectId,
+            subject_name: nextSession.subjectName ?? null, kind: nextSession.kind,
+            date: nextSession.date ?? null, start_time: nextSession.startTime ?? null,
+            duration_seconds: nextSession.durationSeconds ?? null, segments: nextSession.segments ?? null,
+          },
+        });
+        if (current) data.sessions[data.sessions.indexOf(current)] = nextSession;
+        else data.sessions.push(nextSession);
+        result = {status: "saved", id};
+        break;
+      }
+      case "session-delete": {
+        const id = validText(command.id, 120);
+        const idx = data.sessions.findIndex(r => r.id === id);
+        if (idx < 0) throw httpError("Session not found.", 404);
+        await rest(`study_sessions?id=${eq(id)}`, {method: "DELETE"});
+        data.sessions.splice(idx, 1);
+        result = {status: "saved", id};
+        break;
+      }
+      case "break-save": {
+        const id = validText(command.id, 120);
+        const kind = command.kind ?? "rest";
+        if (!["rest", "manual"].includes(kind)) throw httpError("Invalid break type.");
+        const segments = parseSegments(command.segments, currentNow, 1000, MAX_BREAK_MS);
+        const record = {id, kind, segments};
+        const current = data.breaks.find(r => r.id === id);
+        if (current && JSON.stringify(current) === JSON.stringify(record)) { result = {status: "unchanged", id}; break; }
+        if (current) throw httpError("Break ID is already in use.", 409);
+        await rest("breaks", {method: "POST", prefer: "resolution=merge-duplicates", body: {user_id: userId, id, kind, segments}});
+        data.breaks.push(record);
+        result = {status: "saved", id};
+        break;
+      }
+      case "break-delete": {
+        const id = validText(command.id, 120);
+        const idx = data.breaks.findIndex(r => r.id === id);
+        if (idx < 0) throw httpError("Break not found.", 404);
+        await rest(`breaks?id=${eq(id)}`, {method: "DELETE"});
+        data.breaks.splice(idx, 1);
+        result = {status: "saved", id};
+        break;
+      }
+      case "task-save": {
+        const id = validText(command.id, 120);
+        const title = validText(command.title, 160);
+        const date = validDateStr(command.date);
+        const subjectId = command.subjectId ? validText(command.subjectId, 120) : null;
+        if (subjectId && !findSubject(data, subjectId)) throw httpError("Select an existing subject.");
+        const status = command.status ?? "todo";
+        if (!TASK_STATES.includes(status)) throw httpError("Invalid task status.");
+        await rest("tasks", {
+          method: "POST", prefer: "resolution=merge-duplicates",
+          body: {user_id: userId, id, subject_id: subjectId, subject_name: null, title, date, status},
+        });
+        const nextTask = {id, subjectId, title, date, status};
+        const idx = data.tasks.findIndex(r => r.id === id);
+        if (idx >= 0) data.tasks[idx] = nextTask; else data.tasks.push(nextTask);
+        result = {status: "saved", id};
+        break;
+      }
+      case "task-reschedule": {
+        const id = validText(command.id, 120);
+        const fromDate = validDateStr(command.fromDate);
+        const date = validDateStr(command.date);
+        if (date !== shiftDay(fromDate, 1)) throw httpError("Select the next study day.");
+        const task = data.tasks.find(r => r.id === id);
+        if (!task) throw httpError("Task not found.", 404);
+        if (task.date === date) { result = {status: "unchanged", id}; break; }
+        if (fromDate !== studyDay(currentNow, data.settings?.timeZone)) throw httpError("The current study day has changed.", 409);
+        if (task.date !== fromDate) throw httpError("The task date has changed.", 409);
+        if (task.status === "done") throw httpError("This task is already done.", 409);
+        await rest(`tasks?id=${eq(id)}`, {method: "PATCH", body: {date}});
+        task.date = date;
+        result = {status: "saved", id};
+        break;
+      }
+      case "task-toggle": {
+        const id = validText(command.id, 120);
+        const task = data.tasks.find(r => r.id === id);
+        if (!task) throw httpError("Task not found.", 404);
+        const nextStatus = command.status ?? TASK_STATES[(TASK_STATES.indexOf(task.status) + 1) % TASK_STATES.length];
+        if (!TASK_STATES.includes(nextStatus)) throw httpError("Invalid task status.");
+        if (task.status === nextStatus) { result = {status: "unchanged", id}; break; }
+        await rest(`tasks?id=${eq(id)}`, {method: "PATCH", body: {status: nextStatus}});
+        task.status = nextStatus;
+        result = {status: "saved", id};
+        break;
+      }
+      case "task-delete": {
+        const id = validText(command.id, 120);
+        const idx = data.tasks.findIndex(r => r.id === id);
+        if (idx < 0) throw httpError("Task not found.", 404);
+        await rest(`tasks?id=${eq(id)}`, {method: "DELETE"});
+        data.tasks.splice(idx, 1);
+        result = {status: "saved", id};
+        break;
+      }
+      case "dday-save": {
+        const id = validText(command.id, 120);
+        const title = validText(command.title, 100);
+        const date = validDateStr(command.date);
+        await rest("ddays", {method: "POST", prefer: "resolution=merge-duplicates", body: {user_id: userId, id, title, date}});
+        const idx = data.ddays.findIndex(r => r.id === id);
+        if (idx >= 0) data.ddays[idx] = {id, title, date}; else data.ddays.push({id, title, date});
+        result = {status: "saved", id};
+        break;
+      }
+      case "dday-delete": {
+        const id = validText(command.id, 120);
+        const idx = data.ddays.findIndex(r => r.id === id);
+        if (idx < 0) throw httpError("D-Day target not found.", 404);
+        await rest(`ddays?id=${eq(id)}`, {method: "DELETE"});
+        data.ddays.splice(idx, 1);
+        result = {status: "saved", id};
+        break;
+      }
+      case "dayoff-toggle": {
+        const date = validDateStr(command.date);
+        const idx = data.dayOffs.indexOf(date);
+        if (idx >= 0) {
+          await rest(`day_offs?date=${eq(date)}`, {method: "DELETE"});
+          data.dayOffs.splice(idx, 1);
+          result = {status: "saved", date, dayOff: false};
+        } else {
+          await rest("day_offs", {method: "POST", prefer: "resolution=ignore-duplicates", body: {user_id: userId, date}});
+          data.dayOffs.push(date);
+          data.dayOffs.sort();
+          result = {status: "saved", date, dayOff: true};
+        }
+        break;
+      }
+      case "goal-update": {
+        const dailyGoalMinutes = Number(command.dailyGoalMinutes);
+        const streakMinMinutes = Number(command.streakMinMinutes);
+        const ok = Number.isSafeInteger(dailyGoalMinutes) && dailyGoalMinutes >= 15 && dailyGoalMinutes <= 1440
+          && Number.isSafeInteger(streakMinMinutes) && streakMinMinutes >= 5 && streakMinMinutes <= 720;
+        if (!ok) throw httpError("Daily goal must be 15 to 1440 minutes and streak minimum must be 5 to 720 minutes.");
+        let timeZone = data.settings?.timeZone ?? DEFAULT_TIMEZONE;
+        if (command.timeZone !== undefined && command.timeZone !== null && command.timeZone !== "") {
+          if (!isValidTimeZone(command.timeZone)) throw httpError("Select a valid IANA time zone.");
+          timeZone = command.timeZone.trim();
+        }
+        await rest("user_settings", {
+          method: "POST", prefer: "resolution=merge-duplicates",
+          body: {
+            user_id: userId, daily_goal_minutes: dailyGoalMinutes, streak_min_minutes: streakMinMinutes,
+            time_zone: timeZone, updated_at: new Date(currentNow).toISOString(),
+          },
+        });
+        data.settings = {dailyGoalMinutes, streakMinMinutes, timeZone};
+        break;
+      }
+      case "syllabus-save": {
+        const id = validText(command.id, 120);
+        const subjectId = validText(command.subjectId, 120);
+        if (!findSubject(data, subjectId)) throw httpError("Select an existing subject.");
+        const title = validText(command.title, 140);
+        const stage = command.stage ?? "untouched";
+        if (!MASTERY_STAGES.includes(stage)) throw httpError("Invalid mastery stage.");
+        const parentId = command.parentId ? validText(command.parentId, 120) : null;
+        const existing = data.syllabus.find(r => r.id === id);
+        const hasChildren = data.syllabus.some(r => r.parentId === id);
+        if (parentId && hasChildren) {
+          throw httpError("Move or remove subtopics before nesting this chapter under another chapter.");
+        }
+        if (existing && existing.subjectId !== subjectId && hasChildren) {
+          throw httpError("Move or remove subtopics before moving this chapter to another subject.");
+        }
+        if (parentId) {
+          const parent = data.syllabus.find(r => r.id === parentId);
+          if (!parent || parent.subjectId !== subjectId || parent.parentId !== null || parent.id === id) {
+            throw httpError("Select a valid top-level chapter in the same subject.");
+          }
+        }
+        await rest("syllabus_nodes", {
+          method: "POST", prefer: "resolution=merge-duplicates",
+          body: {user_id: userId, id, subject_id: subjectId, subject_name: null, parent_id: parentId, title, stage},
+        });
+        const nextNode = {id, subjectId, parentId, title, stage};
+        const idx = data.syllabus.findIndex(r => r.id === id);
+        if (idx >= 0) data.syllabus[idx] = nextNode; else data.syllabus.push(nextNode);
+        result = {status: "saved", id};
+        break;
+      }
+      case "syllabus-cycle": {
+        const id = validText(command.id, 120);
+        const node = data.syllabus.find(r => r.id === id);
+        if (!node) throw httpError("Syllabus item not found.", 404);
+        const nextStage = command.stage ?? MASTERY_STAGES[(MASTERY_STAGES.indexOf(node.stage) + 1) % MASTERY_STAGES.length];
+        if (!MASTERY_STAGES.includes(nextStage)) throw httpError("Invalid mastery stage.");
+        if (node.stage === nextStage) { result = {status: "unchanged", id}; break; }
+        await rest(`syllabus_nodes?id=${eq(id)}`, {method: "PATCH", body: {stage: nextStage}});
+        node.stage = nextStage;
+        result = {status: "saved", id, stage: nextStage};
+        break;
+      }
+      case "syllabus-delete": {
+        const id = validText(command.id, 120);
+        if (!data.syllabus.some(r => r.id === id)) throw httpError("Syllabus item not found.", 404);
+        const toRemove = new Set([id]);
+        let grew = true;
+        while (grew) {
+          grew = false;
+          for (const row of data.syllabus) {
+            if (row.parentId && toRemove.has(row.parentId) && !toRemove.has(row.id)) {
+              toRemove.add(row.id);
+              grew = true;
+            }
+          }
+        }
+        for (const row of data.syllabus) {
+          if (toRemove.has(row.id) && row.id !== id && row.parentId !== id) {
+            await rest(`syllabus_nodes?id=${eq(row.id)}`, {method: "DELETE"});
+          }
+        }
+        await rest(`syllabus_nodes?or=(id.${eqOr(id)},parent_id.${eqOr(id)})`, {method: "DELETE"});
+        data.syllabus = data.syllabus.filter(r => !toRemove.has(r.id));
+        result = {status: "saved", id};
+        break;
+      }
+      case "season-save": {
+        const id = validText(command.id, 120);
+        const name = validText(command.name, 80);
+        const startDate = validDateStr(command.startDate);
+        const endDate = command.endDate ? validDateStr(command.endDate) : null;
+        if (endDate && endDate < startDate) throw httpError("End date cannot be earlier than start date.");
+        const active = Boolean(command.active);
+        if (active) {
+          await rest("focus_arcs?active=eq.true", {method: "PATCH", body: {active: false}});
+          for (const arc of data.seasons) arc.active = false;
+        }
+        await rest("focus_arcs", {
+          method: "POST", prefer: "resolution=merge-duplicates",
+          body: {user_id: userId, id, name, start_date: startDate, end_date: endDate, active},
+        });
+        const nextArc = {id, name, startDate, endDate, active};
+        const idx = data.seasons.findIndex(r => r.id === id);
+        if (idx >= 0) data.seasons[idx] = nextArc; else data.seasons.push(nextArc);
+        data.seasons.sort((a, b) => b.startDate.localeCompare(a.startDate));
+        result = {status: "saved", id};
+        break;
+      }
+      case "season-delete": {
+        const id = validText(command.id, 120);
+        const idx = data.seasons.findIndex(r => r.id === id);
+        if (idx < 0) throw httpError("Focus arc not found.", 404);
+        await rest(`focus_arcs?id=${eq(id)}`, {method: "DELETE"});
+        data.seasons.splice(idx, 1);
+        result = {status: "saved", id};
+        break;
+      }
+      default:
+        throw httpError("Unknown action.");
+    }
+
+    return {source: "supabase", scope: scopeFor(userId), snapshot: data, userEmail: session.user.email ?? "", result};
+  }
+
+  return {
+    mode: "supabase",
+    auth,
+    loadProgress,
+    applyCommand,
+    issueConfirmation,
+    syncActiveTimer: saveActiveTimer,
+    signIn: auth.signIn,
+    signUp: auth.signUp,
+    requestPasswordReset: auth.requestPasswordReset,
+    beginRecovery: auth.beginRecovery,
+    clearRecovery: auth.clearRecovery,
+    updatePassword: auth.updatePassword,
+    signOut: auth.signOut,
+    getUserEmail: auth.getUserEmail,
+    hasSession: async () => Boolean(await auth.getValidSession({allowTransientFallback: true})),
+  };
+}

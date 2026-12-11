@@ -1,5 +1,7 @@
 export const SPARK_WARMUP_MS = 5 * 60000;
 export const MAX_BREAK_MS = 3 * 3600000;
+export const MAX_STUDY_SESSION_MS = 12 * 3600000;
+export const AFK_EXPIRE_MS = 24 * 3600000;
 
 export const presets = {
   stopwatch: {work: null, rest: 0, rollover: false},
@@ -66,18 +68,27 @@ export function closeRest(timer, now) {
 
 function restReading(rest, now) {
   if (rest.until != null) {
-    return {seconds: Math.max(0, Math.ceil((rest.until - now) / 1000)), done: now >= rest.until, mode: "rest", sparkPhase: null};
+    const total = Math.max(1, rest.until - rest.started);
+    const progress = Math.min(1, Math.max(0, (now - rest.started) / total));
+    return {seconds: Math.max(0, Math.ceil((rest.until - now) / 1000)), done: now >= rest.until, mode: "rest", sparkPhase: null, progress};
   }
   const ms = Math.max(0, now - rest.started);
-  return {seconds: Math.floor(Math.min(ms, MAX_BREAK_MS) / 1000), done: ms >= MAX_BREAK_MS, mode: "rest", sparkPhase: null};
+  return {seconds: Math.floor(Math.min(ms, MAX_BREAK_MS) / 1000), done: ms >= MAX_BREAK_MS, mode: "rest", sparkPhase: null, progress: null};
 }
 
 function sparkReading(active, ms) {
   if (!active || ms < SPARK_WARMUP_MS) {
     const remaining = Math.max(0, Math.ceil((SPARK_WARMUP_MS - ms) / 1000));
-    return {seconds: remaining, done: false, mode: "study", sparkPhase: active ? "warmup" : "ready"};
+    const progress = active ? Math.min(1, Math.max(0, ms / SPARK_WARMUP_MS)) : 0;
+    return {seconds: remaining, done: false, mode: "study", sparkPhase: active ? "warmup" : "ready", progress};
   }
-  return {seconds: Math.floor(ms / 1000), done: false, mode: "study", sparkPhase: "ignited"};
+  return {
+    seconds: Math.floor(Math.min(ms, MAX_STUDY_SESSION_MS) / 1000),
+    done: ms >= MAX_STUDY_SESSION_MS,
+    mode: "study",
+    sparkPhase: "ignited",
+    progress: null,
+  };
 }
 
 export function timerReading(timer, now) {
@@ -85,6 +96,10 @@ export function timerReading(timer, now) {
   const {work, rollover} = presetDurations(timer);
   const ms = activeElapsedMs(timer.active, now);
   if (rollover) return sparkReading(timer.active, ms);
-  const seconds = work === null ? Math.floor(ms / 1000) : Math.max(0, Math.ceil((work - ms) / 1000));
-  return {seconds, done: !!timer.active && work !== null && ms >= work, mode: "study", sparkPhase: null};
+  const seconds = work === null
+    ? Math.floor(Math.min(ms, MAX_STUDY_SESSION_MS) / 1000)
+    : Math.max(0, Math.ceil((work - ms) / 1000));
+  const progress = work !== null && work > 0 ? Math.min(1, Math.max(0, ms / work)) : null;
+  const done = Boolean(timer.active) && (work !== null ? ms >= work : ms >= MAX_STUDY_SESSION_MS);
+  return {seconds, done, mode: "study", sparkPhase: null, progress};
 }

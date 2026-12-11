@@ -1,76 +1,53 @@
-import {shiftMonth} from "../../shared/data.mjs";
+import {dateLabel, shiftDay, shiftMonth} from "../../shared/data.mjs";
 import {findSubject} from "../../shared/model.mjs";
-import {buildFocusCapsule, capsuleSvg} from "../core/insights.mjs";
-import {buildImportPrompt} from "../core/import-prompt.mjs";
+import {arcDateSpan, buildFocusCapsule, capsuleSvg, dateInSpan} from "../core/insights.mjs";
 import {defaultPreferences, settings} from "../core/preferences.mjs";
 import {presets} from "../core/timer.mjs";
 import {removePendingEntry, replacePendingSession} from "../core/timer-session.mjs";
 import {
-  buildDeleteCommand, buildOwnerCommand, buildPendingSessionPatch, buildSessionCommand,
-  deleteRoutineRecord, parseCustomTimerFields, saveRoutineRecord,
+  buildDeleteCommand, buildOwnerCommand, buildPendingSessionPatch, buildPracticeResultCommand, buildSessionCommand,
+  parseCustomTimerFields,
 } from "../core/app-forms.mjs";
 import {
-  attemptDetail, consentForm, customTimerForm, ddayForm, goalForm, helpMarkup,
-  ownerForm, pendingSessionForm, sessionForm, subjectForm, subjectManagementMarkup,
+  attemptDetail, consentForm, customTimerForm, ddayForm, goalForm,
+  ownerForm, pendingSessionForm, practiceResultForm, sessionForm, subjectForm, subjectManagementMarkup,
   taskForm, themeForm,
 } from "./views.mjs";
 import {sessionDetailMarkup} from "./planner-views.mjs";
-import {
-  arcForm, renderArcsDialog, renderFocusCapsule, routinesDialogMarkup, syllabusForm,
-} from "./studio-views.mjs";
-import {patchTimerNoise} from "./dom-patch.mjs";
+import {arcForm, renderArcsDialog, renderFocusCapsule, syllabusForm} from "./insights-views.mjs";
 
 function escapeAttr(value) {
   if (typeof CSS !== "undefined" && typeof CSS.escape === "function") return CSS.escape(value);
   return String(value).replace(/["\\]/g, "\\$&");
 }
 
-function resolveRoutineCategory(routine, audio, audioController, state, notices) {
-  if (routine.categoryId === null) return;
-  if (audio.categories.some(item => item.id === routine.categoryId)) {
-    state.audioTouched = true;
-    audioController.selectSource({kind: "catalog", categoryId: routine.categoryId});
-    return;
-  }
-  notices.push("Saved audio category is unavailable in the current catalog.");
-}
-
-function applyRoutineTimerMode(routine, ctx, notices) {
-  const {state, setDraft, savePref} = ctx;
-  const draftActive = Boolean(state.timer.active || state.timer.rest);
-  if (draftActive) {
-    notices.push("Active timer draft preserved. Finish or discard the current session to change timer mode.");
-    return true;
-  }
-  if (routine.clockMode === "stopwatch") {
-    setDraft({...state.timer, preset: "stopwatch", nextRest: 0, recoveryReason: ""});
-    return false;
-  }
-  const customWork = Math.max(1, Math.min(240, routine.durationMinutes));
-  savePref({customWork});
-  setDraft({...state.timer, preset: "custom", customWork, nextRest: 0, recoveryReason: ""});
-  return false;
-}
-
 export function createAppHandlers(ctx) {
   const {
-    doc, win, loc, hist, ui, state, storage, randomId, page, render, refresh, request,
-    change, syncPending, setDraft, savePref, saveStudio, notify, showDialog,
-    audioController, appearance, toggleZen, startOrToggleSubject, startSpark5,
+    doc, win, loc, hist, ui, state, randomId, page, render, refresh, request,
+    issueConfirmation, verifyOwner, signIn, signUp, requestPasswordReset, updatePassword, setAuthMode, signOut,
+    change, syncPending, setDraft, savePref, notify, showDialog, revertThemePreview,
+    appearance, selectTimerSubject, startOrToggleSubject, startSpark5,
     finishTimer, discardTimer, discardTimerDraft, startRest, endRest, resolveIdleGap,
   } = ctx;
 
-  function calendar(date, {keepPicker = false} = {}) {
+  function calendar(date, {keepPicker = false, section} = {}) {
     const onCalendar = page() === "calendar";
     const pickerWasOpen = state.calendarPickerOpen;
     state.calendarDay = date;
     if (!keepPicker) state.calendarPickerOpen = false;
     const url = new URL(loc.href);
-    url.searchParams.delete("hari");
     url.searchParams.set("day", date);
     url.hash = "calendar";
     (onCalendar ? hist?.replaceState : hist?.pushState)?.call(hist, hist.state, "", url);
     render();
+    if (section === "plan") {
+      const heading = ui.content.querySelector?.("#calendar-plan-heading");
+      if (heading) {
+        heading.focus({preventScroll: true});
+        heading.scrollIntoView({block: "center"});
+        return;
+      }
+    }
     if (!onCalendar) { ui.content.focus?.({preventScroll: true}); win.scrollTo?.(0, 0); return; }
     if (keepPicker) return;
     const toggle = ui.content.querySelector?.('[data-action="calendar-picker"]');
@@ -79,60 +56,12 @@ export function createAppHandlers(ctx) {
   }
 
   async function showConsent(action, id) {
-    const {token, name} = await request("/api/confirmation", {action, id});
+    const {token, name} = issueConfirmation
+      ? await issueConfirmation(action, id)
+      : await request("/api/confirmation", {action, id});
     const titles = {"subject-archive": "Archive subject", "subject-restore": "Restore subject", "subject-delete": "Delete subject permanently"};
     showDialog(titles[action], consentForm(action, id, name, token));
     ui.body.querySelector?.('[data-action="close"]')?.focus?.();
-  }
-
-  function showRoutines(editingId = null) {
-    state.editingRoutineId = editingId;
-    const audio = audioController.read();
-    const editing = editingId ? state.studio.routines.find(item => item.id === editingId) ?? null : null;
-    const defaults = {
-      categoryId: audio.source?.kind === "catalog" ? audio.source.categoryId : "",
-      clockMode: state.timer.preset === "stopwatch" ? "stopwatch" : "countdown",
-      durationMinutes: state.timer.preset === "focus25" ? 25 : state.timer.preset === "focus50" ? 50 : state.preferences.customWork,
-      volume: Math.round(Math.max(0, Math.min(1, audio.volume)) * 100),
-      endAction: state.studio.countdownEndAction, autoStart: false,
-    };
-    showDialog("Saved routines", routinesDialogMarkup(state.studio.routines, audio.categories, editing, defaults));
-  }
-
-  function applyRoutine(routineId) {
-    const routine = state.studio.routines.find(item => item.id === routineId);
-    if (!routine) return;
-    if (routine.requiresEdit) {
-      notify("Routine duration exceeds 240 minutes. Save an updated duration to apply it.", true);
-      showRoutines(routine.id);
-      return;
-    }
-    const notices = [];
-    resolveRoutineCategory(routine, audioController.read(), audioController, state, notices);
-    audioController.setVolume(routine.volume / 100);
-    saveStudio({countdownEndAction: routine.endAction});
-    const draftActive = applyRoutineTimerMode(routine, ctx, notices);
-    if (routine.autoStart) {
-      state.audioTouched = true;
-      if (audioController.read().source) void audioController.play();
-      if (!draftActive && state.subjectId) startOrToggleSubject(state.subjectId);
-      else if (!draftActive) notices.push("Add a subject to start the timer with this routine.");
-    }
-    notify(notices.length ? notices.join(" ") : `Applied routine ${routine.name}.`, notices.length > 0);
-    render();
-  }
-
-  function saveRoutineForm(form, fields) {
-    state.studio = saveRoutineRecord(fields, {id: form.dataset.id || randomId(), studio: state.studio, storage});
-    state.editingRoutineId = null;
-  }
-
-  function deleteRoutine(routineId) {
-    const result = deleteRoutineRecord(routineId, {studio: state.studio, storage});
-    if (!result.ok) { notify(result.error, true); return; }
-    state.studio = result.studio;
-    showRoutines(state.editingRoutineId === routineId ? null : state.editingRoutineId);
-    render();
   }
 
   async function runOwnerMutation(command, closeAfter = false) {
@@ -143,7 +72,8 @@ export function createAppHandlers(ctx) {
 
   function downloadCapsule() {
     const arc = (state.snapshot.seasons ?? []).find(row => row.id === state.arcId) ?? null;
-    const svg = capsuleSvg(buildFocusCapsule(state.snapshot, state.today, state.capsuleScope, arc));
+    const accent = state.preferences?.accent ?? "spruce";
+    const svg = capsuleSvg(buildFocusCapsule(state.snapshot, state.today, state.capsuleScope, arc), accent);
     const url = URL.createObjectURL(new Blob([svg], {type: "image/svg+xml;charset=utf-8"}));
     const link = doc.createElement("a");
     link.href = url;
@@ -163,96 +93,56 @@ export function createAppHandlers(ctx) {
     render();
   }
 
+  function previewTheme(draft) {
+    if (appearance.preview) appearance.preview({appearance: draft.appearance, accent: draft.accent});
+    else {
+      appearance.setAppearance(draft.appearance);
+      appearance.setAccent(draft.accent);
+    }
+  }
+
   const radioActions = {
-    "studio-face": el => { savePref({deskFace: el.dataset.face}); render(); },
-    "audio-source": el => {
-      state.audioTouched = true;
-      const source = el.dataset.sourceKind === "catalog"
-        ? {kind: "catalog", categoryId: el.dataset.sourceId}
-        : {kind: "noise", noise: el.dataset.sourceId};
-      audioController.selectSource(source);
-    },
     "appearance-mode": el => {
       if (!state.themeDraft) return;
       state.themeDraft = settings({...state.themeDraft, appearance: el.dataset.appearance});
       const input = ui.body.querySelector?.('input[name="appearance"]');
       if (input) input.value = el.dataset.appearance;
-      appearance.setAppearance(el.dataset.appearance);
+      previewTheme(state.themeDraft);
     },
     "accent-choice": el => {
       if (!state.themeDraft) return;
       state.themeDraft = settings({...state.themeDraft, accent: el.dataset.accent});
       const input = ui.body.querySelector?.('input[name="accent"]');
       if (input) input.value = el.dataset.accent;
-      appearance.setAccent(el.dataset.accent);
+      previewTheme(state.themeDraft);
     },
   };
 
-  let importPromptRevision = 0;
-
-  function syncImportPrompt() {
-    const builder = ui.body?.querySelector?.("[data-prompt-builder]");
-    if (!builder) return;
-    importPromptRevision++;
-    const mode = builder.querySelector?.('[name="subjectMode"]')?.value ?? "auto";
-    const activeSubjects = (state.snapshot?.subjects ?? []).filter(subject => subject && !subject.archived);
-    const customWrap = builder.querySelector?.("[data-custom-subject-wrap]");
-    if (customWrap) customWrap.hidden = mode !== "custom";
-    const activeWrap = builder.querySelector?.("[data-active-subjects-wrap]");
-    if (activeWrap) activeWrap.hidden = mode !== "auto" || activeSubjects.length === 0;
-    const preview = builder.querySelector?.("[data-import-prompt]");
-    if (preview) {
-      preview.value = buildImportPrompt({
-        subjects: activeSubjects,
-        subjectMode: mode,
-        customSubject: builder.querySelector?.('[name="customSubject"]')?.value ?? "",
-        includeActiveSubjects: Boolean(builder.querySelector?.('[name="includeActiveSubjects"]')?.checked ?? true),
-        screenshotLabel: builder.querySelector?.('[name="screenshotLabel"]')?.value ?? "",
-        sourceActivity: builder.querySelector?.('[name="sourceActivity"]')?.value ?? "",
-        resultDate: builder.querySelector?.('[name="resultDate"]')?.value ?? "",
-        notes: builder.querySelector?.('[name="notes"]')?.value ?? "",
-      });
-    }
-    const status = builder.querySelector?.("[data-copy-status]");
-    if (status) status.textContent = "";
-  }
-
-  async function copyImportPrompt() {
-    const builder = ui.body?.querySelector?.("[data-prompt-builder]");
-    const preview = builder?.querySelector?.("[data-import-prompt]");
-    const status = builder?.querySelector?.("[data-copy-status]");
-    if (!preview) return;
-    const revision = ++importPromptRevision;
-    const text = preview.value ?? preview.textContent ?? "";
-    const isCurrent = () => revision === importPromptRevision && ui.dialog?.open
-      && ui.body?.querySelector?.("[data-prompt-builder]") === builder
-      && builder.querySelector?.("[data-import-prompt]") === preview
-      && builder.querySelector?.("[data-copy-status]") === status
-      && (preview.value ?? preview.textContent ?? "") === text;
-    if (status) status.textContent = "";
-    const writeText = win?.navigator?.clipboard?.writeText;
-    if (typeof writeText === "function") {
-      try {
-        await writeText.call(win.navigator.clipboard, text);
-        if (!isCurrent()) return;
-        if (status) status.textContent = "Copied prompt";
-        return;
-      } catch {
-        // Fall through to manual copy selection fallback.
-      }
-    }
-    if (!isCurrent()) return;
-    preview.focus?.();
-    preview.select?.();
-    if (status) status.textContent = "Clipboard unavailable. Press Ctrl+C or Cmd+C to copy the selected prompt.";
-  }
-
-  const timerAndAudioActions = {
+  const timerActions = {
     skip: () => ui.content.focus?.(),
-    about: () => showDialog("Import guide", helpMarkup(state.snapshot)),
-    "import-copy": copyImportPrompt,
+    "practice-add": () => showDialog("Add result", practiceResultForm(state.snapshot, {
+      id: randomId(), date: state.today, subjectId: page() === "progress" ? state.filter : null,
+    })),
     owner: () => showDialog("Owner access", ownerForm(Boolean(state.token))),
-    close: el => el?.closest?.("dialog")?.close?.() ?? ui.dialog.close?.(),
+    "supabase-signout": async () => { await signOut?.(); },
+    "auth-mode": el => setAuthMode?.(el.dataset.mode),
+    "toggle-password": el => {
+      const wrap = el.closest?.(".password-field");
+      const input = wrap?.querySelector?.("input");
+      if (!input) return;
+      const show = input.type === "password";
+      input.type = show ? "text" : "password";
+      el.setAttribute("aria-pressed", show ? "true" : "false");
+      el.setAttribute("aria-label", show ? "Hide password" : "Show password");
+      const use = el.querySelector?.("use");
+      use?.setAttribute?.("href", `/icons.svg#${show ? "eye-off" : "eye"}`);
+    },
+    close: el => {
+      const dialog = el?.closest?.("dialog") ?? ui.dialog;
+      const reverted = dialog === ui.dialog && Boolean(revertThemePreview?.());
+      dialog?.close?.();
+      if (reverted) render();
+    },
     refresh, "sync-pending": syncPending,
     "pending-edit": el => {
       const cmd = state.pending.find(row => row.id === el.dataset.id && row.action === "session-save");
@@ -272,18 +162,7 @@ export function createAppHandlers(ctx) {
     "start-rest": () => startRest(false), "manual-rest": () => startRest(true),
     "pulse-rest": el => startRest(false, Number(el.dataset.minutes) * 60000), "end-rest": () => endRest(false),
     "idle-trim": () => resolveIdleGap("trim"), "idle-keep": () => resolveIdleGap("keep"), "idle-discard": () => resolveIdleGap("discard"),
-    "subject-play": el => startOrToggleSubject(el.dataset.id), "zen-toggle": toggleZen,
-    "fullscreen-toggle": async () => {
-      const shell = ui.content?.querySelector?.(".studio-shell");
-      if (!shell) return;
-      if (doc.fullscreenElement) await doc.exitFullscreen?.();
-      else await shell.requestFullscreen?.();
-    },
-    "audio-toggle": () => { state.audioTouched = true; return audioController.toggle(); },
-    "audio-mute": () => audioController.toggleMute(),
-    "routine-apply": el => applyRoutine(el.dataset.routineId), "routines-manage": () => showRoutines(null),
-    "routine-edit": el => showRoutines(el.dataset.routineId), "routine-delete": el => deleteRoutine(el.dataset.routineId),
-    "routine-cancel": () => showRoutines(null),
+    "subject-play": el => startOrToggleSubject(el.dataset.id),
     "custom-timer": () => showDialog("Custom timer durations", customTimerForm(state.preferences)),
     "timer-preset": el => {
       if (!Object.hasOwn(presets, el.dataset.preset) || state.timer.active || state.timer.rest) return;
@@ -296,6 +175,11 @@ export function createAppHandlers(ctx) {
   const catalogAndPlannerActions = {
     "subject-create": () => showDialog("Add subject", subjectForm()),
     "subject-manage": el => { const s = findSubject(state.snapshot, el.dataset.id); if (s) showDialog(s.name, subjectManagementMarkup(state.snapshot, state, s)); },
+    "subject-pin": async el => {
+      const pinned = el.getAttribute("aria-pressed") !== "true";
+      await runOwnerMutation({action: "subject-pin", id: el.dataset.id, pinned});
+      notify(pinned ? "Subject pinned." : "Subject unpinned.");
+    },
     "subject-edit": el => showDialog("Edit subject", subjectForm(findSubject(state.snapshot, el.dataset.id))),
     "subject-up": async el => { await runOwnerMutation({action: "subject-move", id: el.dataset.id, direction: "up"}); catalogAndPlannerActions["subject-manage"](el); },
     "subject-down": async el => { await runOwnerMutation({action: "subject-move", id: el.dataset.id, direction: "down"}); catalogAndPlannerActions["subject-manage"](el); },
@@ -307,26 +191,60 @@ export function createAppHandlers(ctx) {
     "syllabus-edit": el => { const n = (state.snapshot.syllabus ?? []).find(r => r.id === el.dataset.id); if (n) showDialog("Edit syllabus item", syllabusForm(state.snapshot, n.subjectId, n)); },
     "syllabus-cycle": el => runOwnerMutation({action: "syllabus-cycle", id: el.dataset.id}),
     "syllabus-delete": el => runOwnerMutation({action: "syllabus-delete", id: el.dataset.id}),
+    "chapter-toggle": el => {
+      if (!(state.collapsedChapters instanceof Set)) state.collapsedChapters = new Set();
+      const id = el.dataset.id;
+      if (state.collapsedChapters.has(id)) state.collapsedChapters.delete(id);
+      else state.collapsedChapters.add(id);
+      render();
+    },
     "arcs-manage": () => showDialog("Focus arcs", renderArcsDialog(state.snapshot, state)),
     "arc-create": () => showDialog("New Focus arc", arcForm(null, state.today)),
     "arc-edit": el => { const a = (state.snapshot.seasons ?? []).find(r => r.id === el.dataset.id); if (a) showDialog("Edit Focus arc", arcForm(a, state.today)); },
     "arc-delete": async el => { await change({action: "season-delete", id: el.dataset.id}); showDialog("Focus arcs", renderArcsDialog(state.snapshot, state)); render(); },
     "pace-echo-toggle": () => { savePref({paceEcho: !state.preferences.paceEcho}); render(); },
+    "stats-prev": () => { state.statsOffset = (state.statsOffset ?? 0) - 1; render(); },
+    "stats-next": () => { state.statsOffset = Math.min(0, (state.statsOffset ?? 0) + 1); render(); },
     "capsule-open": () => showDialog("Focus capsule", renderFocusCapsule(state.snapshot, state)),
     "capsule-scope": el => { state.capsuleScope = el.dataset.scope; showDialog("Focus capsule", renderFocusCapsule(state.snapshot, state)); },
     "capsule-download": downloadCapsule,
-    "calendar-day": el => calendar(el.dataset.day),
+    "calendar-day": el => calendar(el.dataset.day, {section: el.dataset.calendarSection}),
+    "previous-day": () => calendar(shiftDay(state.calendarDay ?? state.today, -1)),
+    "next-day": () => calendar(shiftDay(state.calendarDay ?? state.today, 1)),
     "calendar-picker": () => { state.calendarPickerOpen = !state.calendarPickerOpen; render(); },
     "previous-month": () => calendar(shiftMonth(state.calendarDay, -1), {keepPicker: true}),
     "next-month": () => calendar(shiftMonth(state.calendarDay, 1), {keepPicker: true}),
     "this-week": () => calendar(state.today),
     "dayoff-toggle": el => runOwnerMutation({action: "dayoff-toggle", date: el.dataset.day}),
+    "break-delete": el => runOwnerMutation({action: "break-delete", id: el.dataset.id}),
     "session-create": () => showDialog("Add study session", sessionForm(state.snapshot, state.subjectId, state.calendarDay, null)),
     "session-detail": el => { const m = sessionDetailMarkup(state.snapshot, state.calendarDay, el.dataset.id); if (m) showDialog("Session details", m); },
     "session-edit": el => { const s = state.snapshot.sessions.find(r => r.id === el.dataset.id); showDialog(s ? "Edit session" : "Add study session", sessionForm(state.snapshot, state.subjectId, state.calendarDay, s)); },
     "session-delete": el => runOwnerMutation({action: "session-delete", id: el.dataset.id}, true),
     "task-create": () => showDialog("Add study task", taskForm(state.snapshot, state.subjectId, state.calendarDay, null)),
     "task-edit": el => { const t = (state.snapshot.tasks ?? []).find(r => r.id === el.dataset.id); showDialog(t ? "Edit task" : "Add study task", taskForm(state.snapshot, state.subjectId, state.calendarDay, t)); },
+    "task-reschedule": async el => {
+      if (el.hasAttribute("aria-disabled")) return;
+      const {id, day: fromDate} = el.dataset;
+      if (fromDate !== state.today) {
+        notify("Move to tomorrow is available for tasks on the current study day.", true);
+        return;
+      }
+      const date = shiftDay(state.today, 1);
+      el.setAttribute("aria-disabled", "true");
+      try {
+        await change({action: "task-reschedule", id, fromDate, date});
+        const hadFocus = doc.activeElement === el;
+        render();
+        if (hadFocus) ui.content.querySelector?.('.tasks-panel [data-action="task-create"]')?.focus?.({preventScroll: true});
+        notify(`Task moved to tomorrow (${dateLabel(date)}).`, true);
+      } catch (error) {
+        if (error.status === 404 || error.status === 409) await refresh();
+        throw error;
+      } finally {
+        el.removeAttribute("aria-disabled");
+      }
+    },
     "task-toggle": el => runOwnerMutation({action: "task-toggle", id: el.dataset.id}),
     "task-delete": el => runOwnerMutation({action: "task-delete", id: el.dataset.id}),
     "dday-create": el => { const d = (state.snapshot.ddays ?? []).find(r => r.id === el.dataset.id); showDialog(d ? "Edit D-Day target" : "Add D-Day target", ddayForm(d, state.today)); },
@@ -337,16 +255,27 @@ export function createAppHandlers(ctx) {
     "card-up": el => moveCard(el.dataset.id, -1), "card-down": el => moveCard(el.dataset.id, 1),
     "theme-reset": () => {
       state.themeDraft = defaultPreferences();
-      appearance.setAppearance(state.themeDraft.appearance);
-      appearance.setAccent(state.themeDraft.accent);
+      previewTheme(state.themeDraft);
       showDialog("Appearance and metrics", themeForm(state.themeDraft));
       render();
     },
   };
 
-  const actions = {...timerAndAudioActions, ...catalogAndPlannerActions};
+  const actions = {...timerActions, ...catalogAndPlannerActions};
 
   const formActions = {
+    "practice-save": async (form, fields) => {
+      const {subjectId} = await change(buildPracticeResultCommand(form, fields));
+      if (state.filter !== "all" && state.filter !== subjectId) state.filter = "all";
+      const arc = (state.snapshot.seasons ?? []).find(row => row.id === state.arcId);
+      if (arc && !dateInSpan(arcDateSpan(arc, state.today), fields.date)) state.arcId = "all";
+      if (page() !== "progress") {
+        const url = new URL(loc.href);
+        url.hash = "progress";
+        hist?.pushState?.(hist.state, "", url);
+      }
+      notify("Result saved.");
+    },
     subject: (form, fields) => change(buildOwnerCommand("subject", form, fields, randomId)),
     session: (form, fields) => change(buildSessionCommand(form, fields, {snapshot: state.snapshot, calendarDay: state.calendarDay, randomId})),
     "pending-session": (form, fields) => {
@@ -356,7 +285,6 @@ export function createAppHandlers(ctx) {
       void syncPending();
     },
     consent: (form, fields) => change(buildDeleteCommand(form, fields)),
-    routine: saveRoutineForm,
     discard: () => { discardTimerDraft(); notify("Focus session discarded."); },
     task: (form, fields) => change(buildOwnerCommand("task", form, fields, randomId)),
     syllabus: (form, fields) => change(buildOwnerCommand("syllabus", form, fields, randomId)),
@@ -370,58 +298,75 @@ export function createAppHandlers(ctx) {
     },
     theme: () => {
       if (!state.themeDraft) return;
-      const draft = state.themeDraft;
-      savePref(draft, {throwOnFail: true});
+      const {appearance: mode, accent, order, warnOnClose} = state.themeDraft;
+      savePref({appearance: mode, accent, order, warnOnClose: Boolean(warnOnClose)}, {throwOnFail: true});
       state.themeDraft = null;
-      appearance.setAppearance(state.preferences.appearance);
-      appearance.setAccent(state.preferences.accent);
+      if (appearance.commit) appearance.commit({appearance: mode, accent});
+      else {
+        appearance.setAppearance(mode);
+        appearance.setAccent(accent);
+      }
     },
     owner: async (_, fields) => {
       const previous = state.token;
       state.token = String(fields.token ?? "").trim();
-      try { await request("/api/owner", {}); } catch (error) { state.token = previous; throw error; }
+      try {
+        if (verifyOwner) await verifyOwner();
+        else await request("/api/owner", {});
+      } catch (error) { state.token = previous; throw error; }
       if (state.pending.length) void syncPending();
+    },
+    "supabase-signin": async (_, fields) => {
+      await signIn?.(fields.email, fields.password);
+    },
+    "supabase-signup": async (_, fields) => {
+      if (fields.password !== fields.confirmPassword) throw new Error("Passwords do not match.");
+      await signUp?.(fields.email, fields.password);
+    },
+    "supabase-forgot": async (_, fields) => {
+      await requestPasswordReset?.(fields.email);
+    },
+    "supabase-recovery": async (_, fields) => {
+      if (fields.password !== fields.confirmPassword) throw new Error("Passwords do not match.");
+      await updatePassword?.(fields.password);
     },
   };
 
   const controlHandlers = {
-    subject: el => { state.subjectId = el.value; render(); },
-    "mastery-subject": el => { state.masterySubjectId = el.value; render(); },
-    arc: el => { state.arcId = el.value; render(); },
-    noise: el => {
-      const value = el.value;
-      savePref({noise: value});
-      if (value === "off") {
-        if (audioController.read().source?.kind === "noise") audioController.pause({immediate: true});
-        patchTimerNoise(ui.content, audioController.read());
+    subject: el => {
+      if (state.timer.rest) return;
+      const chosen = findSubject(state.snapshot, el.value);
+      if (!chosen || chosen.archived) return;
+      if (state.timer.active) {
+        const nextTimer = structuredClone(state.timer);
+        nextTimer.active.subjectId = chosen.id;
+        selectTimerSubject(chosen.id);
+        setDraft(nextTimer, state.pending, {syncRemote: true});
+        render();
         return;
       }
-      state.audioTouched = true;
-      audioController.selectSource({kind: "noise", noise: value});
-      void audioController.play();
-      patchTimerNoise(ui.content, audioController.read());
+      selectTimerSubject(chosen.id);
+      render();
     },
-    "audio-volume": el => {
-      const pct = Math.max(0, Math.min(100, Math.round(Number(el.value))));
-      el.style?.setProperty?.("--volume-pct", `${pct}%`);
-      el.setAttribute?.("aria-valuetext", `${pct} percent`);
-      const valueEl = ui.content?.querySelector?.("[data-volume-value]");
-      if (valueEl) valueEl.textContent = `${pct}%`;
-      audioController.setVolume(pct / 100);
+    "warn-on-close": el => {
+      if (!state.themeDraft) return;
+      state.themeDraft = settings({...state.themeDraft, warnOnClose: Boolean(el.checked)});
     },
-    "end-action": el => { saveStudio({countdownEndAction: el.value}); },
-    "countdown-chime": el => { saveStudio({countdownChime: Boolean(el.checked)}); if (el.checked) void audioController.armChime(); },
-    "quiet-active": el => {
-      const quietActive = Boolean(el.checked);
-      saveStudio({quietActive});
-      const shell = ui.content?.querySelector?.(".studio-shell");
-      if (shell) shell.dataset.quietActive = quietActive ? "true" : "false";
-    },
-    "intention-enabled": el => { saveStudio({intentionEnabled: Boolean(el.checked)}); render(); },
-    period: el => { state.period = el.value; render(); ui.content.querySelector?.('[data-control="period"]')?.focus?.(); },
+    "mastery-subject": el => { state.masterySubjectId = el.value; render(); },
+    "mastery-filter": el => { state.masteryFilter = el.value; render(); },
+    arc: el => { state.arcId = el.value; state.statsOffset = 0; render(); },
+    period: el => { state.period = el.value; state.statsOffset = 0; render(); ui.content.querySelector?.('[data-control="period"]')?.focus?.(); },
     filter: el => { state.filter = el.value; render(); ui.content.querySelector?.('[data-control="filter"]')?.focus?.(); },
-    "import-prompt": () => syncImportPrompt(),
+    "practice-subject": el => {
+      const label = el.form.querySelector("[data-new-subject]");
+      const input = el.form.querySelector('[name="newSubjectName"]');
+      const adding = el.value === "new";
+      label.hidden = !adding;
+      input.disabled = !adding;
+      input.required = adding;
+      if (adding) input.focus();
+    },
   };
 
-  return {radioActions, actions, formActions, controlHandlers, showRoutines, applyRoutine, saveRoutineForm};
+  return {radioActions, actions, formActions, controlHandlers};
 }

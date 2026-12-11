@@ -1,73 +1,38 @@
-# Focus
+# Focus-Web
 
-Focus mencatat waktu belajar per mata pelajaran, menyimpan sesi dan rencana belajar, serta memutar audio latar. Timer, Studio, Calendar, Stats, dan Progress memakai satu timer belajar dan satu pemutar audio. Audio tetap berjalan saat Anda berpindah halaman.
+Focus-Web tracks study time by subject, logs sessions and study tasks on a calendar, summarizes study stats and arcs, and tracks assessment progress across four views: **Timer**, **Calendar**, **Stats**, and **Progress**.
 
-## Jalankan proyek
+## Run locally
 
-Gunakan Node.js 22.12 atau lebih baru. Jalankan perintah ini dari folder repo.
+Use Node.js 22.12 or newer. From the repository root:
 
 ```sh
 node server.mjs
 ```
 
-Buka [Focus](http://127.0.0.1:4327/). Server hanya mendengarkan pada `127.0.0.1`. Variabel `PORT` menerima bilangan bulat 0 hingga 65535. Nilai 0 memilih port sementara yang ditampilkan saat server mulai.
+Open `http://127.0.0.1:4327/`. The server listens on `127.0.0.1`. `PORT` accepts a whole number from `0` to `65535` (`0` selects an ephemeral port printed on startup).
 
-Focus tidak memerlukan paket npm saat dijalankan. Font, ikon SVG, dan aset browser tersedia di repo. Suara Brown, Pink, dan White noise tetap tersedia tanpa koleksi audio lokal. Browser tidak memutar audio sampai Anda menekan Play atau menerapkan routine yang mengaktifkan audio.
+Focus-Web requires zero runtime npm packages. Fonts, SVG icons, and browser modules are self-hosted in `src/public/`.
 
-Server membaca `.env` di root repo saat mulai. Variabel lingkungan yang sudah disetel tetap memiliki prioritas. `STUDY_ENV_FILE` dapat menunjuk berkas konfigurasi lain. Skrip impor membaca berkas yang sama menggunakan parser Node.js; token tidak perlu disalin ke terminal atau chat. Berkas `.env` tidak dilacak Git.
+The server reads `.env` at the repository root on startup. Existing environment variables take precedence, and `STUDY_ENV_FILE` can point to an alternate configuration file. `.env` is Git-ignored.
 
-## Simpan data belajar
+## Data storage
 
-Tanpa konfigurasi GitHub atau berkas lokal, server menyimpan riwayat belajar dalam memori. Riwayat tersebut hilang saat server berhenti. Untuk menyimpan riwayat dan tanda terima impor pada komputer ini, tambahkan `STUDY_LOCAL_PATH=.focus/progress.json` ke `.env`. Gunakan satu proses server untuk berkas itu. Penyimpanan lokal menulis secara atomik dan mempertahankan scope data setelah restart. Folder `.focus/` diabaikan Git; cadangkan folder ini bila pindah komputer.
+Without Supabase, local file, or GitHub configuration, the local server keeps study history in memory for the current process.
 
-Pengaturan tampilan, preferensi audio, dan draft timer disimpan di browser bila penyimpanan tersedia. Draft timer mengikuti scope data server dan bukan cadangan riwayat belajar.
+- **Online personal storage with Supabase (zero-dependency static web):**
+  1. From this directory, sign in with `supabase login` using Supabase CLI v3. For a new project, run `supabase projects create Focus`, then run `supabase link <project-ref>` with its project reference. Preview the ordered SQL migrations with `supabase db push --remote --dry-run`, then apply them with `supabase db push --remote`. They include the [baseline schema](supabase/migrations/20261210_focus_schema.sql), the [save-result function](supabase/migrations/20261211_save_practice_result.sql), and the [time zone and timer changes](supabase/migrations/20261212_user_timezone_and_active_timer.sql).
+  2. For personal use, turn off **Allow new users to sign up** in Supabase Authentication settings. In **Authentication → Users**, create and confirm your email/password user, then use **Sign in** in Focus-Web. The **Create account** form requires public sign-ups to be enabled.
+  3. For local development against the hosted database, put the project URL in `SUPABASE_URL` and its publishable API key in `SUPABASE_ANON_KEY` in `.env`. Run `node server.mjs`.
+  4. For a static deployment at a domain root, set those two variables on the host, build with `node scripts/build-static.mjs`, and publish `dist`. Set the Auth Site URL to your deployed origin so confirmation and recovery links return to Focus-Web.
+- **Local persistence:** set `STUDY_LOCAL_PATH=.focus/progress.json` in `.env` (use one server process per file). `.focus/` is Git-ignored.
+- **GitHub persistence:** set `STUDY_GITHUB_REPO` (`owner/repo`) and `STUDY_GITHUB_TOKEN`. The server reads and updates `data/progress.json` on `main` using commit-version CAS checks.
+- **Access tokens.** Set `STUDY_OWNER_TOKEN` for GitHub-backed owner management. If the retired `STUDY_IMPORT_TOKEN` is still configured, keep it distinct from the owner token. Owner routes reject the retired token.
 
-Penyimpanan browser mengikuti origin, termasuk host dan port. `localhost` dan `127.0.0.1`, atau dua port berbeda, memiliki penyimpanan terpisah. Focus membaca pengaturan browser lama tanpa menghapus kunci asalnya.
+Appearance preferences (`focus:appearance`), keyboard shortcut toggle (`focus:shortcuts`), Supabase session (`focus:supabase:session`), selected subject (`focus:timer-subject:<scope>`), and timer drafts (`focus:timer:<scope>`) are stored per browser origin in `localStorage`.
 
-Untuk menyimpan riwayat di GitHub, setel `STUDY_GITHUB_REPO` dengan format `owner/repo` dan `STUDY_GITHUB_TOKEN`. Alias `UTBK_GITHUB_REPO` dan `UTBK_GITHUB_TOKEN` tetap didukung. Variabel `STUDY_*` memiliki prioritas. Server membaca dan memperbarui `data/progress.json` pada branch `main` dengan pemeriksaan versi commit. Token tetap berada di server.
+## Record practice results
 
-Setel `STUDY_OWNER_TOKEN` untuk akses pengelolaan data GitHub dan `STUDY_IMPORT_TOKEN` untuk impor bukti. Kedua token harus berbeda. Token impor tidak dapat mengarsipkan, memulihkan, atau menghapus mata pelajaran. Arsip dan pemulihan memerlukan konfirmasi sekali pakai. Penghapusan permanen juga memerlukan pengetikan nama mata pelajaran dan centang persetujuan.
+Open **Progress → Add result**. Select an active subject or choose **Add new subject…** and enter a name. Enter a title, date, and at least one score or answer count, then choose **Save result**. Leave unknown values blank. An optional duration appears in the result detail.
 
-## Tambahkan audio
-
-Baca [panduan audio Focus](audio/README.md). Lokasi katalog utama adalah `audio/catalog.json`. Saat katalog terpilih ada, server hanya menyediakan trek dalam katalog. Katalog kosong, rusak, atau tidak terbaca tetap menutup akses ke berkas di luar daftar.
-
-`FOCUS_AUDIO_ROOT` mengatur folder koleksi. `UNDERTONE_AUDIO_ROOT` tetap menjadi fallback. Katalog dan media lokal diabaikan oleh Git. Salin keduanya secara terpisah bila pindah komputer. Jangan menambahkan lokasi privat ke dokumentasi atau commit.
-
-Katalog lama di `undertone/audio/catalog.json` tetap menjadi fallback bila katalog utama belum ada. Migrasi lokal menyalin katalog tanpa menulis ulang path atau mengubah sumbernya. Folder media lama dapat tetap ada walaupun aplikasi lama sudah dihapus.
-
-## Import study progress
-
-The [progress skill](skills/progress/SKILL.md) records study practice and assessments in any subject from original photos or screenshots, including coursework, UTBK/SNBT, AI-graded worksheets, LMS quizzes, and score-only work. Open **Import guide** in Focus to build an English prompt with subject, screenshot label, activity, event date, and scope; copy it into your assistant chat with the original image.
-
-Run the server with `STUDY_IMPORT_TOKEN` and Tesseract when using evidence import. `STUDY_OCR_LANG` defaults to `ind+eng`. Check `tesseract --version` and `tesseract --list-langs`; both `ind` and `eng` must be available.
-
-For a new local configuration, this command creates a private `.env` with a random import token and persistent local storage. It refuses to overwrite an existing `.env`. Then run `node server.mjs`.
-
-```sh
-node --input-type=module <<'JS'
-import {randomBytes} from 'node:crypto';
-import {writeFileSync} from 'node:fs';
-writeFileSync('.env', `STUDY_IMPORT_TOKEN=${randomBytes(32).toString('hex')}\nSTUDY_LOCAL_PATH=.focus/progress.json\n`, {flag: 'wx', mode: 0o600});
-JS
-```
-
-Each imported result must match at least one clean assessment metric in its own OCR result block. The assistant asks about missing or unreadable details in one grouped clarification. Confirmed supplements carry visible server-generated provenance; they cannot override clean OCR observations. Unknown values stay `null`, and score-only assessments need no invented answer counts. `total` includes blanks; `completed` means attempted questions excluding blanks. XP, levels, badges, streaks, and drill ratings are ignored.
-
-Eligible user-supplied fields use `supplements`. A printed heading mapped to another course uses `evidenceLabel`; estimated/calculated elapsed time uses `durationApproximate`. Details distinguish OCR, user-reported, and derived values. A different estimate, date, or title cannot force a near-duplicate to save. Identical images remain `duplicate` without amending old records. See the [request schema and status reference](skills/progress/references/import-integrity.md).
-
-The canonical client is `skills/progress/scripts/import_proof.py`; the old skill path has been removed. Its default endpoint remains `http://127.0.0.1:4327/api/import`, with `STUDY_IMPORT_URL` selecting another local port. Server and client share `.env` configuration. No token is needed in the copied prompt or chat. The service returns an upload code, status, created subjects, and local storage confirmation or a GitHub commit link. Raw images, raw OCR text, and tokens are not written as progress data.
-
-A web-only assistant without local access can prepare a draft labeled **not saved; not server-verified**. A local agent must submit the original image; a generated local reference is not a save receipt.
-
-## Buka proyek di komputer lain
-
-Clone repo privat dengan akun GitHub yang memiliki akses, lalu buka folder `focus` di editor Anda.
-
-```sh
-git clone https://github.com/solk3lly/focus.git
-cd focus
-node server.mjs
-```
-
-Buka [Focus](http://127.0.0.1:4327/). Konfigurasi ulang variabel server bila diperlukan, lalu pindahkan koleksi audio secara terpisah sesuai panduan audio.
+The legacy image endpoint returns HTTP 410. Existing photo and source records are available in **Result history**.

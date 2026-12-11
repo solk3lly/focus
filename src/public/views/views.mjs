@@ -1,13 +1,13 @@
-import {clockText, dateLabel, duration} from "../../shared/data.mjs";
 import {
-  displaySubject, findSubject, formatDday, formatResultSummary, primaryDday,
-  streakCount, studyDay, studyFor, subjectColorLabels, subjectColors,
+  COMMON_TIMEZONES, clockText, dateLabel, duration, formatTimeOffset, getActiveTimeZone, timeZoneLabel,
+} from "../../shared/data.mjs";
+import {
+  dayStart, displaySubject, findSubject, formatDday, formatResultSummary, indexStudyData,
+  primaryDday, streakCount, studyDay, studyFor, studyTimestamp, subjectColorLabels, subjectColors,
 } from "../../shared/model.mjs";
-import {accentNames, appearanceNames, cards, noiseNames} from "../core/preferences.mjs";
-import {timerReading} from "../core/timer.mjs";
-import {timerNoiseSelection} from "../core/timer-session.mjs";
-import {arcDateSpan, subjectMastery} from "../core/insights.mjs";
-import {buildImportPrompt} from "../core/import-prompt.mjs";
+import {accentNames, appearanceNames, cards} from "../core/preferences.mjs";
+import {presetDurations, timerReading} from "../core/timer.mjs";
+import {arcDateSpan, dailyGoalProgress, dateInSpan, subjectMastery} from "../core/insights.mjs";
 
 const symbols = {"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"};
 export const html = value => String(value ?? "").replace(/[&<>"']/g, char => symbols[char]);
@@ -19,6 +19,8 @@ export const plural = (count, singular, many) => `${num.format(count)} ${count =
 const selected = (value, expected) => value === expected ? " selected" : "";
 export const checked = condition => condition ? "true" : "false";
 export const icon = name => `<svg class="icon" aria-hidden="true" focusable="false"><use href="/icons.svg#${html(name)}"></use></svg>`;
+export const taskIcons = {todo: "circle", half: "circle-dashed", done: "check"};
+export const taskLabels = {todo: "To do", half: "In progress", done: "Done"};
 
 export function heading(title, description, controls = "") {
   return `<div class="page-heading"><div><h1>${title}</h1>${description ? `<p>${description}</p>` : ""}</div>${controls}</div>`;
@@ -49,26 +51,48 @@ export function subjectDot(color) {
   return `<span class="subject-dot" data-color="${safe}" aria-hidden="true"></span>`;
 }
 
+function customPresetMinutes(timer) {
+  const {work, rest} = presetDurations({...timer, preset: "custom"});
+  return {workMin: Math.round(work / 60000), restMin: Math.round(rest / 60000)};
+}
+
 export function timerStatus(timer, reading = timerReading(timer, Date.now())) {
   if (timer.rest) return timer.rest.until != null ? "On timed break" : "On break";
-  if (!timer.active) return timer.preset === "spark5" ? "Spark 5 is ready. Open focus begins after 5 minutes." : "Ready to focus";
+  if (!timer.active) {
+    if (timer.preset === "spark5") return "Spark · 5m warm-up into Flow";
+    if (timer.preset === "focus25") return "Sprint · 25m focus, 5m break";
+    if (timer.preset === "focus50") return "Deep · 50m focus, 10m break";
+    if (timer.preset === "custom") {
+      const {workMin, restMin} = customPresetMinutes(timer);
+      return `Custom · ${workMin}m focus, ${restMin > 0 ? `${restMin}m break` : "no break"}`;
+    }
+    return "Flow · count up, no limit";
+  }
   if (timer.active.started === null) return "Paused";
-  if (reading.sparkPhase === "warmup") return "Spark 5 warm-up";
-  if (reading.sparkPhase === "ignited") return "Open focus";
+  if (reading.sparkPhase === "warmup") return "Spark warm-up";
+  if (reading.sparkPhase === "ignited" || timer.preset === "stopwatch") return "In Flow";
   return "Focusing";
 }
 
 export function timerControls(timer, available) {
-  if (timer.rest) return button("End break", "end-rest", "", "button button-lime");
+  if (timer.rest) {
+    return button("End break", "end-rest", 'data-tooltip="End current break" data-shortcut-key="B" aria-keyshortcuts="b"', "button button-lime");
+  }
   if (!timer.active) {
     const startAttrs = `${available ? "" : "disabled "}data-tooltip="Start or pause study timer" data-shortcut-key="S" aria-keyshortcuts="s"`;
     const startBtn = button(`${icon("play")} Start focus`, "timer-toggle", startAttrs, "button button-lime");
     const sparkBtn = timer.preset === "spark5"
       ? ""
-      : button(`${icon("sparkles")} Start Spark 5`, "spark-start", available ? "" : "disabled", "button button-spark");
+      : button(
+        `${icon("sparkles")} Start Spark`,
+        "spark-start",
+        `${available ? "" : "disabled "}data-tooltip="5 min warm-up into Flow"`,
+        "button button-spark",
+      );
+    const breakAttrs = 'data-tooltip="Start a study break" data-shortcut-key="B" aria-keyshortcuts="b"';
     const restBtn = timer.nextRest
-      ? button(`Start ${Math.round(timer.nextRest / 60000)} min break`, "start-rest", "", "button button-on-dark")
-      : button("Start break", "manual-rest", "", "button button-on-dark");
+      ? button(`Start ${Math.round(timer.nextRest / 60000)} min break`, "start-rest", breakAttrs, "button button-on-dark")
+      : button("Start break", "manual-rest", breakAttrs, "button button-on-dark");
     return startBtn + sparkBtn + restBtn;
   }
   const paused = timer.active.started === null;
@@ -105,51 +129,67 @@ export function sessionFeedback({pending = [], pendingErrors = {}, pendingMessag
   return storageAlert + waiting + blockedRows + saved;
 }
 
-function todayPanel(data, state, todayData) {
-  const goalSec = (data.settings?.dailyGoalMinutes ?? 240) * 60;
-  const pct = Math.min(100, Math.round((todayData.durationSeconds / goalSec) * 100));
-  const streak = streakCount(data, state.today);
-  const dday = primaryDday(data.ddays, state.today);
-  const tasks = (data.tasks ?? []).filter(task => task.date === state.today && task.status !== "done");
-  const plan = tasks.length
-    ? `<ul class="today-plan">${tasks.slice(0, 3).map(task => `<li>${icon(task.status === "half" ? "circle-dashed" : "circle")}${html(task.title)}</li>`).join("")}</ul>`
-    : `<p class="today-plan-empty">No tasks due today.</p>`;
+function todayPanel(data, state, todayData, index) {
+  const {goalSeconds, percent: pct} = dailyGoalProgress(data, todayData.durationSeconds);
+  const studySeconds = Math.floor(todayData.durationSeconds);
+  const streak = streakCount(data, state.today, index);
   return `<section class="panel today-panel" aria-labelledby="today-heading">
     <div class="panel-heading"><h2 id="today-heading">Today</h2>
-      ${button(`${icon("calendar")} Calendar`, "calendar-day", `data-day="${html(state.today)}"`, "button button-light button-sm")}
+      <span class="panel-icon">${icon("chart-no-axes-column")}</span>
     </div>
     <div class="today-total">
-      <span>Study time</span><strong data-today-total>${clockText(Math.round(todayData.durationSeconds))}</strong>
+      <div class="today-total-head"><span>Study time</span><span>${pct === 100 ? "Goal reached" : `${pct}% of goal`}</span></div>
+      <strong data-today-total>${studySeconds ? duration(studySeconds) : "0m"}</strong>
       <div class="goal-track" role="progressbar" aria-label="Daily goal progress" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><span class="goal-fill" style="width:${pct}%"></span></div>
-      <button type="button" class="text-button" data-action="goal-edit">Goal ${duration(goalSec)}</button>
+      ${button(`${icon("sliders")} Daily goal · ${duration(goalSeconds)}`, "goal-edit", 'aria-haspopup="dialog"', "text-button")}
     </div>
     <dl class="today-ledger">
-      <div><dt>Break time<small>Tracked separately from study</small></dt><dd>${duration(Math.round(todayData.breakSeconds))}</dd></div>
-      <div><dt>Study streak<small>Minimum ${duration((data.settings?.streakMinMinutes ?? 60) * 60)} per day</small></dt><dd>${plural(streak, "day", "days")}</dd></div>
+      <div><dt>Study streak</dt><dd>${plural(streak, "day", "days")}</dd></div>
+      <div><dt>Break time</dt><dd>${duration(Math.round(todayData.breakSeconds))}</dd></div>
     </dl>
-    <div class="today-agenda"><h3>Study plan</h3>${plan}</div>
-    <div class="today-target"><h3>D-Day countdown</h3>${dday
-      ? button(`<span>${html(dday.title)}</span><strong>${formatDday(dday.date, state.today)}</strong>`, "dday-create", `data-id="${html(dday.id)}"`, "target-button")
-      : button(`${icon("plus")} Add D-Day target`, "dday-create", "", "button button-light button-sm")}
+  </section>`;
+}
+
+function todayPlan(data, today) {
+  const tasks = (data.tasks ?? []).filter(task => task.date === today);
+  const done = tasks.filter(task => task.status === "done");
+  const preview = [...tasks.filter(task => task.status !== "done"), ...done].slice(0, 3);
+  const dday = primaryDday(data.ddays, today);
+  const plan = tasks.length
+    ? `<ul class="today-plan">${preview.map(task => `<li data-status="${html(task.status)}">
+      ${icon(taskIcons[task.status])}<span class="sr-only">${taskLabels[task.status]}</span><span>${html(task.title)}</span>
+    </li>`).join("")}</ul>`
+    : `<p class="today-plan-empty">No tasks planned for today.</p>`;
+  return `<section class="panel plan-panel" aria-labelledby="plan-heading">
+    <div class="panel-heading"><h2 id="plan-heading">Study plan</h2><span class="panel-icon">${icon("list")}</span></div>
+    ${tasks.length ? `<p class="plan-count">${done.length} of ${tasks.length} complete</p>` : ""}
+    ${plan}
+    ${button(`${icon("calendar")} View plan`, "calendar-day", `data-day="${html(today)}" data-calendar-section="plan"`, "text-button")}
+    <div class="today-target">${dday
+      ? button(`<span>${html(dday.title)}</span><strong>${formatDday(dday.date, today)}</strong>`, "dday-create", `data-id="${html(dday.id)}" aria-haspopup="dialog"`, "target-button")
+      : button(`${icon("plus")} Add countdown`, "dday-create", 'aria-haspopup="dialog"', "button button-light button-sm")}
     </div>
   </section>`;
 }
 
 export function renderTimer(data, state, pulseMarkup = "") {
   const {timer} = state;
-  const todayData = studyFor(data, state.today);
+  const index = indexStudyData(data);
+  const todayData = studyFor(data, state.today, index);
   const available = data.subjects.some(subject => !subject.archived);
   const locked = Boolean(timer.active || timer.rest);
+  const {workMin, restMin} = customPresetMinutes(timer);
+  const customHint = `Custom: ${workMin} min focus, ${restMin > 0 ? `${restMin} min break` : "no break"}`;
   const presetsUi = [
-    ["stopwatch", "Stopwatch"],
-    ["spark5", "Spark 5"],
-    ["focus25", "25 / 5 min"],
-    ["focus50", "50 / 10 min"],
-    ["custom", `Custom ${timer.customWork}/${timer.customRest} min`],
+    ["stopwatch", "Flow", "Flow: count up with no limit"],
+    ["spark5", "Spark", "Spark: 5 min warm-up into Flow"],
+    ["focus25", "Sprint", "Sprint: 25 min focus, 5 min break"],
+    ["focus50", "Deep", "Deep: 50 min focus, 10 min break"],
+    ["custom", "Custom", customHint],
   ];
-  const options = presetsUi.map(([id, label]) => button(
+  const options = presetsUi.map(([id, label, hint]) => button(
     label, "timer-preset",
-    `data-preset="${id}" aria-pressed="${checked(id === timer.preset)}" ${locked ? "disabled" : ""}`,
+    `data-preset="${id}" aria-pressed="${checked(id === timer.preset)}" aria-label="${hint}" data-tooltip="${hint}"${locked ? " disabled" : ""}`,
     "timer-option",
   )).join("");
   const currentSubjectId = timer.active?.subjectId ?? state.subjectId;
@@ -159,49 +199,77 @@ export function renderTimer(data, state, pulseMarkup = "") {
     : "";
   const reading = timerReading(timer, state.now ?? Date.now());
   const faceState = timer.rest ? "break" : timer.active ? (timer.active.started === null ? "paused" : "running") : "idle";
-  const phase = `<div class="timer-face">${subjectPill}<strong data-timer-clock>${clockText(reading.seconds)}</strong><span data-timer-status>${timerStatus(timer, reading)}</span></div>`;
-  const subjectSelect = available || locked ? `<label class="timer-subject"><span>Subject</span>
-    <select data-control="subject" aria-label="Subject" ${locked || !available ? "disabled" : ""}>
+  const hasProgress = reading.progress != null && Boolean(timer.active || timer.rest);
+  const orbitProgress = hasProgress ? Number(reading.progress.toFixed(4)) : 0;
+  const phase = `<div class="timer-face"><span class="timer-orbit" data-timer-orbit data-has-progress="${hasProgress ? "true" : "false"}" data-progress="${orbitProgress}" style="--orbit-progress:${orbitProgress}" aria-hidden="true"></span>
+    ${subjectPill}<strong data-timer-clock>${clockText(reading.seconds)}</strong>
+    <span class="timer-phase"><i></i><span data-timer-status>${timerStatus(timer, reading)}</span></span></div>`;
+  const subjectSelect = !timer.rest && (available || locked) ? `<label class="timer-subject"><span>Subject</span>
+    <select data-control="subject" aria-label="Subject" ${!available ? "disabled" : ""}>
       ${available || timer.active ? subjectOptions(data, currentSubjectId) : option("", "Add a subject to begin", "")}
     </select></label>` : "";
-  const activeNoise = state.audio
-    ? timerNoiseSelection(state.audio)
-    : (state.preferences?.noise ?? "off");
-  const noiseSelect = `<label class="noise-picker"><span>Ambient noise</span>
-    <select data-control="noise" aria-label="Ambient noise">
-      ${Object.entries(noiseNames).map(([id, label]) => option(id, label, activeNoise)).join("")}
-    </select></label>`;
   const customEdit = timer.preset === "custom" && !locked
     ? button("Set custom durations", "custom-timer", "", "button button-light button-sm")
     : "";
-  const toolsBar = `<div class="timer-tools">${noiseSelect}${customEdit}
-    <a class="button button-light button-sm studio-jump" href="#studio" data-view-link="studio">${icon("headphones")} Open Studio</a>
-  </div>`;
+  const toolsBar = customEdit ? `<div class="timer-tools">${customEdit}</div>` : "";
   const addSubject = className => button(`${icon("plus")} Add subject`, "subject-create", 'aria-haspopup="dialog"', className);
   const needsSubject = !available && !locked;
   const registry = `<section class="panel subject-panel"><div class="panel-heading"><h2>Subjects</h2>${needsSubject ? "" : addSubject("button button-light")}</div>
     ${subjectRows(data, state, todayData)}
   </section>`;
-  return `${heading("Timer", `<time datetime="${state.today}">${dateLabel(state.today, {weekday: "long", month: "long", day: "numeric"})}</time>`)}
+  return `${heading("Study timer", `<time datetime="${state.today}">${dateLabel(state.today, {weekday: "long", month: "long", day: "numeric"})}</time>`)}
     ${sessionFeedback(state)}
     <div class="timer-grid">
       <section class="timer-panel" aria-label="Study timer">
-        <div class="timer-options" role="group" aria-label="Timer mode">${options}</div>
-        <div class="timer-display" data-timer-state="${faceState}">${phase}</div>
+        <div class="timer-stage">
+          <div class="timer-options" role="group" aria-label="Timer mode">${options}</div>
+          <div class="timer-display" data-timer-state="${faceState}">${phase}</div>
+        </div>
         <div class="timer-console${needsSubject ? " is-setup" : ""}">${subjectSelect}
           ${needsSubject ? `<p class="timer-setup">Add a subject to begin.</p>${addSubject("button button-primary")}` : ""}
           <div class="timer-actions">${timerControls(timer, available)}</div>
         </div>
         <div data-recovery-slot>${pulseMarkup}</div>
         ${toolsBar}
+        ${lastSessionMarkup(data)}
       </section>
+      <div class="timer-overview side-stack">${todayPanel(data, state, todayData, index)}${todayPlan(data, state.today)}</div>
       ${registry}
-      ${todayPanel(data, state, todayData)}
     </div>`;
 }
 
+function lastSessionMarkup(data) {
+  let latest = null;
+  for (const session of data.sessions) {
+    const end = session.segments?.at(-1)?.[1];
+    const timed = Number.isFinite(end);
+    let order = end - 1;
+    if (!timed) {
+      order = dayStart(session.date);
+      if (session.startTime) {
+        const estimatedEnd = studyTimestamp(session.date, session.startTime) + sessionSeconds(session) * 1000;
+        if (Number.isFinite(estimatedEnd)) order = Math.min(estimatedEnd, order + 24 * 3600000 - 1);
+      }
+    }
+    if (Number.isFinite(order) && (!latest || order >= latest.order)) latest = {session, timed, order};
+  }
+  if (!latest) return "";
+  const {session, timed, order} = latest;
+  const day = timed ? studyDay(order) : session.date;
+  const subject = displaySubject(data, session.subjectId, session.subjectName);
+  return `<section class="timer-last-session">
+    <div><h2>Last session</h2>
+    <p><strong>${html(subject)}</strong> <time datetime="${html(day)}">${dateLabel(day, {month: "short", day: "numeric", year: "numeric"})}</time></p></div>
+    <div class="timer-last-session-actions">
+      <strong class="tabular">${clockText(Math.floor(sessionSeconds(session)))}</strong>
+      ${button("Edit session", "session-edit", `data-id="${html(session.id)}" aria-haspopup="dialog"`, "button button-light button-sm")}
+    </div>
+  </section>`;
+}
+
 function subjectRows(data, state, todayData) {
-  const active = data.subjects.filter(subject => !subject.archived);
+  const active = data.subjects.filter(subject => !subject.archived)
+    .sort((a, b) => Number(b.pinned === true) - Number(a.pinned === true));
   const archived = data.subjects.filter(subject => subject.archived);
   const locked = Boolean(state.timer.active || state.timer.rest);
   const context = {data, activeTimer: state.timer.active, locked, todayData};
@@ -226,16 +294,24 @@ function subjectRow(subject, ctx) {
     `${id} aria-label="${actionLabel} timer for ${html(subject.name)}" ${locked && !running ? "disabled" : ""}`,
     `play-button${running ? " is-running" : ""}`,
   );
+  const pinned = subject.pinned === true;
+  const pinBtn = subject.archived ? "" : button(
+    icon("bookmark"), "subject-pin",
+    `${id} aria-label="Pin ${html(subject.name)} as favorite" aria-pressed="${checked(pinned)}" data-tooltip="${pinned ? "Unpin favorite" : "Pin as favorite"}"`,
+    "icon-button subject-pin-button",
+  );
   return `<li class="${running ? "is-active-subject" : ""}">
-    <div class="subject-main">${playBtn}<div class="subject-meta"><div class="subject-name">${subjectDot(subject.color)}<strong>${html(subject.name)}</strong></div>
+    <div class="subject-main">${playBtn}<div class="subject-meta"><div class="subject-name">${subjectDot(subject.color)}<strong title="${html(subject.name)}">${html(subject.name)}</strong></div>
     <div class="subject-today"><span>${seconds > 0 ? clockText(Math.round(seconds)) : "No sessions today"}</span>${mastery.total > 0 ? `<span>Mastery ${mastery.percent}%</span>` : ""}</div></div></div>
-    ${button(icon("ellipsis"), "subject-manage", `${id} aria-label="Manage ${html(subject.name)}" aria-haspopup="dialog"`, "icon-button subject-menu-button")}
+    <div class="subject-row-actions">${pinBtn}
+      ${button(icon("ellipsis"), "subject-manage", `${id} aria-label="Manage ${html(subject.name)}" aria-haspopup="dialog"`, "icon-button subject-menu-button")}
+    </div>
   </li>`;
 }
 
 export function subjectManagementMarkup(data, state, subject) {
   const id = `data-id="${html(subject.id)}"`;
-  const active = data.subjects.filter(row => !row.archived);
+  const active = data.subjects.filter(row => !row.archived && (row.pinned === true) === (subject.pinned === true));
   const index = active.indexOf(subject);
   const lock = state.timer.active?.subjectId === subject.id ? "disabled" : "";
   const primaryActions = subject.archived ? [
@@ -268,6 +344,7 @@ function hasUserReported(attempt) {
 
 function evidenceLabel(attempt) {
   const verification = typeof attempt === "string" ? attempt : attempt?.verification;
+  if (verification === "manual") return "";
   if (verification === "source") return "Source verified";
   return typeof attempt === "object" && hasUserReported(attempt) ? "Photo + confirmed details" : "Recorded from photo";
 }
@@ -282,20 +359,27 @@ const metricLabels = {correct: "Correct", wrong: "Incorrect", blank: "Unanswered
 
 function attemptsTable(data, rows) {
   if (!rows.length) {
+    if (data.practice.length) return '<p class="section-note">No results match these filters.</p>';
     return empty(
-      "No imported results yet",
-      "Use the Import guide to record a verified practice result.",
-      button(`${icon("book-open")} Open import guide`, "about", "", "button button-primary button-sm"),
+      "No results yet",
+      "Record a score or answer counts to start tracking practice.",
+      button("Add result", "practice-add", 'aria-haspopup="dialog"', "button button-primary button-sm"),
     );
   }
-  const body = rows.map(attempt => `<tr><th scope="row">${button(html(attempt.title), "attempt",
-    `data-id="${html(attempt.id)}"`, "record-link")}</th>
-    <td>${attempt.results.map(row => html(displaySubject(data, row.subjectId, row.subjectName))).join(", ")}</td>
-    <td>${dateLabel(attempt.date)}</td>
-    <td class="figure-cell numeric-col">${html(formatResultSummary(attempt.results))}</td>
-    <td><span class="evidence">${evidenceLabel(attempt)}</span></td></tr>`).join("");
-  return `<div class="table-scroll"><table><thead><tr><th scope="col">Result</th><th scope="col">Subject</th>
-    <th scope="col">Date</th><th scope="col" class="numeric-col">Outcome</th><th scope="col">Evidence</th></tr></thead><tbody>${body}</tbody></table></div>`;
+  const body = rows.map(attempt => {
+    const origin = evidenceLabel(attempt);
+    return `<tr>
+    <th scope="row">${button(html(attempt.title), "attempt", `data-id="${html(attempt.id)}" aria-haspopup="dialog"`, "record-link")}
+      <span class="record-meta">${attempt.results.map(row => html(displaySubject(data, row.subjectId, row.subjectName))).join(", ")}</span>
+      <time class="record-meta"${attempt.date ? ` datetime="${html(attempt.date)}"` : ""}>${dateLabel(attempt.date)}</time>
+    </th>
+    <td class="figure-cell numeric-col">${html(formatResultSummary(attempt.results))}
+      ${origin ? `<span class="evidence">${origin}</span>` : ""}
+    </td>
+  </tr>`;
+  }).join("");
+  return `<table class="results-table"><thead><tr><th scope="col">Result</th>
+    <th scope="col" class="numeric-col">Outcome</th></tr></thead><tbody>${body}</tbody></table>`;
 }
 
 function reportVolumes(reports) {
@@ -305,28 +389,30 @@ function reportVolumes(reports) {
   return `<section class="panel volume-panel"><h2>Reported question volume</h2>${body}</section>`;
 }
 
-export function arcSelect(data, current) {
+export function arcSelect(data, current, unfilteredLabel = "All time") {
   const arcs = data.seasons ?? [];
   return `<label><span class="sr-only">Filter by Focus arc</span><select data-control="arc">
-    ${option("all", "All time", current)}${arcs.map(arc => option(arc.id, arc.active ? `${arc.name}, current` : arc.name, current)).join("")}
+    ${option("all", unfilteredLabel, current)}${arcs.map(arc => option(arc.id, arc.active ? `${arc.name}, current` : arc.name, current)).join("")}
   </select></label>`;
 }
 
 export function renderProgress(data, state, masteryMarkup = "") {
   const arc = (data.seasons ?? []).find(row => row.id === state.arcId) ?? null;
-  const arcDates = arc ? new Set(arcDateSpan(arc, state.today).dates) : null;
+  const arcSpan = arc ? arcDateSpan(arc, state.today) : null;
   const rows = data.practice
     .filter(attempt => state.filter === "all" || attempt.results.some(row => row.subjectId === state.filter))
-    .filter(attempt => !arcDates || (attempt.date && arcDates.has(attempt.date)))
+    .filter(attempt => !arcSpan || dateInSpan(arcSpan, attempt.date))
     .sort((a, b) => (b.date ?? "").localeCompare(a.date ?? ""));
   const filter = `<div class="calendar-controls">${arcSelect(data, state.arcId ?? "all")}
     <label><span class="sr-only">Filter by subject</span><select data-control="filter">
       ${option("all", "All subjects", state.filter)}${subjectOptions(data, state.filter, true)}</select></label></div>`;
-  const controls = `<div class="calendar-controls">${button("Focus arcs", "arcs-manage")}${button("Import guide", "about")}</div>`;
-  return `${heading("Progress", "Track mastery maps and verified practice results.", controls)}
-    ${masteryMarkup}
-    <section class="panel records-panel"><div class="panel-heading"><div><h2>Result history</h2><p>${plural(rows.length, "record", "records")}</p></div>${filter}</div>
-    ${attemptsTable(data, rows)}</section>${reportVolumes(data.practiceVolume)}`;
+  const controls = `<div class="calendar-controls">${button("Focus arcs", "arcs-manage")}${button(`${icon("plus")} Add result`, "practice-add", 'aria-haspopup="dialog"', "button button-primary")}</div>`;
+  return `${heading("Progress", "Practice results and subject mastery", controls)}
+    <div class="main-stack">
+      <section class="panel records-panel"><div class="panel-heading"><div><h2>Result history</h2><p>${plural(rows.length, "record", "records")}</p></div>${filter}</div>
+      ${attemptsTable(data, rows)}</section>
+      ${masteryMarkup}
+    </div>${reportVolumes(data.practiceVolume)}`;
 }
 
 export function attemptDetail(data, attempt) {
@@ -337,7 +423,8 @@ export function attemptDetail(data, attempt) {
   const titleText = attempt.provenance?.title === "user-reported"
     ? `<p class="detail-subtitle">Activity title: ${html(attempt.title)}${provenanceSuffix(attempt.provenance.title)}</p>`
     : "";
-  return `<p class="detail-meta"><span>${evidenceLabel(attempt)}</span><span>${dateText}</span><span>Duration ${durationText}</span></p>
+  const origin = evidenceLabel(attempt);
+  return `<p class="detail-meta">${origin ? `<span>${origin}</span>` : ""}<span>${dateText}</span><span>Duration ${durationText}</span></p>
     ${titleText}
     ${attempt.results.map(row => `<section class="result-detail"><h3>${html(displaySubject(data, row.subjectId, row.subjectName))}${provenanceSuffix(row.provenance?.subject)}</h3>
       ${row.evidenceLabel ? `<p class="detail-subtitle">Screenshot label: ${html(row.evidenceLabel)}</p>` : ""}
@@ -353,73 +440,41 @@ export function subjectForm(subject) {
     <p class="form-error" role="alert"></p><button class="button button-primary" type="submit">Save subject</button></form>`;
 }
 
-export function helpMarkup(data = {subjects: []}) {
-  const subjects = (data?.subjects ?? []).filter(subject => subject && !subject.archived);
-  const subjectChoices = [
-    option("auto", "Auto-detect from screenshot", "auto"),
-    ...subjects.map(subject => option(`subject:${subject.id}`, subject.name, "auto")),
-    option("custom", "New or custom subject...", "auto"),
-  ].join("");
-  const initialPrompt = buildImportPrompt({subjects});
-  return `<p class="help-intro">Focus tracks study time and practice progress for any course or subject. The <code>progress</code> skill imports OCR-verified practice and assessment results from original screenshots.</p>
-    <form class="editor-form prompt-builder" data-prompt-builder>
-      <label>Subject / Course
-        <select name="subjectMode" data-control="import-prompt">${subjectChoices}</select>
-      </label>
-      <label data-custom-subject-wrap hidden>Custom subject name
-        <input type="text" name="customSubject" maxlength="100" data-control="import-prompt" placeholder="e.g., Calculus II, Civics">
-      </label>
-      <label class="consent-check" data-active-subjects-wrap${subjects.length ? "" : " hidden"}>
-        <input type="checkbox" name="includeActiveSubjects" data-control="import-prompt" checked>
-        <span>Include active Focus subject names when auto-detecting</span>
-      </label>
-      <details class="prompt-optional">
-        <summary>Optional context</summary>
-        <div class="prompt-optional-grid">
-          <label>Screenshot label
-            <input type="text" name="screenshotLabel" maxlength="100" data-control="import-prompt" placeholder="e.g., Quiz Chapter 3, Drill Summary">
-          </label>
-          <label>Source / activity
-            <input type="text" name="sourceActivity" maxlength="100" list="import-source-suggestions" data-control="import-prompt" placeholder="e.g., AI-graded PDF practice">
-            <datalist id="import-source-suggestions">
-              <option value="AI-graded PDF practice"></option>
-              <option value="LMS / online quiz"></option>
-              <option value="UTBK / exam drill"></option>
-              <option value="Graded paper worksheet"></option>
-            </datalist>
-          </label>
-          <label>Result date (optional)
-            <input type="date" name="resultDate" data-control="import-prompt">
-          </label>
-          <label>Scope / notes
-            <textarea name="notes" rows="2" maxlength="300" data-control="import-prompt" placeholder="e.g., Only record today's sessions"></textarea>
-          </label>
-        </div>
-      </details>
-      <div class="prompt-code-card">
-        <div class="prompt-code-bar">
-          <span class="prompt-code-title">Prompt for AI agent</span>
-          <div class="prompt-code-actions">
-            <span class="prompt-copy-status" data-copy-status aria-live="polite"></span>
-            <button class="button button-primary button-sm" type="button" data-action="import-copy">Copy prompt</button>
-          </div>
-        </div>
-        <textarea readonly class="prompt-preview" data-import-prompt rows="14" aria-label="Generated prompt for AI agent">${html(initialPrompt)}</textarea>
+export function practiceResultForm(data, {id, date, subjectId} = {}) {
+  const subjects = data.subjects.filter(subject => !subject.archived);
+  const current = subjects.length ? (subjects.some(subject => subject.id === subjectId) ? `subject:${subjectId}` : "") : "new";
+  const newSubject = current === "new";
+  const countFields = ["correct", "wrong", "blank", "total", "completed"].map(name =>
+    `<label>${metricLabels[name]}<input type="number" name="${name}" min="0" max="1000000" step="1" inputmode="numeric"></label>`,
+  ).join("");
+  return `<form class="editor-form practice-form" data-form="practice-save" data-id="${html(id)}">
+    <label>Subject
+      <select name="subjectChoice" data-control="practice-subject" required>
+        ${subjects.length ? option("", "Select a subject", current) : ""}
+        ${subjects.map(subject => option(`subject:${subject.id}`, subject.name, current)).join("")}
+        ${option("new", "Add new subject…", current)}
+      </select>
+    </label>
+    <label data-new-subject${newSubject ? "" : " hidden"}>Subject name
+      <input type="text" name="newSubjectName" maxlength="100"${newSubject ? " required" : " disabled"}>
+    </label>
+    <label>Title<input type="text" name="title" maxlength="120" placeholder="e.g., Optics quiz" required></label>
+    <div class="practice-fields practice-fields-pair">
+      <label>Date<input type="date" name="date" value="${html(date)}" required></label>
+      <label>Duration in minutes (optional)<input type="number" name="durationMinutes" min="1" max="16666" step="1" inputmode="numeric"></label>
+    </div>
+    <fieldset class="practice-metrics" aria-describedby="practice-metrics-hint">
+      <legend>Result</legend>
+      <p id="practice-metrics-hint">Enter at least one metric. Leave unknown values blank.</p>
+      <div class="practice-fields practice-fields-pair">
+        <label>Score<input type="number" name="score" min="0" max="1000000" step="any" inputmode="decimal"></label>
+        <label>Score scale (optional)<input type="number" name="scoreMax" min="0" max="1000000" step="any" inputmode="decimal"></label>
       </div>
-    </form>
-    <h3 class="help-heading">Import workflow</h3>
-    <ol class="help-steps">
-      <li><strong>Capture clear evidence.</strong> Take a PNG, JPEG, or WebP screenshot up to 8 MB showing at least one measurable assessment metric such as correct, wrong, unanswered, total, completed, score, or accuracy.</li>
-      <li><strong>Copy the prompt above and send it with your screenshot.</strong> Paste into an AI agent configured with the <code>progress</code> skill while this local server runs with <code>STUDY_IMPORT_TOKEN</code> and Tesseract OCR available.</li>
-      <li><strong>Confirm missing or unclear details when asked.</strong> The agent asks in one grouped message for any absent or unreadable subject, elapsed duration, or question counts, and discards EXP, ratings, levels, and badges.</li>
-      <li><strong>Check the receipt and refresh Focus.</strong> The server returns a 16-character receipt code with status <code>saved</code>, <code>duplicate</code>, <code>review</code>, <code>needs-evidence</code>, or <code>unconfirmed</code>. Select Refresh data to view the record in Progress.</li>
-    </ol>
-    <h3 class="help-heading">Rules and safeguards</h3>
-    <ul class="help-rules">
-      <li><strong>Automatic subject creation.</strong> Unlisted subjects appear automatically after valid evidence saves. If a matching subject is archived, the import returns <code>review</code> until you restore that subject.</li>
-      <li><strong>Duplicate protection.</strong> Re-uploading an identical image returns <code>duplicate</code> without inflating totals. User-reported dates, estimates, or titles never override OCR evidence or bypass duplicate review.</li>
-      <li><strong>Owner-only removal.</strong> Study sessions and breaks stay separate. The import token cannot archive or delete subjects. Only the owner can archive or delete a subject through on-screen confirmation.</li>
-    </ul>`;
+      <div class="practice-fields practice-counts">${countFields}</div>
+    </fieldset>
+    <p class="form-error" role="alert"></p>
+    <button class="button button-primary" type="submit">Save result</button>
+  </form>`;
 }
 
 export function consentForm(action, id, name, token) {
@@ -472,14 +527,14 @@ export function ownerForm(unlocked) {
 }
 
 function inputTime(timestamp) {
-  return new Date(timestamp + 8 * 3600000).toISOString().slice(11, 16);
+  return formatTimeOffset(timestamp);
 }
 
 const numberForInput = value => String(Number(value.toFixed(4)));
 
 function sessionSeconds(session) {
   if (!session) return 0;
-  if (session.segments) return session.segments.reduce((total, [a, b]) => total + (b - a) / 1000, 0);
+  if (session.segments) return session.segments.reduce((total, [a, b]) => total + (b - a), 0) / 1000;
   return session.durationSeconds ?? 0;
 }
 
@@ -501,7 +556,7 @@ export function sessionForm(data, subjectId, date, session) {
   return `<form data-form="session" data-id="${html(session?.id)}" class="editor-form">
     <label>Subject<select name="subjectId" required>${subjectOptions(data, session?.subjectId ?? subjectId)}</select></label>
     <label>Study day<input type="date" name="date" value="${html(defaults.localDate)}" required></label>
-    <label>Start time, 05:00 to 04:59 UTC+8<input type="time" name="startTime" value="${html(defaults.startTime)}" ${session?.kind === "legacy" && !defaults.startTime ? "" : "required"}></label>
+    <label>Start time, 05:00 to 04:59 ${timeZoneLabel(getActiveTimeZone(), dayStart(defaults.localDate))}<input type="time" name="startTime" value="${html(defaults.startTime)}" ${session?.kind === "legacy" && !defaults.startTime ? "" : "required"}></label>
     <label>Duration in minutes<input type="number" name="minutes" min="0.016666" max="1440" step="any" value="${defaults.minutes}" required></label>
     ${session?.kind === "timer" ? '<p class="section-note">Changing the study day, start time, or duration replaces timer intervals with one manual interval.</p>' : ""}
     <p class="form-error" role="alert"></p>
@@ -515,7 +570,7 @@ export function pendingSessionForm(data, command, date) {
     <p class="section-note">Adjust this pending session so it does not overlap saved history, or discard it without changing saved records.</p>
     <label>Subject<select name="subjectId" required>${subjectOptions(data, command.subjectId)}</select></label>
     <label>Study day<input type="date" name="date" value="${html(defaults.localDate)}" required></label>
-    <label>Start time, 05:00 to 04:59 UTC+8<input type="time" name="startTime" value="${html(defaults.startTime)}" required></label>
+    <label>Start time, 05:00 to 04:59 ${timeZoneLabel(getActiveTimeZone(), dayStart(defaults.localDate))}<input type="time" name="startTime" value="${html(defaults.startTime)}" required></label>
     <label>Duration in minutes<input type="number" name="minutes" min="1" max="720" step="1" value="${Math.max(1, Math.round(Number(defaults.minutes || 1)))}" required></label>
     <p class="form-error" role="alert"></p>
     <div class="calendar-controls">
@@ -549,9 +604,16 @@ export function ddayForm(dday, today) {
 }
 
 export function goalForm(current) {
+  const currentTz = current?.timeZone || getActiveTimeZone();
+  const hasCurrent = COMMON_TIMEZONES.some(([zone]) => zone === currentTz);
+  const zones = hasCurrent ? COMMON_TIMEZONES : [[currentTz, `${currentTz} (${timeZoneLabel(currentTz)})`], ...COMMON_TIMEZONES];
   return `<form data-form="goal" class="editor-form">
     <label>Daily study goal in minutes, 15 to 1440<input type="number" name="dailyGoalMinutes" min="15" max="1440" value="${current?.dailyGoalMinutes ?? 240}" required></label>
     <label>Minimum daily study for streak in minutes, 5 to 720<input type="number" name="streakMinMinutes" min="5" max="720" value="${current?.streakMinMinutes ?? 60}" required></label>
+    <label><span class="field-label-inline">${icon("globe")}Study time zone</span>
+      <select name="timeZone">${zones.map(([zone, label]) => option(zone, label, currentTz)).join("")}</select>
+    </label>
+    <p class="section-note">Your Focus study day runs from 05:00 to 04:59 in the selected time zone.</p>
     <p class="form-error" role="alert"></p>
     <div class="calendar-controls"><button class="button button-primary" type="submit">Save study goals</button>${button("Cancel", "close")}</div></form>`;
 }
@@ -589,6 +651,12 @@ export function themeForm(preferences) {
     <div class="calendar-controls" role="radiogroup" aria-label="Appearance mode">${modeButtons}</div>
     <span class="editor-label">Accent color</span>
     <div class="accent-swatches" role="radiogroup" aria-label="Accent color">${accentButtons}</div>
+    <span class="editor-label">Session safeguards</span>
+    <label class="switch">
+      <input class="switch__input" type="checkbox" name="warnOnClose" data-control="warn-on-close"${preferences.warnOnClose ? " checked" : ""}>
+      <span class="switch__track" aria-hidden="true"></span>
+      <span>Warn before closing tab while timer is running</span>
+    </label>
     <span class="editor-label">Stats metric order</span>
     <ol class="theme-order">${order.map((id, index) => `<li><span>${html(cards[id])}</span>
       <div>${button(icon("arrow-up"), "card-up", `data-id="${html(id)}" aria-label="Move ${html(cards[id])} up" ${index === 0 ? "disabled" : ""}`, "icon-button")}
@@ -600,18 +668,139 @@ export function themeForm(preferences) {
 
 export function shortcutsListMarkup(shortcutsEnabled = true) {
   const rows = [
-    ["P", "Play or pause audio", false],
-    ["M", "Mute or unmute audio", false],
-    ["- / = / +", "Step volume by 5 percent", false],
-    ["[ / ]", "Step volume by 1 percent", false],
-    ["1 to 5", "Select audio source", false],
     ["S", "Start or pause study timer", false],
-    ["Z", "Toggle audio-only Zen mode in Studio", false],
-    ["I", "Focus session intention in Studio", false],
+    ["B", "Start or end break", false],
+    ["1", "Open Timer", false],
+    ["2", "Open Calendar", false],
+    ["3", "Open Stats", false],
+    ["4", "Open Progress", false],
     ["?", "Open or close keyboard shortcuts", false],
-    ["Esc", "Close dialog or blur intention", true],
+    ["Esc", "Close dialog", true],
   ];
   return `<div class="shortcut-list" data-shortcut-list data-disabled="${checked(!shortcutsEnabled)}">${rows.map(([key, label, always]) =>
     `<div class="shortcut-row"${always ? ' data-always-available="true"' : ""}><span>${label}</span><kbd class="keycap">${key}</kbd></div>`
   ).join("")}</div>`;
+}
+
+function passwordInput(name, labelText, {autocomplete = "current-password", placeholder = "", minLength = null} = {}) {
+  const minAttr = minLength ? ` minlength="${minLength}" maxlength="128"` : "";
+  return `<label><span class="field-label-inline">${icon("lock")}${labelText}</span>
+    <span class="password-field">
+      <input type="password" name="${html(name)}" autocomplete="${html(autocomplete)}" placeholder="${html(placeholder)}"${minAttr} required>
+      <button class="icon-button password-toggle" type="button" data-action="toggle-password" aria-label="Show password" aria-pressed="false">${icon("eye")}</button>
+    </span>
+  </label>`;
+}
+
+const AUTH_COPY = {
+  signin: {
+    stageTitle: "Calm focus, synced across every device.",
+    stageLead: "Track study time, map your calendar, and watch daily streaks compound without distraction.",
+    heading: "Welcome back",
+    lead: "Sign in to pick up your study timer and progress right where you left off.",
+  },
+  signup: {
+    stageTitle: "Build a quiet study habit that lasts.",
+    stageLead: "Your private workspace for Flow timers, calendar heatmaps, mastery maps, and practice results.",
+    heading: "Create your account",
+    lead: "Start tracking your study time in seconds. Syncs seamlessly across desktop and mobile.",
+  },
+  forgot: {
+    stageTitle: "Get right back into your workspace.",
+    stageLead: "Enter your account email and we will send a secure one-time recovery link.",
+    heading: "Reset your password",
+    lead: "We will email you a link to set a new password.",
+  },
+  recovery: {
+    stageTitle: "Choose a new password for Focus.",
+    stageLead: "Pick any passphrase or combination you can remember easily.",
+    heading: "Set a new password",
+    lead: "Enter your new password below to finish recovering your account.",
+  },
+};
+
+export function renderSupabaseAuth({mode = "signin", email = "", error = "", notice = ""} = {}) {
+  const safeMode = Object.hasOwn(AUTH_COPY, mode) ? mode : "signin";
+  const copy = AUTH_COPY[safeMode];
+  const emailField = `<label><span class="field-label-inline">${icon("mail")}Email</span>
+    <input type="email" name="email" autocomplete="email" value="${html(email)}" placeholder="you@example.com" required></label>`;
+  const passwordHint = '<p class="auth-hint">Minimum 8 characters. Letters only, numbers only, or any mix with symbols are all allowed.</p>';
+  const noticeBox = notice ? `<div class="auth-notice" role="status">${icon("check")}<span>${html(notice)}</span></div>` : "";
+  const showTabs = safeMode === "signin" || safeMode === "signup";
+  const tabs = showTabs ? `<div class="auth-tabs" role="group" aria-label="Account mode">
+    <button class="auth-tab" type="button" data-action="auth-mode" data-mode="signin" aria-pressed="${checked(safeMode === "signin")}">Sign in</button>
+    <button class="auth-tab" type="button" data-action="auth-mode" data-mode="signup" aria-pressed="${checked(safeMode === "signup")}">Create account</button>
+  </div>` : "";
+
+  let formMarkup = "";
+  let footerMarkup = "";
+  if (safeMode === "signin") {
+    formMarkup = `<form data-form="supabase-signin" class="editor-form">
+      ${emailField}
+      ${passwordInput("password", "Password", {autocomplete: "current-password", placeholder: "Enter your password"})}
+      <div class="auth-inline-row">${button("Forgot password?", "auth-mode", 'data-mode="forgot"', "text-button")}</div>
+      <p class="form-error" role="alert">${html(error)}</p>
+      <button class="button button-primary auth-submit" type="submit">Sign in</button>
+    </form>`;
+    footerMarkup = `<p class="auth-switch">New to Focus? ${button("Create an account", "auth-mode", 'data-mode="signup"', "text-button")}</p>`;
+  } else if (safeMode === "signup") {
+    formMarkup = `<form data-form="supabase-signup" class="editor-form">
+      ${emailField}
+      ${passwordInput("password", "Password", {autocomplete: "new-password", placeholder: "At least 8 characters", minLength: 8})}
+      ${passwordInput("confirmPassword", "Confirm password", {autocomplete: "new-password", placeholder: "Re-enter your password", minLength: 8})}
+      ${passwordHint}
+      <p class="form-error" role="alert">${html(error)}</p>
+      <button class="button button-primary auth-submit" type="submit">Create account</button>
+    </form>`;
+    footerMarkup = `<p class="auth-switch">Already have an account? ${button("Sign in", "auth-mode", 'data-mode="signin"', "text-button")}</p>`;
+  } else if (safeMode === "forgot") {
+    formMarkup = `<form data-form="supabase-forgot" class="editor-form">
+      ${emailField}
+      <p class="form-error" role="alert">${html(error)}</p>
+      <button class="button button-primary auth-submit" type="submit">Send reset link</button>
+    </form>`;
+    footerMarkup = `<p class="auth-switch">Remembered your password? ${button("Back to sign in", "auth-mode", 'data-mode="signin"', "text-button")}</p>`;
+  } else {
+    formMarkup = `<form data-form="supabase-recovery" class="editor-form">
+      ${passwordInput("password", "New password", {autocomplete: "new-password", placeholder: "At least 8 characters", minLength: 8})}
+      ${passwordInput("confirmPassword", "Confirm new password", {autocomplete: "new-password", placeholder: "Re-enter your new password", minLength: 8})}
+      ${passwordHint}
+      <p class="form-error" role="alert">${html(error)}</p>
+      <button class="button button-primary auth-submit" type="submit">Update password</button>
+    </form>`;
+    footerMarkup = `<p class="auth-switch">${button("Back to sign in", "auth-mode", 'data-mode="signin"', "text-button")}</p>`;
+  }
+
+  return `<section class="auth-shell" aria-labelledby="auth-heading">
+    <div class="auth-stage">
+      <div class="auth-stage-orbit" aria-hidden="true"></div>
+      <div class="auth-stage-body">
+        <div class="auth-brand"><span class="brand-mark">${icon("focus-mark")}</span><span>Focus</span></div>
+        <div class="auth-stage-copy">
+          <h2>${copy.stageTitle}</h2>
+          <p>${copy.stageLead}</p>
+        </div>
+        <ul class="auth-highlights">
+          <li><span class="auth-highlight-icon">${icon("timer")}</span><div><strong>Flow, Spark, Sprint, and Deep</strong><span>Switch effortlessly between open-ended flow and structured intervals.</span></div></li>
+          <li><span class="auth-highlight-icon">${icon("refresh-cw")}</span><div><strong>Cross-device timer handoff</strong><span>Start on your laptop, continue on your phone without losing a second.</span></div></li>
+          <li><span class="auth-highlight-icon">${icon("lock")}</span><div><strong>Private per-account workspace</strong><span>Your study sessions, tasks, and mastery map stay isolated to your account.</span></div></li>
+        </ul>
+        <p class="auth-stage-foot">${icon("globe")}<span>Auto-detected local study day, 05:00 to 04:59</span></p>
+      </div>
+    </div>
+    <div class="auth-panel">
+      ${tabs}
+      <div class="auth-panel-head">
+        <h1 id="auth-heading">${copy.heading}</h1>
+        <p>${copy.lead}</p>
+      </div>
+      ${noticeBox}
+      ${formMarkup}
+      ${footerMarkup}
+    </div>
+  </section>`;
+}
+
+export function renderSupabaseSignIn(errorMessage = "") {
+  return renderSupabaseAuth({mode: "signin", error: errorMessage});
 }

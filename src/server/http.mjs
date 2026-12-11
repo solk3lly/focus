@@ -1,15 +1,28 @@
 import {timingSafeEqual} from "node:crypto";
 import {InputError} from "./validation.mjs";
 
-const contentPolicy = [
+const basePolicyDirectives = [
   "default-src 'self'", "style-src 'self' 'unsafe-inline'", "script-src 'self'",
   "img-src 'self' data:", "frame-ancestors 'none'", "object-src 'none'",
   "base-uri 'none'", "form-action 'self'",
-].join("; ");
+];
+const contentPolicy = basePolicyDirectives.join("; ");
 
-export function send(response, status, type, body) {
+export function buildContentPolicy(connectOrigin = "") {
+  const clean = String(connectOrigin ?? "").trim();
+  if (!clean) return contentPolicy;
+  try {
+    const parsed = new URL(clean);
+    if (!["http:", "https:"].includes(parsed.protocol) || parsed.origin !== clean) return contentPolicy;
+    return [...basePolicyDirectives, `connect-src 'self' ${parsed.origin}`].join("; ");
+  } catch {
+    return contentPolicy;
+  }
+}
+
+export function send(response, status, type, body, policy = contentPolicy) {
   response.writeHead(status, {
-    "Content-Type": type, "Content-Security-Policy": contentPolicy, "Cache-Control": "no-store",
+    "Content-Type": type, "Content-Security-Policy": policy, "Cache-Control": "no-store",
     "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
   });
   response.end(body);

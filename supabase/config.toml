@@ -1,0 +1,16 @@
+#:schema https://supabase.com/schemas/config/v1.json
+project_id = "focus"
+
+[api]
+auto_expose_new_tables = false
+
+[db]
+major_version = 17
+
+[db.seed]
+enabled = false
+
+[auth]
+site_url = "http://127.0.0.1:4327"
+enable_signup = false
+minimum_password_length = 8

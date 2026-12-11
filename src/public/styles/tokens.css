@@ -72,7 +72,7 @@
   --ink: #19201d;
   --muted: #4f5954;
   --line: #dadcd3;
-  --control-line: #c2c7bc;
+  --control-line: #858d83;
   --overlay: rgb(18 25 21 / 0.56);
 
   /* Default accent: Botanical Spruce (hue ~155 deg, zero violet chrome) */
@@ -90,7 +90,7 @@
   --caution: #77520f;
   --caution-tint: #f8eed6;
 
-  /* Studio acoustic stage and timer console (Focus-native instrument layer) */
+  /* Timer stage and Focus capsule surface tokens */
   --stage: #17231d;
   --stage-lift: #23352c;
   --stage-rule: #34473d;
@@ -101,14 +101,8 @@
   --stage-key: #d9e8b8;
   --stage-key-hover: #ebf3d4;
   --stage-warm: #efd6a0;
-  --flip-seam: rgb(10 16 13 / 0.42);
 
-  /* Dedicated pure-black OLED clock face inside Studio */
-  --oled: #060606;
-  --oled-ink: #e4e4e7;
-  --oled-muted: #a1a1aa;
-
-  /* Subject data colors (distinct from UI chrome; keeps legacy keys intact for saved GitHub snapshots) */
+  /* Subject data colors (distinct from UI chrome) */
   --subj-biru: #2c74aa;
   --subj-hijau: #357c53;
   --subj-jingga: #b95f28;
@@ -119,9 +113,9 @@
   --subj-ungu: #6f6199;
 
   /* Concentric geometry (inner = outer - inset) */
-  --r-panel: 16px;
-  --r-inset: 8px;
-  --r-control: 8px;
+  --r-panel: 22px;
+  --r-inset: 12px;
+  --r-control: 10px;
   --r-pill: 999px;
 
   /* Layout and rhythm */
@@ -154,7 +148,7 @@
   --ink: #ecebe3;
   --muted: #a7b3ab;
   --line: #2f3833;
-  --control-line: #445149;
+  --control-line: #697b70;
   --overlay: rgb(5 8 6 / 0.72);
 
   /* Recalibrated dark Spruce accent */

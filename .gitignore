@@ -1,18 +1,35 @@
-.codex/config.toml
-opencode.json
 node_modules/
 .env
 .env.*
 __pycache__/
 .focus/
+dist/
+src/public/supabase-config.js
+supabase/.branches/
+supabase/.temp/
 
-undertone/audio/*
-!undertone/audio/README.md
-!undertone/audio/manifest.json
+# Local test and QA outputs
+/tests/
+*.test.*
+*.spec.*
+/coverage/
+/test-results/
+/playwright-report/
+/docs/qa-report-*.md
+/docs/superpowers/
 
-audio/*
-!audio/README.md
-!audio/manifest.json
+# Local caches, logs, and workstation files
+.cache/
+.pytest_cache/
+*.py[cod]
+*.log
+*.tmp
+*.swp
+.DS_Store
+.codex/config.toml
+opencode.json
 
-# Local multi-agent coordination log
-COLLABORATION.md
+# Local media and coordination files from earlier Focus versions
+/audio/
+/undertone/audio/
+/COLLABORATION*.md

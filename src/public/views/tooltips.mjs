@@ -1,15 +1,4 @@
-const SOURCE_DESCRIPTIONS = {
-  "late-night": "Warm lofi and chillhop beats",
-  "study-beats": "Steady jazzy study grooves",
-  "light-acoustic": "Bright beatless piano and guitar",
-  "piano-nature": "Soft piano with rain and water",
-  "deep-calm": "Slow ambient sound for rest",
-  brown: "Warm low-frequency brown noise",
-  pink: "Balanced rain-like pink noise",
-  white: "Even broad-spectrum white noise",
-};
-
-const TARGETS = "[data-tooltip], [data-shortcut-key], [data-source-id]";
+const TARGETS = "[data-tooltip], [data-shortcut-key]";
 const OPEN_DELAY_MS = 400;
 const WARM_WINDOW_MS = 300;
 
@@ -30,22 +19,13 @@ export function installTooltips({tooltip, shortcutsEnabled = () => true} = {}) {
   function hide() {
     clearTimeout(timer);
     timer = null;
-    if (trigger && !tooltip.hidden) {
-      lastClosedAt = Date.now();
-      const remaining = trigger.getAttribute("aria-describedby")?.split(/\s+/).filter((id) => id !== tooltip.id);
-      if (remaining?.length) trigger.setAttribute("aria-describedby", remaining.join(" "));
-      else trigger.removeAttribute("aria-describedby");
-    }
+    if (trigger && !tooltip.hidden) lastClosedAt = Date.now();
     trigger = null;
     tooltip.hidden = true;
   }
 
   function describe(control) {
-    const sourceId = control.dataset.sourceId;
-    const key = control.dataset.shortcutKey || control.dataset.categoryKey || "";
-    if (sourceId && Object.hasOwn(SOURCE_DESCRIPTIONS, sourceId)) {
-      return [SOURCE_DESCRIPTIONS[sourceId], key];
-    }
+    const key = control.dataset.shortcutKey || "";
     const text = control.dataset.tooltip
       || control.getAttribute("aria-label")
       || control.textContent?.trim()
@@ -74,10 +54,6 @@ export function installTooltips({tooltip, shortcutsEnabled = () => true} = {}) {
       : anchor.top - size.height - 6;
     tooltip.style.insetInlineStart = `${left}px`;
     tooltip.style.insetBlockStart = `${Math.max(8, top)}px`;
-    if (control.dataset.sourceId && text && tooltip.id) {
-      const current = control.getAttribute("aria-describedby");
-      control.setAttribute("aria-describedby", current ? `${current} ${tooltip.id}` : tooltip.id);
-    }
   }
 
   function schedule(control) {
@@ -89,29 +65,29 @@ export function installTooltips({tooltip, shortcutsEnabled = () => true} = {}) {
     else timer = setTimeout(() => show(control), OPEN_DELAY_MS);
   }
 
-  document.addEventListener("pointerover", (event) => {
+  document.addEventListener("pointerover", event => {
     if (event.pointerType === "touch") return;
     const control = findTarget(event.target);
     if (!control) return;
     pointerTrigger = control;
     schedule(control);
   });
-  document.addEventListener("pointerout", (event) => {
+  document.addEventListener("pointerout", event => {
     if (!pointerTrigger || tooltip.contains(event.relatedTarget) || pointerTrigger.contains(event.relatedTarget)) return;
     if (findTarget(event.target) !== pointerTrigger && !tooltip.contains(event.target)) return;
     const previous = pointerTrigger;
     pointerTrigger = null;
     if (trigger === previous && !previous.matches(":focus-visible")) hide();
   });
-  document.addEventListener("focusin", (event) => {
+  document.addEventListener("focusin", event => {
     const control = findTarget(event.target);
     if (control?.matches(":focus-visible")) schedule(control);
   });
-  document.addEventListener("focusout", (event) => {
+  document.addEventListener("focusout", event => {
     if (trigger === event.target && pointerTrigger !== trigger) hide();
   });
   document.addEventListener("click", hide, {capture: true});
-  document.addEventListener("keydown", (event) => {
+  document.addEventListener("keydown", event => {
     if (event.key === "Escape" && !tooltip.hidden) {
       hide();
       event.preventDefault();

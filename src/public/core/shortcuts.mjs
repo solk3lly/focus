@@ -1,16 +1,17 @@
-import {readMigrated, writeCanonical} from "./storage.mjs";
+import {readCanonical, writeCanonical} from "./storage.mjs";
 
-const studioKey = "focus:studio";
+const shortcutsKey = "focus:shortcuts";
 const editorSelector = "input, select, textarea";
 const dialogSelector = 'dialog[open], [role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"]';
 const focusableSelector = 'button, input, select, textarea, a[href], area[href], summary, [contenteditable], [tabindex]';
 const bindings = new Map([
-  ["p", ["toggleAudio"]], ["m", ["toggleMute"]], ["s", ["toggleTimer"]],
-  ["z", ["toggleZen"]], ["i", ["focusIntention"]], ["?", ["toggleDialog"]],
-  ["-", ["adjustVolume", -5]], ["=", ["adjustVolume", 5]], ["+", ["adjustVolume", 5]],
-  ["[", ["adjustVolume", -1]], ["]", ["adjustVolume", 1]],
-  ["1", ["selectCategory", 1]], ["2", ["selectCategory", 2]], ["3", ["selectCategory", 3]],
-  ["4", ["selectCategory", 4]], ["5", ["selectCategory", 5]],
+  ["s", "toggleTimer"],
+  ["b", "toggleBreak"],
+  ["1", "viewTimer"],
+  ["2", "viewCalendar"],
+  ["3", "viewStats"],
+  ["4", "viewProgress"],
+  ["?", "toggleDialog"],
 ]);
 
 function isEditing(event) {
@@ -23,23 +24,19 @@ function skipKey(event) {
 }
 
 export function resolveShortcut(event, {
-  enabled = true, view, dialogOpen = false, shortcutsDialogOpen = false, intentionFocused = false,
+  enabled = true, dialogOpen = false, shortcutsDialogOpen = false,
 } = {}) {
   if (skipKey(event)) return null;
   if (event.key === "Escape") {
     if (event.repeat) return null;
-    if (shortcutsDialogOpen) return {action: "closeDialog"};
-    return !dialogOpen && intentionFocused ? {action: "blurIntention"} : null;
+    return shortcutsDialogOpen ? {action: "closeDialog"} : null;
   }
   if (!enabled || isEditing(event)) return null;
 
-  const binding = bindings.get(event.key?.toLowerCase());
-  if (!binding) return null;
-  const [action, value] = binding;
-  if (event.repeat && action !== "adjustVolume") return null;
+  const action = bindings.get(event.key?.toLowerCase());
+  if (!action || event.repeat) return null;
   if ((dialogOpen || shortcutsDialogOpen) && !(shortcutsDialogOpen && action === "toggleDialog")) return null;
-  if (view !== "studio" && (action === "toggleZen" || action === "focusIntention")) return null;
-  return value === undefined ? {action} : {action, value};
+  return {action};
 }
 
 export function nextWrappedFocus(elements, activeElement, shiftKey) {
@@ -60,29 +57,20 @@ function browserStorage() {
   }
 }
 
-function readStudio(storage) {
-  return readMigrated({
-    storage, key: studioKey, fallback: {},
+function readEnabled(storage) {
+  return readCanonical({
+    storage,
+    key: shortcutsKey,
+    fallback: true,
     decode(raw) {
       const value = JSON.parse(raw);
-      return {valid: value !== null && typeof value === "object" && !Array.isArray(value), value};
+      return {valid: typeof value === "boolean", value};
     },
   });
 }
 
 function saveEnabled(storage, enabled) {
-  return writeCanonical({storage, key: studioKey, value: {...readStudio(storage), shortcutsEnabled: enabled}});
-}
-
-function readEnabled(storage) {
-  const {shortcutsEnabled} = readStudio(storage);
-  if (typeof shortcutsEnabled === "boolean") return shortcutsEnabled;
-  const legacy = readMigrated({
-    storage, key: "undertone.shortcutsEnabled",
-    decode: raw => ({valid: raw === "true" || raw === "false", value: raw === "true"}),
-  });
-  if (legacy !== null) saveEnabled(storage, legacy);
-  return legacy ?? true;
+  return writeCanonical({storage, key: shortcutsKey, value: Boolean(enabled)});
 }
 
 function isVisible(element) {
@@ -118,9 +106,16 @@ function wrapDialogFocus(event, dialog, activeElement) {
 }
 
 export function installShortcuts({
-  document = globalThis.document, localStorage = browserStorage(),
-  trigger, dialog, checkbox, list, closeButton,
-  actions = {}, getView = () => null, getIntentionInput = () => null, onEnabledChange = () => {},
+  document = globalThis.document,
+  localStorage = browserStorage(),
+  trigger,
+  dialog,
+  checkbox,
+  list,
+  closeButton,
+  actions = {},
+  canOpenDialog = () => true,
+  onEnabledChange = () => {},
 } = {}) {
   let enabled = readEnabled(localStorage);
   const controlKeys = new Map();
@@ -152,7 +147,7 @@ export function installShortcuts({
 
   function toggleDialog() {
     if (dialog.open) closeDialog();
-    else if (!dialogInUse(document)) dialog.showModal();
+    else if (canOpenDialog() && !dialogInUse(document)) dialog.showModal();
   }
 
   function onKeydown(event) {
@@ -163,24 +158,20 @@ export function installShortcuts({
       return;
     }
 
-    const input = getIntentionInput();
     const binding = resolveShortcut(event, {
-      enabled, view: getView(), dialogOpen: Boolean(activeDialog),
+      enabled,
+      dialogOpen: Boolean(activeDialog),
       shortcutsDialogOpen: Boolean(dialog) && activeDialog === dialog,
-      intentionFocused: Boolean(input) && activeElement === input,
     });
     if (!binding) return;
-    const {action, value} = binding;
     const handler = {
       ...actions,
       toggleDialog: dialog ? toggleDialog : null,
       closeDialog: dialog ? closeDialog : null,
-      focusIntention: input && isVisible(input) && !input.disabled ? () => input.focus() : null,
-      blurIntention: input ? () => input.blur() : null,
-    }[action];
+    }[binding.action];
     if (!handler) return;
     event.preventDefault();
-    handler(value);
+    handler();
   }
 
   trigger?.addEventListener("click", toggleDialog);

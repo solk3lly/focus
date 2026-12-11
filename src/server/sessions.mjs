@@ -1,6 +1,9 @@
 import {findSubject} from "../shared/model.mjs";
 import {InputError, text} from "./validation.mjs";
 
+const MAX_TIMER_SESSION_MS = 12 * 3600000;
+const MAX_MANUAL_SESSION_MS = 24 * 3600000;
+
 function interval(segment, previous, now) {
   const pair = Array.isArray(segment) && segment.length === 2;
   if (!pair || !segment.every(Number.isSafeInteger)) {
@@ -41,11 +44,16 @@ function requestedSession(data, command, now, id, current) {
   if (!subject) throw new InputError("Select an existing subject.");
   if (command.action === "session-edit" && command.preserveTime === true) {
     if (!current) throw new InputError("Session not found.", 404);
-    return {subject, session: {...current, subjectId: subject.id}};
+    const {subjectName: prevName, ...baseRow} = current;
+    const session = subject.id === current.subjectId && prevName
+      ? {...baseRow, subjectId: subject.id, subjectName: prevName}
+      : {...baseRow, subjectId: subject.id};
+    return {subject, session};
   }
   const kind = command.action === "session-edit" ? "manual" : command.kind;
   if (!["timer", "manual"].includes(kind)) throw new InputError("Invalid session type.");
-  return {subject, session: {id, subjectId: subject.id, kind, segments: segmentsFrom(command.segments, now)}};
+  const maxMs = kind === "timer" ? MAX_TIMER_SESSION_MS : MAX_MANUAL_SESSION_MS;
+  return {subject, session: {id, subjectId: subject.id, kind, segments: segmentsFrom(command.segments, now, 1000, maxMs)}};
 }
 
 function checkAvailability(subject, session, current) {

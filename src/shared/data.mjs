@@ -8,14 +8,202 @@ export const subtests = {
   PM: "Penalaran Matematika",
 };
 
-export const timeZone = "Asia/Singapore";
+export const DEFAULT_TIMEZONE = "Asia/Singapore";
+export const timeZone = DEFAULT_TIMEZONE;
+export const TIMEZONE_LABEL = "UTC+8";
+export const TIMEZONE_OFFSET_MINUTES = 8 * 60;
+export const TIMEZONE_OFFSET_MS = TIMEZONE_OFFSET_MINUTES * 60000;
+export const STUDY_DAY_START_HOUR = 5;
+export const STUDY_DAY_OFFSET_MS = STUDY_DAY_START_HOUR * 3600000;
 
-const localDate = new Intl.DateTimeFormat("en-CA", {
-  timeZone, year: "numeric", month: "2-digit", day: "2-digit",
-});
+export const COMMON_TIMEZONES = Object.freeze([
+  ["Asia/Jakarta", "WIB · Jakarta (UTC+7)"],
+  ["Asia/Makassar", "WITA · Makassar (UTC+8)"],
+  ["Asia/Singapore", "Singapore / Kuala Lumpur (UTC+8)"],
+  ["Asia/Jayapura", "WIT · Jayapura (UTC+9)"],
+  ["Asia/Bangkok", "Bangkok (UTC+7)"],
+  ["Asia/Manila", "Manila (UTC+8)"],
+  ["Asia/Tokyo", "Tokyo (UTC+9)"],
+  ["Asia/Seoul", "Seoul (UTC+9)"],
+  ["Asia/Kolkata", "India (UTC+5:30)"],
+  ["Asia/Dubai", "Dubai (UTC+4)"],
+  ["UTC", "UTC (UTC+0)"],
+  ["Europe/London", "London (Europe/London)"],
+  ["Europe/Berlin", "Berlin / Paris (CET)"],
+  ["America/New_York", "New York (Eastern)"],
+  ["America/Chicago", "Chicago (Central)"],
+  ["America/Denver", "Denver (Mountain)"],
+  ["America/Los_Angeles", "Los Angeles (Pacific)"],
+  ["America/Sao_Paulo", "Sao Paulo (BRT)"],
+  ["Australia/Sydney", "Sydney (Australia/Sydney)"],
+  ["Pacific/Auckland", "Auckland (Pacific/Auckland)"],
+]);
 
-export function todayKey(now = new Date()) {
-  const parts = Object.fromEntries(localDate.formatToParts(now).map(({type, value}) => [type, value]));
+const FIXED_OFFSETS_MS = new Map([
+  ["UTC", 0],
+  ["Etc/UTC", 0],
+  ["Asia/Jakarta", 7 * 3600000],
+  ["Asia/Bangkok", 7 * 3600000],
+  ["Asia/Singapore", 8 * 3600000],
+  ["Asia/Makassar", 8 * 3600000],
+  ["Asia/Kuala_Lumpur", 8 * 3600000],
+  ["Asia/Manila", 8 * 3600000],
+  ["Asia/Jayapura", 9 * 3600000],
+  ["Asia/Tokyo", 9 * 3600000],
+  ["Asia/Seoul", 9 * 3600000],
+  ["Asia/Kolkata", 5.5 * 3600000],
+  ["Asia/Dubai", 4 * 3600000],
+]);
+const MODERN_EPOCH_MS = Date.UTC(1990, 0, 1);
+
+let activeTimeZone = DEFAULT_TIMEZONE;
+const dateFormatters = new Map();
+const partsFormatters = new Map();
+const tzValidity = new Map();
+
+export function isValidTimeZone(tz) {
+  if (typeof tz !== "string") return false;
+  const trimmed = tz.trim();
+  if (!trimmed || trimmed.length > 64) return false;
+  if (tzValidity.has(trimmed)) return tzValidity.get(trimmed);
+  let valid = false;
+  try {
+    new Intl.DateTimeFormat("en-US", {timeZone: trimmed});
+    valid = true;
+  } catch {
+    valid = false;
+  }
+  tzValidity.set(trimmed, valid);
+  return valid;
+}
+
+export function getActiveTimeZone() {
+  return activeTimeZone;
+}
+
+export function setActiveTimeZone(tz) {
+  if (isValidTimeZone(tz)) activeTimeZone = tz.trim();
+  else activeTimeZone = DEFAULT_TIMEZONE;
+  return activeTimeZone;
+}
+
+export function detectBrowserTimeZone() {
+  try {
+    const detected = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    return isValidTimeZone(detected) ? detected : DEFAULT_TIMEZONE;
+  } catch {
+    return DEFAULT_TIMEZONE;
+  }
+}
+
+function resolveZone(tz) {
+  if (tz && isValidTimeZone(tz)) return tz.trim();
+  return activeTimeZone;
+}
+
+function getDateFormatter(tz) {
+  let fmt = dateFormatters.get(tz);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat("en-CA", {
+      timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit",
+    });
+    dateFormatters.set(tz, fmt);
+  }
+  return fmt;
+}
+
+function getPartsFormatter(tz) {
+  let fmt = partsFormatters.get(tz);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat("en-CA", {
+      timeZone: tz,
+      year: "numeric", month: "2-digit", day: "2-digit",
+      hour: "2-digit", minute: "2-digit", second: "2-digit",
+      hourCycle: "h23",
+    });
+    partsFormatters.set(tz, fmt);
+  }
+  return fmt;
+}
+
+export function timeZoneOffsetMs(timestamp = Date.now(), tz = activeTimeZone) {
+  const safeTz = resolveZone(tz);
+  const ms = Number.isFinite(timestamp) ? timestamp : Date.now();
+  if (ms >= MODERN_EPOCH_MS && FIXED_OFFSETS_MS.has(safeTz)) {
+    return FIXED_OFFSETS_MS.get(safeTz);
+  }
+  const parts = {};
+  for (const {type, value} of getPartsFormatter(safeTz).formatToParts(new Date(ms))) {
+    if (type !== "literal") parts[type] = Number(value);
+  }
+  const asUtc = Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour % 24, parts.minute, parts.second);
+  const baseSec = Math.floor(ms / 1000) * 1000;
+  return Math.round((asUtc - baseSec) / 60000) * 60000;
+}
+
+export function localDateTimeToUtc(date, hour, minute = 0, tz = activeTimeZone) {
+  const safeTz = resolveZone(tz);
+  const hh = String(hour).padStart(2, "0");
+  const mm = String(minute).padStart(2, "0");
+  const guess = Date.parse(`${date}T${hh}:${mm}:00Z`);
+  if (!Number.isFinite(guess)) return NaN;
+  const offset1 = timeZoneOffsetMs(guess, safeTz);
+  let candidate = guess - offset1;
+  const offset2 = timeZoneOffsetMs(candidate, safeTz);
+  if (offset2 !== offset1) candidate = guess - offset2;
+  // Map nonexistent Spring Forward gap times consistently forward into the post-transition hour
+  const checkOffset = timeZoneOffsetMs(candidate, safeTz);
+  const checkClock = new Date(candidate + checkOffset).toISOString().slice(11, 16);
+  if (checkClock !== `${hh}:${mm}`) {
+    const afterOffset = timeZoneOffsetMs(candidate + 3600000, safeTz);
+    if (afterOffset > checkOffset) {
+      candidate = guess - checkOffset;
+    }
+  }
+  return candidate;
+}
+
+export function formatTimeWithSecondsOffset(timestamp, offsetMs = null) {
+  const offset = offsetMs == null ? timeZoneOffsetMs(timestamp) : offsetMs;
+  return new Date(timestamp + offset).toISOString().slice(11, 19);
+}
+
+export function timeZoneLabel(tz = activeTimeZone, at = Date.now()) {
+  const offsetMin = Math.round(timeZoneOffsetMs(at, tz) / 60000);
+  if (offsetMin === 0) return "UTC";
+  const sign = offsetMin > 0 ? "+" : "-";
+  const abs = Math.abs(offsetMin);
+  const hours = Math.floor(abs / 60);
+  const mins = abs % 60;
+  return mins ? `UTC${sign}${hours}:${String(mins).padStart(2, "0")}` : `UTC${sign}${hours}`;
+}
+
+export function formatTimeOffset(timestamp, offsetMs = null) {
+  const offset = offsetMs == null ? timeZoneOffsetMs(timestamp) : offsetMs;
+  return new Date(timestamp + offset).toISOString().slice(11, 16);
+}
+
+export function localHourOf(timestamp, offsetMs = null) {
+  const offset = offsetMs == null ? timeZoneOffsetMs(timestamp) : offsetMs;
+  return new Date(timestamp + offset).getUTCHours();
+}
+
+export function studyDayClockOffset(minutes, startOffsetMs = STUDY_DAY_OFFSET_MS) {
+  return new Date(Math.round(minutes * 60000) + startOffsetMs).toISOString().slice(11, 19);
+}
+
+export function daysInMonthOf(date) {
+  const [year, month] = date.split("-").map(Number);
+  return new Date(Date.UTC(year, month, 0)).getUTCDate();
+}
+
+export function todayKey(now = new Date(), tz = activeTimeZone) {
+  const safeTz = resolveZone(tz);
+  const ms = now instanceof Date ? now.getTime() : Number(now);
+  if (ms >= MODERN_EPOCH_MS && FIXED_OFFSETS_MS.has(safeTz)) {
+    return new Date(ms + FIXED_OFFSETS_MS.get(safeTz)).toISOString().slice(0, 10);
+  }
+  const parts = Object.fromEntries(getDateFormatter(safeTz).formatToParts(new Date(ms)).map(({type, value}) => [type, value]));
   return `${parts.year}-${parts.month}-${parts.day}`;
 }
 

@@ -1,20 +1,28 @@
-import {dateLabel, dateRange, duration, shiftDay} from "../../shared/data.mjs";
+import {dateLabel, dateRange, duration, localHourOf, shiftDay, timeZoneOffsetMs} from "../../shared/data.mjs";
 import {
-  datesInPeriod, dayStart, displaySubject, durationsBySubject,
-  formatResultSummary, insightsFor, streakCount, studyFor,
+  datesInPeriod, dayDiff, dayStart, displaySubject, durationsBySubject,
+  formatResultSummary, indexStudyData, insightsFor, streakCount, studyFor, studyTimestamp,
 } from "../../shared/model.mjs";
 
 export const masteryWeights = {untouched: 0, learning: 1 / 3, practiced: 2 / 3, mastered: 1};
 export const masteryLabels = {untouched: "Untouched", learning: "Learning", practiced: "Practiced", mastered: "Mastered"};
 
+export function dailyGoalProgress(data, studySeconds) {
+  const goalSeconds = (data.settings?.dailyGoalMinutes ?? 240) * 60;
+  const percent = Math.min(100, Math.floor(studySeconds / goalSeconds * 100));
+  return {goalSeconds, percent};
+}
+
+export function goalHitRate(data, days) {
+  const goalSeconds = (data.settings?.dailyGoalMinutes ?? 240) * 60;
+  const eligible = days.filter(day => !day.dayOff);
+  const hitDays = eligible.filter(day => day.durationSeconds >= goalSeconds).length;
+  const percent = eligible.length ? Math.round((hitDays / eligible.length) * 100) : 0;
+  return {hitDays, eligibleDays: eligible.length, percent};
+}
+
 const IDLE_THRESHOLD_MS = 15 * 60000;
 const STRETCH_ALERT_SEC = 90 * 60;
-const DRIFT_POINTS = [[0, 0], [8, -4], [12, 5], [4, 10], [-8, 8], [-12, -2], [-6, -9], [3, -8]];
-
-export function oledDriftOffset(minuteTick) {
-  const [x, y] = DRIFT_POINTS[Math.abs(Math.floor(minuteTick)) % DRIFT_POINTS.length];
-  return {x, y};
-}
 
 export function proportionalBreakMs(studyMs) {
   const minutes = studyMs / 60000;
@@ -29,11 +37,12 @@ export function detectIdleGap(lastTickAt, now, thresholdMs = IDLE_THRESHOLD_MS) 
   return gapMs >= thresholdMs ? {lastTickAt, now, gapMs} : null;
 }
 
-function latestBreakEnd(data, date) {
+function latestBreakEnd(data, date, index = null) {
   const origin = dayStart(date);
-  const cutoff = origin + 24 * 3600000;
+  const cutoff = dayStart(shiftDay(date, 1));
+  const rows = index ? (index.breaksByDay.get(date) ?? []) : (data.breaks ?? []);
   let latest = origin;
-  for (const row of data.breaks ?? []) {
+  for (const row of rows) {
     for (const [, end] of row.segments ?? []) {
       if (end > latest && end <= cutoff) latest = end;
     }
@@ -41,11 +50,12 @@ function latestBreakEnd(data, date) {
   return latest;
 }
 
-export function studySinceLastBreak(data, date, activeMs = 0) {
-  const after = latestBreakEnd(data, date);
-  const cutoff = dayStart(date) + 24 * 3600000;
+export function studySinceLastBreak(data, date, activeMs = 0, index = null) {
+  const after = latestBreakEnd(data, date, index);
+  const cutoff = dayStart(shiftDay(date, 1));
+  const rows = index ? (index.sessionsByDay.get(date) ?? []) : (data.sessions ?? []);
   let seconds = Math.max(0, activeMs / 1000);
-  for (const session of data.sessions ?? []) {
+  for (const session of rows) {
     for (const [start, end] of session.segments ?? []) {
       const clampedStart = Math.max(start, after);
       const clampedEnd = Math.min(end, cutoff);
@@ -55,8 +65,8 @@ export function studySinceLastBreak(data, date, activeMs = 0) {
   return Math.round(seconds);
 }
 
-export function recoveryPulse(data, today, activeMs = 0) {
-  const stretchSeconds = studySinceLastBreak(data, today, activeMs);
+export function recoveryPulse(data, today, activeMs = 0, index = null) {
+  const stretchSeconds = studySinceLastBreak(data, today, activeMs, index);
   if (stretchSeconds < STRETCH_ALERT_SEC) return null;
   const breakMs = proportionalBreakMs(stretchSeconds * 1000);
   return {stretchSeconds, suggestedMinutes: Math.round(breakMs / 60000), breakMs};
@@ -73,39 +83,127 @@ export function subjectMastery(data, subjectId) {
 
 export function syllabusTree(data, subjectId) {
   const nodes = (data.syllabus ?? []).filter(row => row.subjectId === subjectId);
-  const chapters = nodes.filter(row => row.parentId === null);
-  return chapters.map(chapter => {
-    const children = nodes.filter(row => row.parentId === chapter.id);
+  const byParent = new Map();
+  for (const row of nodes) {
+    if (row.parentId === null) continue;
+    let list = byParent.get(row.parentId);
+    if (!list) { list = []; byParent.set(row.parentId, list); }
+    list.push(row);
+  }
+  const visited = new Set();
+  const collectDescendants = rootId => {
+    const out = [];
+    const stack = [...(byParent.get(rootId) ?? [])].reverse();
+    while (stack.length) {
+      const current = stack.pop();
+      if (visited.has(current.id)) continue;
+      visited.add(current.id);
+      out.push(current);
+      const nested = byParent.get(current.id);
+      if (nested?.length) {
+        for (let i = nested.length - 1; i >= 0; i--) stack.push(nested[i]);
+      }
+    }
+    return out;
+  };
+  const buildGroup = chapter => {
+    visited.add(chapter.id);
+    const children = collectDescendants(chapter.id);
     const group = children.length ? children : [chapter];
     const weighted = group.reduce((sum, row) => sum + (masteryWeights[row.stage] ?? 0), 0);
     return {chapter, children, percent: Math.round((weighted / group.length) * 100)};
-  });
+  };
+  const tree = nodes.filter(row => row.parentId === null).map(buildGroup);
+  const nodeIds = new Set(nodes.map(row => row.id));
+  for (const row of nodes) {
+    if (!visited.has(row.id) && !nodeIds.has(row.parentId)) tree.push(buildGroup(row));
+  }
+  for (const row of nodes) {
+    if (!visited.has(row.id)) tree.push(buildGroup(row));
+  }
+  return tree;
 }
 
 export function arcDateSpan(arc, today) {
   if (!arc) return null;
-  const end = arc.endDate && arc.endDate <= today ? arc.endDate : (arc.endDate ?? today);
+  const end = arc.endDate || today;
   const clampedEnd = end < arc.startDate ? arc.startDate : end;
-  const days = Math.round((dayStart(clampedEnd) - dayStart(arc.startDate)) / (24 * 3600000)) + 1;
-  return {start: arc.startDate, end: clampedEnd, dates: dateRange(arc.startDate, Math.min(days, 730))};
+  const days = dayDiff(clampedEnd, arc.startDate) + 1;
+  return {start: arc.startDate, end: clampedEnd, days};
 }
 
-export function arcSummaries(data, today) {
+export function dateInSpan(span, date) {
+  return Boolean(span && date && date >= span.start && date <= span.end);
+}
+
+export function formatSpanLabel(start, end, {includeYear = true} = {}) {
+  if (!start || !end) return "";
+  const full = {month: "short", day: "numeric", year: "numeric"};
+  if (start === end) return dateLabel(start, includeYear ? full : {month: "short", day: "numeric"});
+  const sameYear = start.slice(0, 4) === end.slice(0, 4);
+  if (!sameYear) return `${dateLabel(start, full)} to ${dateLabel(end, full)}`;
+  return includeYear ? `${dateLabel(start)} to ${dateLabel(end, full)}` : `${dateLabel(start)} to ${dateLabel(end)}`;
+}
+
+export function recordedDaysInSpan(data, start, end, index = null) {
+  const idx = index ?? indexStudyData(data);
+  const dates = new Set();
+  for (const date of idx.sortedStudyDates) {
+    if (date >= start && date <= end) dates.add(date);
+  }
+  for (const date of idx.breaksByDay.keys()) {
+    if (date >= start && date <= end) dates.add(date);
+  }
+  return [...dates].sort().map(date => studyFor(data, date, idx));
+}
+
+export function rangeSummary(data, start, end, index = null) {
+  const idx = index ?? indexStudyData(data);
+  const totalDays = Math.max(1, dayDiff(end, start) + 1);
+  const recordedDays = recordedDaysInSpan(data, start, end, idx);
+  let dayOffCount = 0;
+  for (const date of idx.dayOffSet) {
+    if (date >= start && date <= end) dayOffCount++;
+  }
+  const base = insightsFor(data, recordedDays);
+  const nonOffDays = Math.max(0, totalDays - dayOffCount);
+  const studyOnNonOffDays = recordedDays
+    .filter(day => !day.dayOff)
+    .reduce((sum, day) => sum + day.durationSeconds, 0);
+  const goalSeconds = (data.settings?.dailyGoalMinutes ?? 240) * 60;
+  const hitDays = recordedDays.filter(day => !day.dayOff && day.durationSeconds >= goalSeconds).length;
+  const insights = {
+    ...base,
+    dayOffCount,
+    avgAllDays: totalDays ? Math.round(base.totalStudy / totalDays) : 0,
+    avgWithoutDayOff: nonOffDays ? Math.round(studyOnNonOffDays / nonOffDays) : 0,
+  };
+  const hitRate = {
+    hitDays,
+    eligibleDays: nonOffDays,
+    percent: nonOffDays ? Math.round((hitDays / nonOffDays) * 100) : 0,
+  };
+  return {start, end, totalDays, recordedDays, insights, hitRate};
+}
+
+export function arcSummaries(data, today, index = null) {
+  const idx = index ?? indexStudyData(data);
   return (data.seasons ?? []).map(arc => {
     const span = arcDateSpan(arc, today);
-    const days = span.dates.map(date => studyFor(data, date));
-    const studySeconds = days.reduce((sum, day) => sum + day.durationSeconds, 0);
-    const dateSet = new Set(span.dates);
-    const resultCount = data.practice.filter(item => item.date && dateSet.has(item.date)).length;
+    const recorded = recordedDaysInSpan(data, span.start, span.end, idx);
+    const studySeconds = recorded.reduce((sum, day) => sum + day.durationSeconds, 0);
+    const resultCount = data.practice.filter(item => dateInSpan(span, item.date)).length;
     return {arc, span, studySeconds, resultCount};
   });
 }
 
-export function weekOverWeek(data, today) {
-  const currentDates = dateRange(shiftDay(today, -6), 7);
-  const priorDates = dateRange(shiftDay(today, -13), 7);
-  const current = currentDates.map(date => studyFor(data, date));
-  const prior = priorDates.map(date => studyFor(data, date));
+export function weekOverWeek(data, today, offset = 0, index = null) {
+  const idx = index ?? indexStudyData(data);
+  const step = Math.min(0, Math.trunc(Number(offset) || 0));
+  const currentDates = dateRange(shiftDay(today, step * 7 - 6), 7);
+  const priorDates = dateRange(shiftDay(today, step * 7 - 13), 7);
+  const current = currentDates.map(date => studyFor(data, date, idx));
+  const prior = priorDates.map(date => studyFor(data, date, idx));
   const currentTotal = current.reduce((sum, day) => sum + day.durationSeconds, 0);
   const priorTotal = prior.reduce((sum, day) => sum + day.durationSeconds, 0);
   const deltaSeconds = Math.round(currentTotal - priorTotal);
@@ -132,13 +230,37 @@ function longestSessionIn(data, days) {
   return best;
 }
 
+function accumulateHourBuckets(buckets, startMs, endMs) {
+  let cursor = startMs;
+  for (let guard = 0; guard < 26 && cursor < endMs; guard++) {
+    const offset = timeZoneOffsetMs(cursor);
+    const shifted = cursor + offset;
+    const nextHourBoundary = (Math.floor(shifted / 3600000) + 1) * 3600000 - offset;
+    const sliceEnd = Math.min(endMs, nextHourBoundary);
+    if (sliceEnd <= cursor) break;
+    buckets[localHourOf(cursor, offset)] += (sliceEnd - cursor) / 1000;
+    cursor = sliceEnd;
+  }
+}
+
 function peakHourWindow(days) {
   const buckets = new Array(24).fill(0);
-  for (const session of days.flatMap(day => day.sessions)) {
-    const first = session.segments?.[0]?.[0];
-    if (first == null) continue;
-    const hour = new Date(first + 8 * 3600000).getUTCHours();
-    buckets[hour] += session.durationSeconds;
+  for (const day of days) {
+    const origin = dayStart(day.date);
+    const cutoff = dayStart(shiftDay(day.date, 1));
+    for (const session of day.sessions) {
+      if (session.segments?.length) {
+        for (const [start, end] of session.segments) {
+          const a = Math.max(start, origin);
+          const b = Math.min(end, cutoff);
+          if (b > a) accumulateHourBuckets(buckets, a, b);
+        }
+      } else if (session.startTime && session.durationSeconds > 0) {
+        const start = studyTimestamp(day.date, session.startTime);
+        const end = Math.min(cutoff, start + session.durationSeconds * 1000);
+        if (end > start) accumulateHourBuckets(buckets, start, end);
+      }
+    }
   }
   const bestSeconds = Math.max(...buckets);
   if (bestSeconds <= 0) return null;
@@ -148,8 +270,8 @@ function peakHourWindow(days) {
   return `${fmt(hour)} to ${fmt(next)}`;
 }
 
-function capsulePractice(data, dateSet) {
-  const rows = data.practice.filter(item => item.date && dateSet.has(item.date));
+function capsulePractice(data, span) {
+  const rows = data.practice.filter(item => dateInSpan(span, item.date));
   const highlight = rows[0] ? {
     title: rows[0].title,
     subject: displaySubject(data, rows[0].results[0]?.subjectId, rows[0].results[0]?.subjectName),
@@ -158,32 +280,33 @@ function capsulePractice(data, dateSet) {
   return {count: rows.length, highlight};
 }
 
-function capsuleDates(today, scope, arc) {
-  if (arc) return arcDateSpan(arc, today).dates;
-  return datesInPeriod(today, scope === "month" ? "bulan" : "minggu");
+function capsuleSpan(today, scope, arc) {
+  if (arc) return arcDateSpan(arc, today);
+  const dates = datesInPeriod(today, scope === "month" ? "bulan" : "minggu");
+  return {start: dates[0], end: dates.at(-1), days: dates.length};
 }
 
-export function buildFocusCapsule(data, today, scope = "week", arc = null) {
-  const dates = capsuleDates(today, scope, arc);
-  const days = dates.map(date => studyFor(data, date));
-  const insights = insightsFor(data, days);
-  const subjects = durationsBySubject(data, days).slice(0, 3);
-  const bestDay = [...days].sort((a, b) => b.durationSeconds - a.durationSeconds)[0] ?? null;
+export function buildFocusCapsule(data, today, scope = "week", arc = null, index = null) {
+  const idx = index ?? indexStudyData(data);
+  const span = capsuleSpan(today, scope, arc);
+  const {recordedDays, insights} = rangeSummary(data, span.start, span.end, idx);
+  const subjects = durationsBySubject(data, recordedDays).slice(0, 3);
+  const bestDay = [...recordedDays].sort((a, b) => b.durationSeconds - a.durationSeconds)[0] ?? null;
   const masteredCount = (data.syllabus ?? []).filter(row => row.stage === "mastered").length;
   const totalTopics = (data.syllabus ?? []).length;
-  const wow = scope === "week" && !arc ? weekOverWeek(data, today) : null;
+  const wow = scope === "week" && !arc ? weekOverWeek(data, today, 0, idx) : null;
   const heading = arc ? `${arc.name} capsule` : scope === "month" ? "Monthly Focus capsule" : "Weekly Focus capsule";
   return {
     heading,
-    rangeLabel: `${dateLabel(dates[0])} to ${dateLabel(dates.at(-1), {month: "short", day: "numeric", year: "numeric"})}`,
+    rangeLabel: formatSpanLabel(span.start, span.end, {includeYear: true}),
     insights,
-    streak: streakCount(data, today),
+    streak: streakCount(data, today, idx),
     subjects,
     bestDay: bestDay?.durationSeconds > 0 ? bestDay : null,
-    longestSession: longestSessionIn(data, days),
-    peakWindow: peakHourWindow(days),
+    longestSession: longestSessionIn(data, recordedDays),
+    peakWindow: peakHourWindow(recordedDays),
     mastery: {masteredCount, totalTopics},
-    practice: capsulePractice(data, new Set(dates)),
+    practice: capsulePractice(data, span),
     wow,
   };
 }
@@ -192,8 +315,14 @@ function escapeXml(value) {
   return String(value ?? "").replace(/[&<>"']/g, ch => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[ch]));
 }
 
-export function capsuleSvg(capsule) {
-  const palette = {paper: "#23342b", ink: "#f4f2de", muted: "#c6d2c3", rule: "#536458", key: "#e0ebc5"};
+const capsulePalettes = {
+  spruce: {paper: "#17231d", ink: "#f3f1e4", muted: "#b9c8be", rule: "#34473d", key: "#d9e8b8"},
+  cobalt: {paper: "#152333", ink: "#f0f4f8", muted: "#b2c5d8", rule: "#2d455e", key: "#b8daf8"},
+  ochre: {paper: "#291d14", ink: "#f7f1e8", muted: "#d4bfb0", rule: "#4f3a2b", key: "#f5cfa3"},
+};
+
+export function capsuleSvg(capsule, accent = "spruce") {
+  const palette = capsulePalettes[accent] ?? capsulePalettes.spruce;
   const heading = exportLabel(capsule.heading, 36);
   const headingSize = Math.min(27, Math.floor(512 / Math.max(1, Array.from(heading).length)));
   const figures = [

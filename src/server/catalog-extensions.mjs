@@ -52,6 +52,14 @@ function saveSyllabusNode(data, command) {
   const title = text(command.title, 140);
   const stage = checkedStage(command.stage);
   const rawParent = command.parentId ? text(command.parentId) : null;
+  const existing = data.syllabus.find(row => row.id === id);
+  const hasChildren = data.syllabus.some(row => row.parentId === id);
+  if (rawParent && hasChildren) {
+    throw new InputError("Move or remove subtopics before nesting this chapter under another chapter.");
+  }
+  if (existing && existing.subjectId !== subjectId && hasChildren) {
+    throw new InputError("Move or remove subtopics before moving this chapter to another subject.");
+  }
   const parentId = checkedParent(data.syllabus, rawParent, subjectId, id);
   upsertById(data.syllabus, {id, subjectId, parentId, title, stage});
   return {status: "saved", id};
@@ -69,7 +77,18 @@ function cycleSyllabusNode(data, command) {
 function deleteSyllabusNode(data, command) {
   const id = text(command.id);
   if (!data.syllabus.some(row => row.id === id)) throw new InputError("Syllabus item not found.", 404);
-  data.syllabus = data.syllabus.filter(row => row.id !== id && row.parentId !== id);
+  const toRemove = new Set([id]);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const row of data.syllabus) {
+      if (row.parentId && toRemove.has(row.parentId) && !toRemove.has(row.id)) {
+        toRemove.add(row.id);
+        grew = true;
+      }
+    }
+  }
+  data.syllabus = data.syllabus.filter(row => !toRemove.has(row.id));
   return {status: "saved", id};
 }
 

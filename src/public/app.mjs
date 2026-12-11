@@ -1,36 +1,33 @@
-import {emptyState, findSubject, studyDay} from "../shared/model.mjs";
-import {activeElapsedMs, initialTimer, timerReading} from "./core/timer.mjs";
+import {detectBrowserTimeZone, getActiveTimeZone, setActiveTimeZone} from "../shared/data.mjs";
+import {emptyState, findSubject, indexStudyData, studyDay} from "../shared/model.mjs";
+import {AFK_EXPIRE_MS, activeElapsedMs, initialTimer, timerReading} from "./core/timer.mjs";
 import {detectIdleGap} from "./core/insights.mjs";
-import {installAppearance, readPreferences, readStudioPreferences, settings, studioSettings} from "./core/preferences.mjs";
-import {completionEffect} from "./core/completion-effects.mjs";
-import {createIntention, installIntention} from "./core/intention.mjs";
+import {
+  installAppearance, readPreferences, readTimerSubject, saveTimerSubject, settings,
+} from "./core/preferences.mjs";
 import {installShortcuts} from "./core/shortcuts.mjs";
-import {createAudioController} from "./audio/controller.mjs";
+import {createTimerFavicon} from "./core/timer-favicon.mjs";
 import {
-  IDLE_HEARTBEAT_MS, STORAGE_DRAFT_WARNING, STORAGE_PREF_ERROR, claimCompletion, isAudioActive,
-  isBlockedSyncStatus, isOpenRunning, readDraftRecord, removePendingEntry, transitionCheckIdleGap,
-  transitionEndRest, transitionFinishStudy, transitionResolveIdleGap, transitionSparkIgnition,
-  transitionStartOrToggle, transitionStartSpark5, writeDraftRecord, writePreferencesChecked, writeStudioChecked,
+  CHECKPOINT_MAX_MS, IDLE_HEARTBEAT_MS, STORAGE_DRAFT_WARNING, STORAGE_PREF_ERROR, claimCompletion,
+  isBlockedSyncStatus, isOpenRunning, nextCheckpointDelayMs, readDraftRecord, reconcileRemoteTimer,
+  removePendingEntry, serializeRemoteDraft, transitionCheckIdleGap, transitionEndRest,
+  transitionFinishStudy, transitionResolveIdleGap, transitionSparkIgnition,
+  transitionStartOrToggle, transitionStartSpark5, writeDraftRecord, writePreferencesChecked,
 } from "./core/timer-session.mjs";
+import {parseAuthHash} from "./core/supabase-client.mjs";
+import {createDataClient} from "./core/data-client.mjs";
 import {
-  HASH_ALIASES, NOISE_ORDER, PAGES, buildDeleteCommand, combinedAudioSources,
-  formatTabTitle, nextVolumeFromDelta, resolveRoute, sourceForShortcut, validDate,
+  PAGES, buildDeleteCommand, formatTabTitle, resolveRoute, validDate,
 } from "./core/app-forms.mjs";
-import {discardForm, html, renderProgress, renderTimer, timerStatus} from "./views/views.mjs";
+import {discardForm, html, renderProgress, renderSupabaseAuth, renderTimer, timerStatus} from "./views/views.mjs";
 import {renderCalendar, renderSummary} from "./views/planner-views.mjs";
-import {idleGapForm, recoveryBanner, renderMasteryMapPanel, renderStudio} from "./views/studio-views.mjs";
-import {
-  patchHaloRing, patchRecoverySlot, patchStudioAudio, patchStudioMounted, patchTimerNoise,
-  syncNowPlaying, syncStudioShellActivity, updateClockElements,
-} from "./views/dom-patch.mjs";
+import {idleGapForm, recoveryBanner, renderMasteryMapPanel} from "./views/insights-views.mjs";
+import {patchCalendarNowLine, patchRecoverySlot, updateClockElements} from "./views/dom-patch.mjs";
 import {createAppHandlers} from "./views/app-handlers.mjs";
 import {installRadioGroup, setRadioSelection} from "./views/radio-group.mjs";
 import {installTooltips} from "./views/tooltips.mjs";
 
-export {
-  HASH_ALIASES, NOISE_ORDER, PAGES, buildDeleteCommand, combinedAudioSources,
-  formatTabTitle, nextVolumeFromDelta, resolveRoute, sourceForShortcut,
-};
+export {PAGES, buildDeleteCommand, formatTabTitle, resolveRoute};
 
 function escapeAttr(value) {
   if (typeof CSS !== "undefined" && typeof CSS.escape === "function") return CSS.escape(value);
@@ -51,19 +48,30 @@ function queryShellElements(doc) {
     shortcutsList: shortcutsDialog?.querySelector("[data-shortcut-list]") ?? null,
     tooltipEl: q("#control-tooltip"), badge: q("#data-source"), ownerButton: q('[data-action="owner"]'),
     announcement: q("#announcement"), noticeEl: q("#notice"), topbarSection: q("#topbar-section"),
-    nowPlaying: {el: q("[data-now-playing]"), labelEl: q("[data-now-playing-label]"), toggleEl: q("[data-now-playing-toggle]")},
   };
 }
 
-function createInitialState(savedPreferences, savedStudio, now, calendarDay) {
+const ACTIVE_TICK_MS = 250;
+const IDLE_TICK_MS = 30000;
+const AUTH_ALLOWED_ACTIONS = new Set([
+  "auth-mode", "toggle-password", "theme", "appearance-mode", "accent-choice",
+  "card-up", "card-down", "theme-reset", "close", "skip",
+]);
+const AUTH_ALLOWED_FORMS = new Set([
+  "supabase-signin", "supabase-signup", "supabase-forgot", "supabase-recovery", "theme",
+]);
+
+function createInitialState(savedPreferences, now, calendarDay) {
   return {
     now, today: studyDay(now), calendarDay, calendarPickerOpen: false,
-    period: "minggu", filter: "all", arcId: "all", masterySubjectId: null, capsuleScope: "week", subjectId: null,
-    preferences: savedPreferences, studio: savedStudio, audio: null, audioTouched: false, fullscreen: false,
-    themeDraft: null, editingRoutineId: null, snapshot: emptyState(), source: null, scope: null, token: "",
+    period: "minggu", statsOffset: 0, filter: "all", arcId: "all",
+    masterySubjectId: null, masteryFilter: "all", collapsedChapters: new Set(),
+    capsuleScope: "week", subjectId: null,
+    preferences: savedPreferences, themeDraft: null, snapshot: emptyState(), source: null, scope: null, token: "",
+    authRequired: false, authMode: "signin", authEmail: "", authError: "", authNotice: "", userEmail: "",
     timer: initialTimer(savedPreferences.customWork, savedPreferences.customRest),
     pending: [], pendingErrors: {}, pendingMessage: "", storageWarning: "", lastSavedStudyDay: null,
-    idleGap: null, lastTickAt: null, lastDriftMinute: null, sparkChimedId: null, completedClaims: [],
+    idleGap: null, lastTickAt: null, sparkIgnitedId: null, completedClaims: [], draftUpdatedAt: 0,
     loading: false, loadError: "", revision: 0, syncing: false,
   };
 }
@@ -83,57 +91,180 @@ export function createFocusApp(deps = {}) {
   const hist = deps.history ?? win.history;
   const fetchFn = deps.fetch ?? win.fetch?.bind(win);
   const storage = deps.storage === undefined ? browserStore("localStorage") : deps.storage;
-  const sessionStore = deps.sessionStorage === undefined ? browserStore("sessionStorage") : deps.sessionStorage;
   const nowFn = deps.now ?? (() => Date.now());
+  const rng = deps.rng ?? Math.random;
   const randomId = deps.randomId ?? (() => crypto.randomUUID());
   const setIntervalFn = deps.setInterval ?? win.setInterval?.bind(win);
   const clearIntervalFn = deps.clearInterval ?? win.clearInterval?.bind(win);
+  const setTimeoutFn = deps.setTimeout ?? win.setTimeout?.bind(win);
+  const clearTimeoutFn = deps.clearTimeout ?? win.clearTimeout?.bind(win);
+  const allowAutoDetectTz = deps.detectTimeZone ?? (deps.window === undefined);
 
   const ui = queryShellElements(doc);
   const savedPreferences = readPreferences({storage});
-  const savedStudio = readStudioPreferences({storage});
-  const completedEffects = new Set();
+  const completedClaimsLocal = new Set();
 
   let latestChange = Promise.resolve();
+  let activeRefresh = null;
   let renderedPage = null;
-  let mountedStudio = false;
-  let intentionBinding = null;
   let tickHandle = null;
-  let haloFrame = null;
+  let tickIntervalMs = null;
   let persistedTickAt = null;
+  let indexedRef = null;
+  let indexedTz = getActiveTimeZone();
+  let indexedCache = null;
+  let activeTimerDirty = false;
+  let latestPushSeq = 0;
+  let activePushPromise = Promise.resolve();
+  let pendingPush = null;
+  let nextCheckpointAt = null;
+  let lastHiddenAt = null;
+  let onlineRetryTimer = null;
   let disposed = false;
-
-  const stopHaloFrame = () => {
-    if (haloFrame !== null) {
-      win.cancelAnimationFrame?.(haloFrame);
-      haloFrame = null;
-    }
-  };
-
-  function syncHaloFrame() {
-    const running = Boolean(state.timer.active?.started != null || state.timer.rest != null);
-    const reduced = Boolean(win.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
-    const shouldAnimate = !disposed && deps.autoTick !== false && typeof win.requestAnimationFrame === "function"
-      && running && page() === "studio" && state.preferences.deskFace === "halo" && !reduced;
-    if (!shouldAnimate) { stopHaloFrame(); return; }
-    if (haloFrame !== null) return;
-    const step = () => {
-      haloFrame = null;
-      if (disposed || page() !== "studio" || state.preferences.deskFace !== "halo") return;
-      if (state.timer.active?.started == null && state.timer.rest == null) return;
-      patchHaloRing(doc, ui.content, {snapshot: state.snapshot, state, now: nowFn()});
-      haloFrame = win.requestAnimationFrame(step);
-    };
-    haloFrame = win.requestAnimationFrame(step);
-  }
 
   const dateFromLocation = () => {
     const params = new URLSearchParams(loc?.search ?? "");
-    const date = params.get("day") ?? params.get("hari");
+    const date = params.get("day");
     return validDate(date) ? date : null;
   };
   const initialNow = nowFn();
-  const state = createInitialState(savedPreferences, savedStudio, initialNow, dateFromLocation() ?? studyDay(initialNow));
+  const state = createInitialState(savedPreferences, initialNow, dateFromLocation() ?? studyDay(initialNow));
+  const dataClient = createDataClient({
+    supabaseConfig: deps.supabaseConfig ?? win?.FOCUS_SUPABASE ?? null,
+    fetch: fetchFn,
+    storage,
+    now: nowFn,
+    randomId,
+    getToken: () => state.token,
+  });
+
+  function stripAuthHashFromUrl() {
+    try {
+      const cleanUrl = new URL(loc.href);
+      cleanUrl.hash = "timer";
+      hist?.replaceState?.(hist.state, "", cleanUrl);
+    } catch { /* ignore mock location without full URL */ }
+  }
+
+  function consumeAuthHash(hash) {
+    if (dataClient.mode !== "supabase") return null;
+    const parsed = parseAuthHash(hash);
+    if (!parsed) return null;
+    stripAuthHashFromUrl();
+    if (parsed.kind === "recovery") {
+      dataClient.beginRecovery?.(parsed);
+      state.authRequired = true;
+      state.authMode = "recovery";
+      state.authNotice = "Choose a new password for your account.";
+      state.authError = "";
+      return parsed;
+    }
+    if (parsed.kind === "signup") {
+      state.authRequired = true;
+      state.authMode = "signin";
+      state.authNotice = "Email confirmed. Sign in to open your workspace.";
+      state.authError = "";
+      return parsed;
+    }
+    state.authRequired = true;
+    state.authMode = "signin";
+    state.authError = parsed.error || "Authentication link is invalid or expired.";
+    state.authNotice = "";
+    return parsed;
+  }
+
+  const initialAuthHash = consumeAuthHash(loc?.hash ?? "");
+
+  function getSnapshotIndex() {
+    const tz = getActiveTimeZone();
+    if (indexedRef !== state.snapshot || indexedTz !== tz) {
+      indexedRef = state.snapshot;
+      indexedTz = tz;
+      indexedCache = indexStudyData(state.snapshot);
+    }
+    return indexedCache;
+  }
+
+  function applyTimeZone(nextTz) {
+    if (!nextTz) return;
+    const prevTz = getActiveTimeZone();
+    const resolved = setActiveTimeZone(nextTz);
+    if (resolved !== prevTz) {
+      indexedRef = null;
+      indexedCache = null;
+      indexedTz = resolved;
+      const prevToday = state.today;
+      const nextToday = studyDay(nowFn());
+      if (state.calendarDay === prevToday) state.calendarDay = nextToday;
+      state.today = nextToday;
+    }
+  }
+
+  function syncCheckpointSchedule(now = nowFn()) {
+    if (dataClient.mode !== "supabase" || !isWorkspaceReady() || state.timer.active?.started == null || state.idleGap) {
+      nextCheckpointAt = null;
+      return;
+    }
+    if (nextCheckpointAt === null) {
+      nextCheckpointAt = now + nextCheckpointDelayMs(rng);
+    }
+  }
+
+  function drainPendingPush() {
+    const next = activePushPromise.then(async () => {
+      let lastOk = true;
+      while (pendingPush && !disposed && isWorkspaceReady()) {
+        const item = pendingPush;
+        pendingPush = null;
+        try {
+          const ok = await dataClient.syncActiveTimer(item.draft, {keepalive: false});
+          lastOk = ok !== false;
+          if (lastOk && item.seq === latestPushSeq) activeTimerDirty = false;
+        } catch {
+          lastOk = false;
+          activeTimerDirty = true;
+        }
+      }
+      return lastOk;
+    });
+    activePushPromise = next.catch(() => false);
+    return next;
+  }
+
+  function pushActiveTimer({keepalive = false, updatedAt = state.draftUpdatedAt || nowFn()} = {}) {
+    if (disposed || dataClient.mode !== "supabase" || !isWorkspaceReady()) return Promise.resolve(false);
+    const seq = ++latestPushSeq;
+    const draft = serializeRemoteDraft({
+      timer: state.timer,
+      lastTickAt: state.lastTickAt,
+      idleGap: state.idleGap,
+      sparkIgnitedId: state.sparkIgnitedId,
+      updatedAt,
+    });
+    activeTimerDirty = true;
+    if (keepalive) {
+      pendingPush = null;
+      return Promise.resolve(dataClient.syncActiveTimer(draft, {keepalive: true})).then(ok => {
+        if (ok !== false && seq === latestPushSeq) activeTimerDirty = false;
+        return ok !== false;
+      }).catch(() => {
+        activeTimerDirty = true;
+        return false;
+      });
+    }
+    pendingPush = {seq, draft};
+    return drainPendingPush();
+  }
+
+  function syncTickSchedule() {
+    if (disposed || deps.autoTick === false || typeof setIntervalFn !== "function") return;
+    const running = Boolean(state.timer.rest || state.timer.active?.started != null);
+    const desired = running ? ACTIVE_TICK_MS : IDLE_TICK_MS;
+    if (tickHandle !== null && tickIntervalMs === desired) return;
+    if (tickHandle !== null && typeof clearIntervalFn === "function") clearIntervalFn(tickHandle);
+    tickIntervalMs = desired;
+    tickHandle = setIntervalFn(tick, desired);
+  }
 
   const page = () => resolveRoute(loc?.hash ?? "");
   const notify = (message, visible = false) => {
@@ -152,16 +283,6 @@ export function createFocusApp(deps = {}) {
     return ok;
   }
 
-  function saveStudio(patch, {throwOnFail = false} = {}) {
-    const {ok, value} = writeStudioChecked(patch, {current: state.studio, storage});
-    if (!ok) {
-      if (throwOnFail) throw new Error(STORAGE_PREF_ERROR);
-      notify(STORAGE_PREF_ERROR, true);
-    }
-    state.studio = value;
-    return ok;
-  }
-
   function restoreDraft() {
     const record = readDraftRecord(state.scope, {storage, preferences: state.preferences, now: nowFn(), randomId});
     state.timer = record.timer;
@@ -169,36 +290,63 @@ export function createFocusApp(deps = {}) {
     state.lastTickAt = record.lastTickAt;
     persistedTickAt = record.lastTickAt;
     state.idleGap = record.idleGap;
-    state.sparkChimedId = record.sparkChimedId;
+    state.sparkIgnitedId = record.sparkIgnitedId;
     state.completedClaims = record.completedClaims;
-    for (const key of record.completedClaims) completedEffects.add(key);
+    state.draftUpdatedAt = record.draftUpdatedAt;
+    for (const key of record.completedClaims) completedClaimsLocal.add(key);
+    syncTickSchedule();
+    syncCheckpointSchedule();
   }
 
   function setDraft(timer, pending = state.pending, overrides = {}) {
     const nextTickAt = Object.hasOwn(overrides, "lastTickAt") ? overrides.lastTickAt : state.lastTickAt;
     const nextIdleGap = Object.hasOwn(overrides, "idleGap") ? overrides.idleGap : state.idleGap;
-    const nextSparkId = Object.hasOwn(overrides, "sparkChimedId") ? overrides.sparkChimedId : state.sparkChimedId;
+    const nextSparkId = Object.hasOwn(overrides, "sparkIgnitedId") ? overrides.sparkIgnitedId : state.sparkIgnitedId;
     const nextClaims = overrides.completedClaims ?? state.completedClaims;
-    Object.assign(state, {timer, pending, lastTickAt: nextTickAt, idleGap: nextIdleGap, sparkChimedId: nextSparkId, completedClaims: nextClaims});
+    const nextUpdatedAt = Object.hasOwn(overrides, "draftUpdatedAt")
+      ? overrides.draftUpdatedAt
+      : (overrides.syncRemote ? Math.max(nowFn(), (state.draftUpdatedAt || 0) + 1) : state.draftUpdatedAt);
+    if (timer.preset !== state.timer.preset) savePref({timerPreset: timer.preset});
+    Object.assign(state, {
+      timer, pending, lastTickAt: nextTickAt, idleGap: nextIdleGap,
+      sparkIgnitedId: nextSparkId, completedClaims: nextClaims, draftUpdatedAt: nextUpdatedAt,
+    });
+    syncTickSchedule();
+    syncCheckpointSchedule();
     const ok = writeDraftRecord(state.scope, {
       timer, pending, lastTickAt: nextTickAt, idleGap: nextIdleGap,
-      sparkChimedId: nextSparkId, completedClaims: nextClaims,
+      sparkIgnitedId: nextSparkId, completedClaims: nextClaims, draftUpdatedAt: nextUpdatedAt,
     }, {storage, heartbeatOnly: Boolean(overrides.heartbeatOnly)});
     if (ok) { persistedTickAt = nextTickAt; state.storageWarning = ""; }
     else { state.storageWarning = STORAGE_DRAFT_WARNING; notify(STORAGE_DRAFT_WARNING, true); }
+    if (overrides.syncRemote) void pushActiveTimer({updatedAt: nextUpdatedAt});
     return ok;
   }
 
-  function flushOpenTick() {
-    if (!state.scope || !isOpenRunning(state.timer) || state.idleGap) return;
+  function flushOpenTick({keepalive = false, pushRemote = keepalive} = {}) {
     const now = nowFn();
-    if (detectIdleGap(state.lastTickAt ?? state.timer.active.started, now)) return;
-    setDraft(state.timer, state.pending, {lastTickAt: now});
+    if (state.scope && isOpenRunning(state.timer) && !state.idleGap) {
+      if (!detectIdleGap(state.lastTickAt ?? state.timer.active.started, now)) {
+        setDraft(state.timer, state.pending, {lastTickAt: now, heartbeatOnly: true});
+      }
+    }
+    if (pushRemote && dataClient.mode === "supabase" && isWorkspaceReady() && (state.timer.active || state.timer.rest || activeTimerDirty)) {
+      void pushActiveTimer({keepalive, updatedAt: state.draftUpdatedAt || now});
+    }
+  }
+
+  function shouldWarnOnClose() {
+    return Boolean(
+      state.storageWarning
+      || state.pending.length > 0
+      || (state.preferences?.warnOnClose && (state.timer.active || state.timer.rest)),
+    );
   }
 
   function updateTabTitle(reading = timerReading(state.timer, nowFn())) {
     const subject = findSubject(state.snapshot, state.timer.active?.subjectId ?? state.subjectId);
-    doc.title = formatTabTitle({view: page(), timer: state.timer, reading, subjectName: subject?.name ?? ""});
+    const nextTitle = formatTabTitle({view: page(), timer: state.timer, reading, subjectName: subject?.name ?? ""});
+    if (doc.title !== nextTitle) doc.title = nextTitle;
   }
 
   let handlers;
@@ -216,7 +364,7 @@ export function createFocusApp(deps = {}) {
 
   function replaceMarkup(container, markup) {
     const active = doc.activeElement;
-    const keys = ["data-action", "data-control", "data-id", "data-day", "data-segment", "data-preset", "data-face", "data-source-id", "data-routine-id"];
+    const keys = ["data-action", "data-control", "data-id", "data-day", "data-segment", "data-preset"];
     const target = container.contains?.(active) && keys.slice(0, 2).some(key => active.hasAttribute?.(key))
       ? keys.filter(key => active.hasAttribute?.(key)).map(key => `[${key}="${escapeAttr(active.getAttribute(key))}"]`).join("")
       : null;
@@ -231,149 +379,134 @@ export function createFocusApp(deps = {}) {
     }
   }
 
-  function bindIntention() {
-    intentionBinding?.dispose();
-    intentionBinding = null;
-    if (page() !== "studio" || !ui.content?.querySelector) return;
-    const bar = ui.content.querySelector("[data-intention-bar]");
-    const input = ui.content.querySelector('[data-control="intention-input"]');
-    const clear = ui.content.querySelector('[data-action="intention-clear"]');
-    if (bar && input && clear) intentionBinding = installIntention({bar, input, clear, intention, announce: msg => notify(msg)});
-  }
-
-  function handleAudioChange(media) {
-    if (disposed) return;
-    state.audio = media;
-    if (isAudioActive(media)) state.audioTouched = true;
-    syncNowPlaying(ui.nowPlaying, {view: page(), media, audioTouched: state.audioTouched});
-    syncStudioShellActivity(ui.content, {timer: state.timer, media});
-    if (page() === "studio") {
-      patchStudioAudio(ui.content?.querySelector?.("[data-studio-audio]"), media, state.studio, {bindRadioGroups});
-      shortcuts?.refresh?.();
-    } else if (page() === "timer") {
-      patchTimerNoise(ui.content, media);
-    }
-  }
-
-  const audioController = deps.audioController ?? createAudioController({onChange: handleAudioChange, storage, ...(deps.audioOptions ?? {})});
-  state.audio = audioController.read();
-
-  const intention = deps.intention ?? createIntention({localStorage: storage, sessionStorage: sessionStore, ...(deps.intentionOptions ?? {})});
+  const timerFavicon = deps.timerFavicon ?? createTimerFavicon({
+    root: doc.documentElement,
+    icon: doc.querySelector?.('link[rel="icon"]'),
+    getStyle: win.getComputedStyle?.bind(win),
+  });
 
   const appearance = deps.appearance ?? installAppearance({
     root: doc.documentElement, meta: doc.querySelector?.("[data-theme-color]"), storage,
     matchMedia: win.matchMedia?.bind(win),
     requestFrame: win.requestAnimationFrame?.bind(win),
     cancelFrame: win.cancelAnimationFrame?.bind(win),
-    onChange: value => {
-      state.preferences = settings({...state.preferences, appearance: value.appearance, accent: value.accent});
-      audioController.refreshAppearance();
+    onChange: (value, meta) => {
+      if (!meta?.preview) {
+        state.preferences = settings({...state.preferences, appearance: value.appearance, accent: value.accent});
+      }
+      timerFavicon.refreshAppearance?.();
     },
   });
 
-  function dispatchCompletion({kind, id, reason, deadlineMs = Infinity, now = nowFn(), skipClaim = false}) {
-    if (!id) return null;
-    if (!skipClaim) {
-      const claim = claimCompletion({scope: state.scope, kind, id, storage, localClaims: completedEffects, currentClaims: state.completedClaims});
-      if (!claim.claimed) return null;
-      state.completedClaims = claim.nextClaims;
-    }
-    const lateByMs = reason === "deadline" && Number.isFinite(deadlineMs) ? Math.max(0, now - deadlineMs) : 0;
-    const effect = completionEffect({kind, reason, endAction: state.studio.countdownEndAction, chime: state.studio.countdownChime, lateByMs});
-    void audioController.complete(effect);
-    return effect;
+  function isWorkspaceReady() {
+    return Boolean(state.source) && !state.authRequired;
   }
 
-  const selectSourceByShortcut = position => {
-    const source = sourceForShortcut(audioController.read().categories, position);
-    if (!source) return false;
-    state.audioTouched = true;
-    return audioController.selectSource(source);
-  };
-
-  const adjustAudioVolume = deltaPercent => audioController.setVolume(nextVolumeFromDelta(audioController.read().volume, deltaPercent));
-
-  function toggleZen() {
-    const wasInStage = Boolean(ui.content?.querySelector?.(".studio-stage")?.contains?.(doc.activeElement));
-    const deckMode = state.studio.deckMode === "zen" ? "full" : "zen";
-    saveStudio({deckMode});
-    render();
-    if (deckMode === "zen" && wasInStage) {
-      (ui.content?.querySelector?.('[data-action="audio-toggle"]') ?? ui.content?.querySelector?.('[data-action="zen-toggle"]'))?.focus?.({preventScroll: true});
-    }
+  function navigateView(view) {
+    if (!isWorkspaceReady() || !Object.hasOwn(PAGES, view)) return;
+    if (loc) loc.hash = view;
+    renderLocation();
   }
 
   shortcuts = deps.shortcuts ?? installShortcuts({
     document: doc, localStorage: storage, trigger: ui.shortcutsTrigger, dialog: ui.shortcutsDialog,
-    checkbox: ui.shortcutsCheckbox, list: ui.shortcutsList, getView: page,
-    getIntentionInput: () => ui.content?.querySelector?.('[data-control="intention-input"]') ?? null,
-    onEnabledChange: enabled => { state.studio = studioSettings({...state.studio, shortcutsEnabled: enabled}); },
+    checkbox: ui.shortcutsCheckbox, list: ui.shortcutsList,
+    canOpenDialog: () => isWorkspaceReady(),
     actions: {
-      toggleAudio: () => { state.audioTouched = true; return audioController.toggle(); },
-      toggleMute: () => audioController.toggleMute(), adjustVolume: adjustAudioVolume,
-      selectCategory: selectSourceByShortcut, toggleTimer: () => startOrToggleSubject(), toggleZen,
+      toggleTimer: () => { if (isWorkspaceReady()) startOrToggleSubject(); },
+      toggleBreak: () => {
+        if (!isWorkspaceReady()) return;
+        if (state.timer.rest) endRest(false);
+        else if (!state.timer.active) startRest(!state.timer.nextRest);
+      },
+      viewTimer: () => navigateView("timer"),
+      viewCalendar: () => navigateView("calendar"),
+      viewStats: () => navigateView("stats"),
+      viewProgress: () => navigateView("progress"),
     },
   });
-  state.studio = studioSettings({...state.studio, shortcutsEnabled: shortcuts.enabled()});
 
   const disposeTooltips = deps.installTooltips === false
     ? () => {}
     : installTooltips({tooltip: ui.tooltipEl, shortcutsEnabled: () => shortcuts.enabled()});
 
   const renderers = {
-    timer: (data, current) => renderTimer(data, current, recoveryBanner(data, current, current.now)),
-    studio: (data, current) => renderStudio(data, current, audioController.read(), intention.read()),
-    calendar: renderCalendar, stats: renderSummary,
+    timer: (data, current) => renderTimer(data, current, recoveryBanner(data, current, current.now, getSnapshotIndex())),
+    calendar: renderCalendar,
+    stats: renderSummary,
     progress: (data, current) => renderProgress(data, current, renderMasteryMapPanel(data, current)),
   };
 
   function render() {
     if (disposed) return;
     const current = page();
+    const samePage = renderedPage === current;
+    const savedScrollY = samePage && typeof win?.scrollY === "number" ? win.scrollY : null;
     state.now = nowFn();
-    state.audio = audioController.read();
+    timerFavicon.setTimerRunning?.(Boolean(state.timer.rest || state.timer.active?.started != null));
     if (ui.topbarSection) ui.topbarSection.textContent = PAGES[current];
     updateTabTitle();
     for (const link of doc.querySelectorAll?.("[data-view]") ?? []) {
       if (link.dataset.view === current) link.setAttribute("aria-current", "page");
       else link.removeAttribute("aria-current");
     }
-    if (ui.ownerButton) ui.ownerButton.hidden = state.source !== "github";
-    syncNowPlaying(ui.nowPlaying, {view: current, media: state.audio, audioTouched: state.audioTouched});
+    if (ui.ownerButton) {
+      if (state.source === "supabase") {
+        ui.ownerButton.hidden = false;
+        ui.ownerButton.textContent = "Sign out";
+        if (ui.ownerButton.dataset) ui.ownerButton.dataset.action = "supabase-signout";
+      } else if (state.source === "github") {
+        ui.ownerButton.hidden = false;
+        ui.ownerButton.textContent = "Owner access";
+        if (ui.ownerButton.dataset) ui.ownerButton.dataset.action = "owner";
+      } else {
+        ui.ownerButton.hidden = true;
+      }
+    }
+    if (doc.documentElement?.dataset) doc.documentElement.dataset.authScreen = state.authRequired ? "true" : "false";
+    if (state.authRequired) {
+      renderedPage = current;
+      if (ui.badge) { ui.badge.textContent = "Sign in required"; ui.badge.dataset.mode = "auth"; }
+      replaceMarkup(ui.content, renderSupabaseAuth({
+        mode: state.authMode, email: state.authEmail, error: state.authError, notice: state.authNotice,
+      }));
+      shortcuts?.refresh?.();
+      return;
+    }
     if (!state.source) {
       renderedPage = current;
-      mountedStudio = false;
-      intentionBinding?.dispose();
-      intentionBinding = null;
       ui.content.innerHTML = renderLoadingPanel(current, state.loadError);
       shortcuts?.refresh?.();
       return;
     }
-    if (current === "studio" && mountedStudio && renderedPage === "studio" && ui.content?.querySelector?.(".studio-shell")) {
-      patchStudioMounted(ui.content, state.snapshot, state, state.audio, intention.read(), {bindRadioGroups, bindIntention, replaceMarkup, now: state.now});
-      shortcuts?.refresh?.();
-      syncHaloFrame();
-      return;
-    }
     renderedPage = current;
-    mountedStudio = current === "studio";
     replaceMarkup(ui.content, renderers[current](state.snapshot, state));
-    bindIntention();
+    if (savedScrollY !== null && typeof win?.scrollTo === "function" && win.scrollY !== savedScrollY) {
+      win.scrollTo(0, savedScrollY);
+    }
     shortcuts?.refresh?.();
-    syncHaloFrame();
   }
 
   async function request(path, command) {
-    const options = command ? {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(command)} : {};
-    if (command && state.token) options.headers.Authorization = `Bearer ${state.token}`;
-    const signal = typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(30000) : undefined;
-    const response = await fetchFn(path, signal ? {...options, signal} : options);
-    const result = await response.json();
-    if (!response.ok) { const error = new Error(result.error ?? "Request failed."); error.status = response.status; throw error; }
-    return result;
+    if (dataClient.request) return dataClient.request(path, command);
+    throw new Error("HTTP endpoint is unavailable in direct Supabase mode.");
+  }
+
+  function revertThemePreview() {
+    if (!state.themeDraft) return false;
+    state.themeDraft = null;
+    if (appearance.clearPreview) appearance.clearPreview();
+    else {
+      appearance.setAppearance(state.preferences.appearance);
+      appearance.setAccent(state.preferences.accent);
+    }
+    return true;
   }
 
   function showDialog(title, markup) {
+    if (state.themeDraft && !String(markup ?? "").includes('data-form="theme"')) {
+      revertThemePreview();
+    }
     if (ui.dialogTitle) ui.dialogTitle.textContent = title;
     replaceMarkup(ui.body, markup);
     if (!ui.dialog.open) ui.dialog.showModal?.();
@@ -394,45 +527,245 @@ export function createFocusApp(deps = {}) {
   }
 
   function accept(payload) {
-    if (state.scope !== payload.scope) {
+    const snapshotTz = payload.snapshot?.settings?.timeZone;
+    const targetTz = payload.hasUserSettings === false && allowAutoDetectTz
+      ? (deps.browserTimeZone ?? detectBrowserTimeZone())
+      : snapshotTz;
+    applyTimeZone(targetTz);
+    if (payload.hasUserSettings === false && allowAutoDetectTz && payload.snapshot?.settings) {
+      payload.snapshot.settings.timeZone = getActiveTimeZone();
+    }
+    const scopeChanged = state.scope !== payload.scope;
+    if (scopeChanged) {
       Object.assign(state, {scope: payload.scope, pendingErrors: {}, pendingMessage: "", lastSavedStudyDay: null});
+      state.subjectId = readTimerSubject(state.scope, {storage});
       restoreDraft();
-      reopenIdleDialogIfPending();
     }
     state.source = payload.source;
     state.snapshot = payload.snapshot;
+    state.userEmail = payload.userEmail ?? dataClient.getUserEmail?.() ?? state.userEmail;
+    state.authRequired = false;
+    state.authError = "";
+    state.authNotice = "";
+    let adoptedFreshRemote = false;
+    if (payload.source === "supabase" && Object.hasOwn(payload, "remoteDraft")) {
+      const rec = reconcileRemoteTimer({
+        localTimer: state.timer,
+        localLastTickAt: state.lastTickAt,
+        localIdleGap: state.idleGap,
+        localSparkIgnitedId: state.sparkIgnitedId,
+        localUpdatedAt: state.draftUpdatedAt,
+        remoteDraft: payload.remoteDraft,
+        savedSessionIds: new Set((payload.snapshot.sessions ?? []).map(s => s.id)),
+        savedBreakIds: new Set((payload.snapshot.breaks ?? []).map(b => b.id)),
+        completedClaims: state.completedClaims,
+        preferences: state.preferences,
+        now: nowFn(),
+        randomId,
+      });
+      if (rec.adopted) {
+        adoptedFreshRemote = !rec.cleared;
+        setDraft(rec.timer, state.pending, {
+          lastTickAt: rec.lastTickAt,
+          idleGap: rec.idleGap,
+          sparkIgnitedId: rec.sparkIgnitedId,
+          draftUpdatedAt: rec.draftUpdatedAt,
+        });
+      } else if (rec.shouldPushLocal) {
+        if (rec.draftUpdatedAt !== state.draftUpdatedAt) {
+          setDraft(rec.timer, state.pending, {
+            lastTickAt: rec.lastTickAt,
+            idleGap: rec.idleGap,
+            sparkIgnitedId: rec.sparkIgnitedId,
+            draftUpdatedAt: rec.draftUpdatedAt,
+          });
+        }
+        void pushActiveTimer({updatedAt: rec.draftUpdatedAt || state.draftUpdatedAt || nowFn()});
+      }
+    }
+    if (scopeChanged || (payload.source === "supabase" && Object.hasOwn(payload, "remoteDraft"))) {
+      const now = nowFn();
+      if (adoptedFreshRemote && !state.idleGap && isOpenRunning(state.timer)) {
+        const remoteCheckpoint = Number.isFinite(state.lastTickAt) ? state.lastTickAt : state.timer.active.started;
+        const remoteGap = now - remoteCheckpoint;
+        if (remoteGap >= AFK_EXPIRE_MS) {
+          const expiredTimer = structuredClone(state.timer);
+          expiredTimer.active = null;
+          setDraft(expiredTimer, state.pending, {lastTickAt: null, idleGap: null, sparkIgnitedId: null, syncRemote: true});
+          notify("Previous open session expired after 24 hours of inactivity and was discarded.", true);
+        } else if (remoteGap >= CHECKPOINT_MAX_MS) {
+          const loadIdle = transitionCheckIdleGap(state.timer, {lastTickAt: remoteCheckpoint, idleGap: null, now});
+          if (loadIdle.triggered) {
+            setDraft(loadIdle.timer, state.pending, {lastTickAt: null, idleGap: loadIdle.idleGap, syncRemote: true});
+            reopenIdleDialogIfPending();
+          }
+        } else {
+          setDraft(state.timer, state.pending, {lastTickAt: now, heartbeatOnly: true});
+        }
+      } else {
+        const loadIdle = transitionCheckIdleGap(state.timer, {lastTickAt: state.lastTickAt, idleGap: state.idleGap, now});
+        if (loadIdle.expired) {
+          setDraft(loadIdle.timer, state.pending, {lastTickAt: null, idleGap: null, sparkIgnitedId: null, syncRemote: true});
+          notify("Previous open session expired after 24 hours of inactivity and was discarded.", true);
+        } else if (loadIdle.triggered) {
+          setDraft(loadIdle.timer, state.pending, {lastTickAt: null, idleGap: loadIdle.idleGap, syncRemote: true});
+          reopenIdleDialogIfPending();
+        } else {
+          reopenIdleDialogIfPending();
+        }
+      }
+    }
     syncSelections();
+    syncCheckpointSchedule();
     if (ui.badge) {
-      ui.badge.textContent = payload.source === "github" ? "GitHub main" : "Local session";
-      ui.badge.title = payload.source === "github" ? "Saved to the configured repository" : "Local history lasts until the server restarts";
+      const emailSuffix = state.userEmail ? ` as ${state.userEmail}` : "";
+      const badgeMap = {
+        supabase: ["Supabase", `Synced with Supabase${emailSuffix}`],
+        github: ["GitHub main", "Saved to the configured repository"],
+      };
+      const [label, title] = badgeMap[payload.source] ?? ["Local data", "Study data from the local server"];
+      ui.badge.textContent = label;
+      ui.badge.title = title;
       ui.badge.dataset.mode = payload.source;
     }
   }
 
   async function refresh() {
-    if (state.loading) return;
+    if (state.authRequired && state.authMode === "recovery") return;
+    if (activeRefresh) return activeRefresh;
     state.loading = true;
     const revision = state.revision;
-    try {
-      const data = await request("/api/progress");
-      if (revision !== state.revision) return;
-      state.loadError = "";
-      clearNotice();
-      accept(data);
-      if (state.pending.length) void syncPending();
-    } catch (error) {
-      state.loadError = error.message;
-      if (state.source) notify(error.message, true);
-      else if (ui.badge) { ui.badge.textContent = "Source unavailable"; ui.badge.dataset.mode = "error"; }
-    } finally {
-      state.loading = false;
-      render();
+    activeRefresh = (async () => {
+      try {
+        if (dataClient.mode === "supabase" && !(await dataClient.hasSession())) {
+          state.authRequired = true;
+          state.source = null;
+          state.loadError = "";
+          return;
+        }
+        const data = await dataClient.loadProgress();
+        if (revision !== state.revision) return;
+        state.loadError = "";
+        clearNotice();
+        accept(data);
+        if (state.pending.length) void syncPending();
+      } catch (error) {
+        if (dataClient.mode === "supabase" && error.status === 401) {
+          state.authRequired = true;
+          state.source = null;
+          state.authError = "";
+          return;
+        }
+        state.loadError = error.message;
+        if (state.source) notify(error.message, true);
+        else if (ui.badge) { ui.badge.textContent = "Source unavailable"; ui.badge.dataset.mode = "error"; }
+      } finally {
+        state.loading = false;
+        activeRefresh = null;
+        render();
+      }
+    })();
+    return activeRefresh;
+  }
+
+  function setAuthMode(mode) {
+    if (!["signin", "signup", "forgot", "recovery"].includes(mode)) return;
+    if (state.authMode === "recovery" && mode !== "recovery") dataClient.clearRecovery?.();
+    state.authMode = mode;
+    state.authError = "";
+    state.authNotice = "";
+    render();
+  }
+
+  async function signIn(email, password) {
+    if (dataClient.mode !== "supabase") return;
+    await dataClient.signIn(email, password);
+    if (activeRefresh) await activeRefresh;
+    state.authRequired = false;
+    state.authMode = "signin";
+    state.authError = "";
+    state.authNotice = "";
+    await refresh();
+  }
+
+  async function signUp(email, password) {
+    if (dataClient.mode !== "supabase") return;
+    const res = await dataClient.signUp(email, password);
+    if (!res.needsEmailConfirmation && res.session) {
+      if (activeRefresh) await activeRefresh;
+      state.authRequired = false;
+      state.authMode = "signin";
+      state.authError = "";
+      state.authNotice = "";
+      await refresh();
+      return res;
     }
+    state.authRequired = true;
+    state.authMode = "signin";
+    state.authEmail = res.email;
+    state.authError = "";
+    state.authNotice = `Account created for ${res.email}. Check your inbox to confirm your email, then sign in.`;
+    render();
+    return res;
+  }
+
+  async function requestPasswordReset(email) {
+    if (dataClient.mode !== "supabase") return;
+    const redirectTo = loc?.origin && loc.origin !== "null" ? `${loc.origin}${loc.pathname || "/"}` : "";
+    const res = await dataClient.requestPasswordReset(email, redirectTo);
+    state.authRequired = true;
+    state.authMode = "signin";
+    state.authEmail = res.email;
+    state.authError = "";
+    state.authNotice = `If an account exists for ${res.email}, a password reset link has been sent.`;
+    render();
+    return res;
+  }
+
+  async function updatePassword(newPassword) {
+    if (dataClient.mode !== "supabase") return;
+    const res = await dataClient.updatePassword(newPassword);
+    state.authRequired = true;
+    state.authMode = "signin";
+    state.authEmail = res.email || state.authEmail;
+    state.authError = "";
+    state.authNotice = "Password updated. Sign in with your new password.";
+    render();
+    return res;
+  }
+
+  async function signOut() {
+    if (dataClient.mode !== "supabase") return;
+    state.revision += 1;
+    latestPushSeq += 1;
+    pendingPush = null;
+    flushOpenTick({keepalive: false, pushRemote: false});
+    if (ui.dialog?.open) ui.dialog.close?.();
+    await dataClient.signOut();
+    indexedRef = null;
+    indexedCache = null;
+    persistedTickAt = null;
+    activeTimerDirty = false;
+    nextCheckpointAt = null;
+    completedClaimsLocal.clear();
+    const today = studyDay(nowFn());
+    Object.assign(state, {
+      source: null, scope: null, snapshot: emptyState(), authRequired: true, authMode: "signin",
+      authEmail: "", authError: "", authNotice: "", userEmail: "",
+      today, calendarDay: today,
+      loadError: "", storageWarning: "", subjectId: null, masterySubjectId: null,
+      masteryFilter: "all", collapsedChapters: new Set(), filter: "all", arcId: "all", statsOffset: 0,
+      timer: initialTimer(state.preferences.customWork, state.preferences.customRest),
+      idleGap: null, lastTickAt: null, sparkIgnitedId: null, completedClaims: [], draftUpdatedAt: 0,
+      pending: [], pendingErrors: {}, pendingMessage: "", lastSavedStudyDay: null,
+    });
+    syncTickSchedule();
+    render();
   }
 
   function change(command) {
     const next = latestChange.then(async () => {
-      const result = await request("/api/changes", command);
+      const result = await dataClient.applyCommand(command, state.snapshot);
       state.revision += 1;
       accept(result);
       return result.result;
@@ -462,41 +795,61 @@ export function createFocusApp(deps = {}) {
         if (command.action === "session-save") state.lastSavedStudyDay = studyDay(command.segments.at(-1)[1] - 1);
       }
       state.pendingMessage = state.pending.length ? `Waiting to sync. ${blockedMessage}` : "";
-      notify(page() === "timer" || page() === "studio" ? "" : state.pendingMessage || "Session saved.");
+      notify(page() === "timer" ? "" : state.pendingMessage || "Session saved.");
     } catch (error) {
-      state.pendingMessage = error.status === 401 ? "Waiting for owner access to sync." : `Waiting to sync. ${error.message}`;
-      if (page() !== "timer" && page() !== "studio") notify(state.pendingMessage, true);
+      const authHint = dataClient.mode === "supabase" ? "Sign in to Supabase to sync." : "Waiting for owner access to sync.";
+      state.pendingMessage = error.status === 401 ? authHint : `Waiting to sync. ${error.message}`;
+      if (page() !== "timer") notify(state.pendingMessage, true);
     } finally {
       state.syncing = false;
       render();
     }
   }
 
-  const armChimeIfEnabled = () => { if (state.studio.countdownChime) void audioController.armChime(); };
+  function selectTimerSubject(id) {
+    const subject = findSubject(state.snapshot, id);
+    if (!subject || subject.archived) return;
+    state.subjectId = id;
+    if (state.scope && !saveTimerSubject(state.scope, id, {storage})) notify(STORAGE_PREF_ERROR, true);
+  }
 
   function startOrToggleSubject(targetSubjectId = state.subjectId) {
+    if (!isWorkspaceReady()) return;
     const next = transitionStartOrToggle(state.timer, {subjectId: targetSubjectId, now: nowFn(), randomId});
     if (!next) return;
-    if (next.startedNew) { state.subjectId = targetSubjectId; state.lastSavedStudyDay = null; }
-    if (next.armed) armChimeIfEnabled();
-    setDraft(next.timer, state.pending, {lastTickAt: next.lastTickAt, idleGap: next.idleGap, sparkChimedId: next.sparkChimedId ?? state.sparkChimedId});
+    if (next.startedNew) {
+      selectTimerSubject(targetSubjectId);
+      state.lastSavedStudyDay = null;
+    }
+    setDraft(next.timer, state.pending, {
+      lastTickAt: next.lastTickAt, idleGap: next.idleGap,
+      sparkIgnitedId: next.sparkIgnitedId ?? state.sparkIgnitedId, syncRemote: true,
+    });
     render();
   }
 
   function startSpark5() {
+    if (!isWorkspaceReady()) return;
     const next = transitionStartSpark5(state.timer, {subjectId: state.subjectId, now: nowFn(), randomId});
     if (!next) return;
+    selectTimerSubject(state.subjectId);
     state.lastSavedStudyDay = null;
-    armChimeIfEnabled();
-    setDraft(next.timer, state.pending, {lastTickAt: next.lastTickAt, idleGap: null, sparkChimedId: null});
-    notify("Spark 5 started. Open focus begins after 5 minutes.");
+    setDraft(next.timer, state.pending, {lastTickAt: next.lastTickAt, idleGap: null, sparkIgnitedId: null, syncRemote: true});
+    notify("Spark started. Flow begins after 5 minutes.");
     render();
   }
 
   function checkOpenEndedIdle(now) {
     const result = transitionCheckIdleGap(state.timer, {lastTickAt: state.lastTickAt, idleGap: state.idleGap, now});
+    if (result.expired) {
+      setDraft(result.timer, state.pending, {lastTickAt: null, idleGap: null, sparkIgnitedId: null, syncRemote: true});
+      if (ui.dialog?.open) ui.dialog.close?.();
+      notify("Previous open session expired after 24 hours of inactivity and was discarded.", true);
+      render();
+      return true;
+    }
     if (result.triggered) {
-      setDraft(result.timer, state.pending, {lastTickAt: null, idleGap: result.idleGap});
+      setDraft(result.timer, state.pending, {lastTickAt: null, idleGap: result.idleGap, syncRemote: true});
       render();
       showDialog("Idle gap detected", idleGapForm(result.idleGap));
       return true;
@@ -515,21 +868,21 @@ export function createFocusApp(deps = {}) {
   function finishTimer(autoFinished = false) {
     if (!state.timer.active) return;
     const now = nowFn();
-    if (!autoFinished && isOpenRunning(state.timer) && checkOpenEndedIdle(now)) return;
-    const claim = claimCompletion({scope: state.scope, kind: "study", id: state.timer.active.id, storage, localClaims: completedEffects, currentClaims: state.completedClaims});
+    if (!autoFinished && (isOpenRunning(state.timer) || state.idleGap) && checkOpenEndedIdle(now)) return;
+    const claim = claimCompletion({scope: state.scope, kind: "study", id: state.timer.active.id, storage, localClaims: completedClaimsLocal, currentClaims: state.completedClaims});
     if (!claim.claimed) { if (claim.stored) { restoreDraft(); render(); } return; }
     const result = transitionFinishStudy(state.timer, state.pending, {now, autoFinished});
-    setDraft(result.timer, result.pending, {lastTickAt: null, idleGap: null, sparkChimedId: null, completedClaims: claim.nextClaims});
-    dispatchCompletion({kind: "study", id: result.id, reason: autoFinished ? "deadline" : "manual", deadlineMs: result.expectedDeadline, now, skipClaim: true});
+    setDraft(result.timer, result.pending, {
+      lastTickAt: null, idleGap: null, sparkIgnitedId: null, completedClaims: claim.nextClaims, syncRemote: true,
+    });
     if (!result.shouldSave) notify("Sessions under 1 second are not saved.");
+    else if (result.capped) notify("Session saved at the 12-hour single-session limit.", true);
     render();
     if (result.shouldSave) void syncPending();
   }
 
   function discardTimerDraft() {
-    const id = state.timer.active?.id;
-    setDraft({...state.timer, active: null}, state.pending, {lastTickAt: null, idleGap: null, sparkChimedId: null});
-    dispatchCompletion({kind: "study", id, reason: "discard", now: nowFn()});
+    setDraft({...state.timer, active: null}, state.pending, {lastTickAt: null, idleGap: null, sparkIgnitedId: null, syncRemote: true});
   }
 
   function discardTimer() {
@@ -544,15 +897,14 @@ export function createFocusApp(deps = {}) {
   }
 
   function startRest(manual = false, customMs = null) {
-    if (state.timer.active || state.timer.rest) return;
+    if (!isWorkspaceReady() || state.timer.active || state.timer.rest) return;
     const timer = structuredClone(state.timer);
     const now = nowFn();
     const durationMs = customMs ?? (manual ? null : timer.nextRest);
     timer.rest = {id: randomId(), started: now, until: durationMs ? now + durationMs : null, kind: manual ? "manual" : "rest"};
     timer.nextRest = 0;
     timer.recoveryReason = "";
-    armChimeIfEnabled();
-    setDraft(timer, state.pending, {lastTickAt: null, idleGap: null});
+    setDraft(timer, state.pending, {lastTickAt: null, idleGap: null, syncRemote: true});
     render();
   }
 
@@ -560,11 +912,10 @@ export function createFocusApp(deps = {}) {
     const rest = state.timer.rest;
     if (!rest) return;
     const now = nowFn();
-    const claim = claimCompletion({scope: state.scope, kind: "rest", id: rest.id, storage, localClaims: completedEffects, currentClaims: state.completedClaims});
+    const claim = claimCompletion({scope: state.scope, kind: "rest", id: rest.id, storage, localClaims: completedClaimsLocal, currentClaims: state.completedClaims});
     if (!claim.claimed) { if (claim.stored) { restoreDraft(); render(); } return; }
     const result = transitionEndRest(state.timer, state.pending, {now, autoFinished});
-    setDraft(result.timer, result.pending, {lastTickAt: null, idleGap: null, completedClaims: claim.nextClaims});
-    dispatchCompletion({kind: "rest", id: result.id, reason: autoFinished ? "deadline" : "manual", deadlineMs: result.expectedDeadline, now, skipClaim: true});
+    setDraft(result.timer, result.pending, {lastTickAt: null, idleGap: null, completedClaims: claim.nextClaims, syncRemote: true});
     render();
     if (result.command) void syncPending();
   }
@@ -572,19 +923,19 @@ export function createFocusApp(deps = {}) {
   function resolveIdleGap(mode) {
     const result = transitionResolveIdleGap(state.timer, state.idleGap, mode);
     if (!result) { state.idleGap = null; ui.dialog.close?.(); return; }
-    setDraft(result.timer, state.pending, {lastTickAt: null, idleGap: null, ...(result.discardedId ? {sparkChimedId: null} : {})});
-    if (result.discardedId) dispatchCompletion({kind: "study", id: result.discardedId, reason: "discard", now: nowFn()});
+    setDraft(result.timer, state.pending, {
+      lastTickAt: null, idleGap: null, ...(result.discardedId ? {sparkIgnitedId: null} : {}), syncRemote: true,
+    });
     notify(result.message);
     ui.dialog.close?.();
     render();
   }
 
   function handleSparkIgnition(reading) {
-    const next = transitionSparkIgnition(state.timer, reading, state.sparkChimedId);
+    const next = transitionSparkIgnition(state.timer, reading, state.sparkIgnitedId);
     if (!next.ignited) return;
-    setDraft(state.timer, state.pending, {sparkChimedId: next.sparkChimedId});
-    if (state.studio.countdownChime) void audioController.complete({action: "none", seconds: null, chime: true});
-    notify("Spark 5 finished. Open focus is running.");
+    setDraft(state.timer, state.pending, {sparkIgnitedId: next.sparkIgnitedId});
+    notify("Spark finished. Flow is running.");
     for (const el of doc.querySelectorAll?.("[data-timer-status]") ?? []) el.textContent = timerStatus(state.timer, reading);
   }
 
@@ -598,6 +949,13 @@ export function createFocusApp(deps = {}) {
       state.today = day;
       render();
     }
+    if (page() === "calendar") patchCalendarNowLine(ui.content, state.today, now);
+    const active = Boolean(state.timer.active || state.timer.rest);
+    if (!active) {
+      if (page() === "timer") patchRecoverySlot(ui.content, state.snapshot, state, now, getSnapshotIndex());
+      updateTabTitle();
+      return;
+    }
     if (checkOpenEndedIdle(now)) return;
     const reading = timerReading(state.timer, now);
     try {
@@ -606,21 +964,33 @@ export function createFocusApp(deps = {}) {
     } catch (error) { notify(`Could not save timer state. ${error.message}`, true); return; }
     if (reading.done) return;
     handleSparkIgnition(reading);
-    updateClockElements(doc, ui.content, {snapshot: state.snapshot, state, reading, now, view: page()});
-    if (page() === "timer") patchRecoverySlot(ui.content, state.snapshot, state, now);
+    if (dataClient.mode === "supabase" && isWorkspaceReady() && state.timer.active?.started != null && !state.idleGap) {
+      if (nextCheckpointAt === null) nextCheckpointAt = now + nextCheckpointDelayMs(rng);
+      else if (now >= nextCheckpointAt) {
+        setDraft(state.timer, state.pending, {lastTickAt: now, heartbeatOnly: true});
+        void pushActiveTimer({updatedAt: state.draftUpdatedAt || now});
+        nextCheckpointAt = now + nextCheckpointDelayMs(rng);
+      }
+    }
+    updateClockElements(doc, ui.content, {reading, active: true});
+    if (page() === "timer") patchRecoverySlot(ui.content, state.snapshot, state, now, getSnapshotIndex());
     updateTabTitle(reading);
   }
 
   handlers = createAppHandlers({
-    doc, win, loc, hist, ui, state, storage, randomId, page, render, refresh, request,
-    change, syncPending, setDraft, savePref, saveStudio, notify, showDialog,
-    audioController, appearance, toggleZen, startOrToggleSubject, startSpark5,
+    doc, win, loc, hist, ui, state, randomId, page, render, refresh, request,
+    issueConfirmation: (action, id) => dataClient.issueConfirmation(action, id, state.snapshot),
+    verifyOwner: () => dataClient.verifyOwner?.(),
+    signIn, signUp, requestPasswordReset, updatePassword, setAuthMode, signOut,
+    change, syncPending, setDraft, savePref, notify, showDialog, revertThemePreview,
+    appearance, selectTimerSubject, startOrToggleSubject, startSpark5,
     finishTimer, discardTimer, discardTimerDraft, startRest, endRest, resolveIdleGap,
   });
 
   const onClick = async event => {
     const el = event.target?.closest?.("[data-action]");
     if (!el || el.disabled) return;
+    if (state.authRequired && !AUTH_ALLOWED_ACTIONS.has(el.dataset.action)) return;
     if (el.dataset.action === "skip") event.preventDefault();
     try { if (Object.hasOwn(handlers.actions, el.dataset.action)) await handlers.actions[el.dataset.action](el); }
     catch (error) { notify(error.message, true); }
@@ -629,14 +999,14 @@ export function createFocusApp(deps = {}) {
   const onSubmit = async event => {
     const form = event.target;
     if (!form?.dataset?.form || !Object.hasOwn(handlers.formActions, form.dataset.form)) return;
+    if (state.authRequired && !AUTH_ALLOWED_FORMS.has(form.dataset.form)) return;
     event.preventDefault();
     const submit = event.submitter;
     if (submit?.disabled) return;
     if (submit) submit.disabled = true;
     try {
       await handlers.formActions[form.dataset.form](form, Object.fromEntries(new FormData(form)));
-      if (form.dataset.form === "routine") handlers.showRoutines(null);
-      else ui.dialog.close?.();
+      if (ui.dialog?.open) ui.dialog.close?.();
       render();
     } catch (error) {
       const errEl = form.querySelector?.(".form-error");
@@ -645,27 +1015,49 @@ export function createFocusApp(deps = {}) {
   };
 
   const onChange = event => { const c = event.target?.dataset?.control; if (c && Object.hasOwn(handlers.controlHandlers, c)) handlers.controlHandlers[c](event.target); };
-  const onInput = event => {
-    const c = event.target?.dataset?.control;
-    if (c === "audio-volume" || c === "import-prompt") handlers.controlHandlers[c](event.target);
-  };
-  const onDoubleClick = event => { if (event.target?.closest?.(".fader-wrap, [data-volume-value]")) audioController.setVolume(0.75); };
-  const onWheel = event => {
-    if (!event.target?.closest?.(".volume-control")) return;
-    event.preventDefault();
-    adjustAudioVolume(event.deltaY < 0 ? (event.shiftKey ? 1 : 2) : -(event.shiftKey ? 1 : 2));
-  };
   const onDialogClose = () => {
-    state.editingRoutineId = null;
-    if (!state.themeDraft) return;
-    state.themeDraft = null;
-    appearance.setAppearance(state.preferences.appearance);
-    appearance.setAccent(state.preferences.accent);
+    if (!revertThemePreview()) return;
     render();
   };
-  const onFullscreenChange = () => { state.fullscreen = Boolean(doc.fullscreenElement); if (page() === "studio") render(); };
-  const onVisibilityChange = () => { if (doc.visibilityState === "hidden") flushOpenTick(); };
+  const onVisibilityChange = () => {
+    if (doc.visibilityState === "hidden") {
+      lastHiddenAt = nowFn();
+      flushOpenTick({keepalive: false, pushRemote: true});
+    } else if (doc.visibilityState === "visible") {
+      const awayMs = lastHiddenAt !== null ? nowFn() - lastHiddenAt : 0;
+      lastHiddenAt = null;
+      tick();
+      if (dataClient.mode === "supabase" && isWorkspaceReady()) {
+        if (awayMs >= 60000) void refresh();
+        else if (activeTimerDirty) void pushActiveTimer({updatedAt: state.draftUpdatedAt || nowFn()});
+      }
+    }
+  };
+  const onPageHide = () => flushOpenTick({keepalive: true, pushRemote: true});
+  const onBeforeUnload = event => {
+    if (!shouldWarnOnClose()) return;
+    event.preventDefault();
+    event.returnValue = "";
+  };
+  const onOnline = () => {
+    void syncPending();
+    if (!activeTimerDirty || dataClient.mode !== "supabase" || !isWorkspaceReady()) return;
+    const delay = deps.retryJitter === false ? 0 : 500 + Math.floor(rng() * 3000);
+    if (onlineRetryTimer !== null && typeof clearTimeoutFn === "function") clearTimeoutFn(onlineRetryTimer);
+    if (delay === 0 || typeof setTimeoutFn !== "function") {
+      void pushActiveTimer({updatedAt: state.draftUpdatedAt || nowFn()});
+    } else {
+      onlineRetryTimer = setTimeoutFn(() => {
+        onlineRetryTimer = null;
+        if (!disposed && activeTimerDirty) void pushActiveTimer({updatedAt: state.draftUpdatedAt || nowFn()});
+      }, delay);
+    }
+  };
   const renderLocation = () => {
+    if (consumeAuthHash(loc?.hash ?? "")) {
+      render();
+      return;
+    }
     const nextPage = page();
     const changingPage = renderedPage !== nextPage;
     if (nextPage === "calendar") state.calendarDay = dateFromLocation() ?? state.today;
@@ -678,30 +1070,35 @@ export function createFocusApp(deps = {}) {
   };
 
   const docEvents = [
-    ["click", onClick], ["submit", onSubmit], ["change", onChange], ["input", onInput],
-    ["dblclick", onDoubleClick], ["wheel", onWheel, {passive: false}],
-    ["fullscreenchange", onFullscreenChange], ["visibilitychange", onVisibilityChange],
+    ["click", onClick], ["submit", onSubmit], ["change", onChange],
+    ["visibilitychange", onVisibilityChange],
   ];
   const winEvents = [
     ["hashchange", renderLocation], ["popstate", renderLocation],
-    ["online", syncPending], ["storage", onStorage], ["pagehide", flushOpenTick],
+    ["online", onOnline], ["storage", onStorage], ["pagehide", onPageHide],
+    ["beforeunload", onBeforeUnload],
   ];
-  for (const [type, fn, opts] of docEvents) doc.addEventListener?.(type, fn, opts);
+  for (const [type, fn] of docEvents) doc.addEventListener?.(type, fn);
   for (const [type, fn] of winEvents) win.addEventListener?.(type, fn);
   ui.dialog?.addEventListener?.("close", onDialogClose);
 
-  if (deps.autoTick !== false && typeof setIntervalFn === "function") tickHandle = setIntervalFn(tick, 250);
+  syncTickSchedule();
   render();
-  if (deps.autoLoad !== false) { void refresh(); void audioController.load(); }
+  if (deps.autoLoad !== false && !initialAuthHash) void refresh();
 
   function dispose() {
     if (disposed) return;
-    flushOpenTick();
+    flushOpenTick({keepalive: false});
     disposed = true;
     if (tickHandle !== null && typeof clearIntervalFn === "function") clearIntervalFn(tickHandle);
-    stopHaloFrame();
-    intentionBinding?.dispose(); shortcuts?.dispose?.(); disposeTooltips?.();
-    appearance?.dispose?.(); audioController?.dispose?.();
+    tickHandle = null;
+    tickIntervalMs = null;
+    if (onlineRetryTimer !== null && typeof clearTimeoutFn === "function") clearTimeoutFn(onlineRetryTimer);
+    onlineRetryTimer = null;
+    shortcuts?.dispose?.();
+    disposeTooltips?.();
+    appearance?.dispose?.();
+    timerFavicon?.dispose?.();
     for (const [type, fn] of docEvents) doc.removeEventListener?.(type, fn);
     for (const [type, fn] of winEvents) win.removeEventListener?.(type, fn);
     ui.dialog?.removeEventListener?.("close", onDialogClose);
@@ -710,10 +1107,10 @@ export function createFocusApp(deps = {}) {
   return {
     state, page, render, refresh, tick, syncPending, startOrToggleSubject, startSpark5,
     finishTimer, discardTimer, discardTimerDraft, startRest, endRest,
-    applyRoutine: handlers.applyRoutine, saveRoutineForm: handlers.saveRoutineForm,
-    adjustAudioVolume, selectSourceByShortcut, toggleZen, audioController, intention,
-    appearance, shortcuts, actions: handlers.actions, formActions: handlers.formActions,
-    controlHandlers: handlers.controlHandlers, dispose,
+    signIn, signUp, requestPasswordReset, updatePassword, setAuthMode, signOut,
+    shouldWarnOnClose, pushActiveTimer,
+    timerFavicon, appearance, shortcuts, actions: handlers.actions,
+    formActions: handlers.formActions, controlHandlers: handlers.controlHandlers, dispose,
   };
 }
 

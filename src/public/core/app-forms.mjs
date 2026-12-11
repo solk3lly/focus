@@ -1,53 +1,18 @@
 import {clockText} from "../../shared/data.mjs";
 import {studyTimestamp} from "../../shared/model.mjs";
+import {practiceMetricNames, validatePracticeResult} from "../../shared/practice-result.mjs";
 import {sessionDefaults} from "../views/views.mjs";
-import {STORAGE_PREF_ERROR, writeStudioChecked} from "./timer-session.mjs";
 
 export const PAGES = Object.freeze({
   timer: "Timer",
-  studio: "Studio",
   calendar: "Calendar",
   stats: "Stats",
   progress: "Progress",
 });
 
-export const HASH_ALIASES = Object.freeze({
-  audio: "studio",
-  desk: "studio",
-  kalender: "calendar",
-  ringkasan: "stats",
-  progres: "progress",
-  latihan: "progress",
-});
-
-export const NOISE_ORDER = Object.freeze(["brown", "pink", "white"]);
-
 export function resolveRoute(hash = "") {
   const clean = String(hash ?? "").replace(/^#/, "").trim().toLowerCase();
-  const mapped = HASH_ALIASES[clean] ?? clean;
-  return Object.hasOwn(PAGES, mapped) ? mapped : "timer";
-}
-
-export function combinedAudioSources(categories = []) {
-  const catalog = (categories ?? []).map(item => ({kind: "catalog", categoryId: item.id, label: item.label}));
-  const noises = NOISE_ORDER.map(noise => ({kind: "noise", noise}));
-  return [...catalog, ...noises];
-}
-
-export function sourceForShortcut(categories, position) {
-  if (!Number.isInteger(position) || position < 1) return null;
-  const entry = combinedAudioSources(categories)[position - 1];
-  if (!entry) return null;
-  return entry.kind === "catalog"
-    ? {kind: "catalog", categoryId: entry.categoryId}
-    : {kind: "noise", noise: entry.noise};
-}
-
-export function nextVolumeFromDelta(currentFraction, deltaPercent) {
-  const fraction = Number(currentFraction);
-  const base = Number.isFinite(fraction) ? Math.round(Math.max(0, Math.min(1, fraction)) * 100) : 75;
-  const clamped = Math.max(0, Math.min(100, base + Number(deltaPercent || 0)));
-  return clamped / 100;
+  return Object.hasOwn(PAGES, clean) ? clean : "timer";
 }
 
 export function formatTabTitle({view = "timer", timer, reading, subjectName = ""}) {
@@ -74,45 +39,17 @@ export function validDate(value) {
   return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === value;
 }
 
-export function parseRoutineFields(fields, {id, existingRoutines}) {
-  const name = String(fields.name ?? "").trim();
-  if (!name || name.length > 20) throw new Error("Enter a routine name between 1 and 20 characters.");
-  const durationMinutes = Number(fields.durationMinutes);
-  if (!Number.isInteger(durationMinutes) || durationMinutes < 1 || durationMinutes > 240) {
-    throw new Error("Enter a countdown duration between 1 and 240 minutes.");
-  }
-  const volume = Number(fields.volume);
-  if (!Number.isInteger(volume) || volume < 0 || volume > 100) {
-    throw new Error("Enter a volume percent between 0 and 100.");
-  }
-  const existing = existingRoutines.some(item => item.id === id);
-  if (!existing && existingRoutines.length >= 3) {
-    throw new Error("Three routines are saved. Remove one to add another.");
-  }
-  const clockMode = fields.clockMode === "stopwatch" ? "stopwatch" : "countdown";
-  const endAction = ["fade", "sleep-fade", "keep-playing"].includes(fields.endAction) ? fields.endAction : "fade";
-  const categoryId = fields.categoryId ? String(fields.categoryId) : null;
-  const autoStart = fields.autoStart === "on" || fields.autoStart === true;
-  return {
-    existing,
-    routine: {id, name, categoryId, clockMode, durationMinutes, volume, endAction, autoStart, requiresEdit: false},
-  };
-}
-
-export function saveRoutineRecord(fields, {id, studio, storage}) {
-  const {existing, routine} = parseRoutineFields(fields, {id, existingRoutines: studio.routines});
-  const routines = existing
-    ? studio.routines.map(item => (item.id === id ? routine : item))
-    : [...studio.routines, routine];
-  const {ok, value} = writeStudioChecked({routines}, {current: studio, storage});
-  if (!ok) throw new Error(STORAGE_PREF_ERROR);
-  return value;
-}
-
-export function deleteRoutineRecord(routineId, {studio, storage}) {
-  const routines = studio.routines.filter(item => item.id !== routineId);
-  const {ok, value} = writeStudioChecked({routines}, {current: studio, storage});
-  return {ok, studio: ok ? value : studio, error: ok ? "" : STORAGE_PREF_ERROR};
+export function buildPracticeResultCommand(form, fields) {
+  const numeric = value => typeof value === "string" && value.trim() ? Number(value) : null;
+  const subject = fields.subjectChoice === "new"
+    ? {newSubjectName: fields.newSubjectName}
+    : {subjectId: fields.subjectChoice?.slice("subject:".length)};
+  const durationMinutes = numeric(fields.durationMinutes);
+  return validatePracticeResult({
+    action: "practice-save", id: form.dataset.id, ...subject, title: fields.title, date: fields.date,
+    ...Object.fromEntries(practiceMetricNames.map(name => [name, numeric(fields[name])])),
+    durationSeconds: durationMinutes === null ? null : durationMinutes * 60,
+  });
 }
 
 export function parseCustomTimerFields(fields) {
@@ -174,7 +111,12 @@ export function buildOwnerCommand(formType, form, fields, randomId) {
     case "dday":
       return {action: "dday-save", id, title: fields.title, date: fields.date};
     case "goal":
-      return {action: "goal-update", dailyGoalMinutes: Number(fields.dailyGoalMinutes), streakMinMinutes: Number(fields.streakMinMinutes)};
+      return {
+        action: "goal-update",
+        dailyGoalMinutes: Number(fields.dailyGoalMinutes),
+        streakMinMinutes: Number(fields.streakMinMinutes),
+        ...(fields.timeZone ? {timeZone: fields.timeZone} : {}),
+      };
     default:
       return null;
   }
