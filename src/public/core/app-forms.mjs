@@ -1,7 +1,12 @@
-import {clockText} from "../../shared/data.mjs";
+import {clockText, isValidIsoDate} from "../../shared/data.mjs";
 import {studyTimestamp} from "../../shared/model.mjs";
 import {practiceMetricNames, validatePracticeResult} from "../../shared/practice-result.mjs";
 import {sessionDefaults} from "../views/views.mjs";
+
+export function escapeAttr(value) {
+  if (typeof CSS !== "undefined" && typeof CSS.escape === "function") return CSS.escape(value);
+  return String(value).replace(/["\\]/g, "\\$&");
+}
 
 export const PAGES = Object.freeze({
   timer: "Timer",
@@ -33,11 +38,7 @@ export function buildDeleteCommand(form, fields) {
   return command;
 }
 
-export function validDate(value) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value ?? "")) return false;
-  const ms = Date.parse(value);
-  return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === value;
-}
+export const validDate = isValidIsoDate;
 
 export function buildPracticeResultCommand(form, fields) {
   const numeric = value => typeof value === "string" && value.trim() ? Number(value) : null;

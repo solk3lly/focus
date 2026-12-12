@@ -2,7 +2,6 @@ import {readCanonical, writeCanonical} from "./storage.mjs";
 import {presets} from "./timer.mjs";
 
 export const appearanceNames = {auto: "Auto", light: "Light", dark: "Dark"};
-export const themeNames = appearanceNames;
 export const accentNames = {spruce: "Green", cobalt: "Blue", ochre: "Ochre"};
 export const cards = {
   duration: "Study time",

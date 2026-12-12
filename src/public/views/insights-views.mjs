@@ -68,12 +68,15 @@ function syllabusRow(node, isChild, collapseControl = "") {
   </li>`;
 }
 
-export function renderMasteryMapPanel(data, state) {
+export function renderMasteryMapPanel(data, state, index = null) {
   const activeSubjects = data.subjects.filter(row => !row.archived);
-  const chosenId = findSubject(data, state.masterySubjectId) ? state.masterySubjectId : (activeSubjects[0]?.id ?? null);
-  const subject = findSubject(data, chosenId);
+  const chosenId = findSubject(data, state.masterySubjectId, index) ? state.masterySubjectId : (activeSubjects[0]?.id ?? null);
+  const subject = findSubject(data, chosenId, index);
   const masteryFilter = ["all", "active", "mastered"].includes(state.masteryFilter) ? state.masteryFilter : "all";
   const collapsedSet = state.collapsedChapters instanceof Set ? state.collapsedChapters : new Set();
+  const key = JSON.stringify([chosenId, masteryFilter, [...collapsedSet]]);
+  const cached = index?.masteryPanel;
+  if (cached?.key === key && cached.syllabus === data.syllabus && cached.subjects === data.subjects) return cached.markup;
   const picker = activeSubjects.length
     ? `<label><span class="sr-only">Mastery map subject</span><select data-control="mastery-subject">
         ${activeSubjects.map(row => option(row.id, row.name, chosenId)).join("")}</select></label>`
@@ -83,7 +86,7 @@ export function renderMasteryMapPanel(data, state) {
         ${option("all", "All stages", masteryFilter)}${option("active", "Not mastered", masteryFilter)}${option("mastered", "Mastered", masteryFilter)}</select></label>`
     : "";
   const addChapterBtn = subject ? button(`${icon("plus")} Add chapter`, "syllabus-create", `data-subject-id="${html(subject.id)}"`) : "";
-  const summary = subject ? subjectMastery(data, subject.id) : {total: 0, mastered: 0, percent: 0};
+  const summary = subject ? subjectMastery(data, subject.id, index) : {total: 0, mastered: 0, percent: 0};
   const tree = subject ? syllabusTree(data, subject.id) : [];
   const matchesFilter = row => masteryFilter === "all" || (masteryFilter === "mastered" ? row.stage === "mastered" : row.stage !== "mastered");
   const filteredTree = tree
@@ -118,11 +121,13 @@ export function renderMasteryMapPanel(data, state) {
         : "Create a subject in Timer first, then map its chapters and subtopics here.",
       emptyCta,
     );
-  return `<section class="panel mastery-panel">
+  const markup = `<section class="panel mastery-panel">
     <div class="panel-heading"><div><h2>Mastery map</h2><p>Track syllabus chapters and subtopics by subject.</p></div>
       <div class="calendar-controls">${picker}${filterSelect}${addChapterBtn}</div></div>
     ${listMarkup}
   </section>`;
+  if (index) index.masteryPanel = {key, markup, syllabus:data.syllabus, subjects:data.subjects};
+  return markup;
 }
 
 export function syllabusForm(data, subjectId, node, parentId = null) {
@@ -146,8 +151,8 @@ export function syllabusForm(data, subjectId, node, parentId = null) {
     <div class="calendar-controls"><button class="button button-primary" type="submit">Save syllabus item</button>${button("Cancel", "close")}</div></form>`;
 }
 
-export function renderArcsDialog(data, state) {
-  const rows = arcSummaries(data, state.today);
+export function renderArcsDialog(data, state, index = null) {
+  const rows = arcSummaries(data, state.today, index);
   const list = rows.map(({arc, studySeconds, resultCount}) => `<li class="arc-row">
     <div class="arc-row-copy"><strong>${html(arc.name)}</strong>${arc.active ? '<span class="arc-pill">Current</span>' : ""}
       <small>${dateLabel(arc.startDate, {month: "short", day: "numeric", year: "numeric"})} to ${arc.endDate ? dateLabel(arc.endDate, {month: "short", day: "numeric", year: "numeric"}) : "Ongoing"}</small>
@@ -180,10 +185,10 @@ function capsuleSubjects(capsule) {
   }).join("")}</ul>`;
 }
 
-export function renderFocusCapsule(data, state) {
+export function renderFocusCapsule(data, state, index = null) {
   const arc = (data.seasons ?? []).find(row => row.id === state.arcId) ?? null;
   const scope = state.capsuleScope ?? "week";
-  const capsule = buildFocusCapsule(data, state.today, scope, arc);
+  const capsule = buildFocusCapsule(data, state.today, scope, arc, index);
   const scopeButtons = arc ? "" : `<div class="capsule-tabs">
     ${button("Weekly", "capsule-scope", `data-scope="week" aria-pressed="${checked(scope === "week")}"`, "button button-light button-sm")}
     ${button("Monthly", "capsule-scope", `data-scope="month" aria-pressed="${checked(scope === "month")}"`, "button button-light button-sm")}

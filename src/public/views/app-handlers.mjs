@@ -1,12 +1,13 @@
 import {dateLabel, shiftDay, shiftMonth} from "../../shared/data.mjs";
 import {findSubject} from "../../shared/model.mjs";
+import {historySlice} from "./views.mjs";
 import {arcDateSpan, buildFocusCapsule, capsuleSvg, dateInSpan} from "../core/insights.mjs";
 import {defaultPreferences, settings} from "../core/preferences.mjs";
 import {presets} from "../core/timer.mjs";
 import {removePendingEntry, replacePendingSession} from "../core/timer-session.mjs";
 import {
   buildDeleteCommand, buildOwnerCommand, buildPendingSessionPatch, buildPracticeResultCommand, buildSessionCommand,
-  parseCustomTimerFields,
+  escapeAttr, parseCustomTimerFields,
 } from "../core/app-forms.mjs";
 import {
   attemptDetail, consentForm, customTimerForm, ddayForm, goalForm,
@@ -16,19 +17,22 @@ import {
 import {sessionDetailMarkup} from "./planner-views.mjs";
 import {arcForm, renderArcsDialog, renderFocusCapsule, syllabusForm} from "./insights-views.mjs";
 
-function escapeAttr(value) {
-  if (typeof CSS !== "undefined" && typeof CSS.escape === "function") return CSS.escape(value);
-  return String(value).replace(/["\\]/g, "\\$&");
-}
-
 export function createAppHandlers(ctx) {
   const {
-    doc, win, loc, hist, ui, state, randomId, page, render, refresh, request,
+    doc, win, loc, hist, ui, state, randomId, page, render, refresh, request, getSnapshotIndex = () => null,
     issueConfirmation, verifyOwner, signIn, signUp, requestPasswordReset, updatePassword, setAuthMode, signOut,
     change, syncPending, setDraft, savePref, notify, showDialog, revertThemePreview,
     appearance, selectTimerSubject, startOrToggleSubject, startSpark5,
     finishTimer, discardTimer, discardTimerDraft, startRest, endRest, resolveIdleGap,
   } = ctx;
+
+  const renderMastery = ctx.renderMastery ?? render;
+  function historyPage(delta = 0) {
+    const page = delta ? historySlice(state.snapshot, state, getSnapshotIndex()).page + delta : 0;
+    state.historyPage = Math.max(0, page);
+    state.historyAnchor = null;
+    render();
+  }
 
   function calendar(date, {keepPicker = false, section} = {}) {
     const onCalendar = page() === "calendar";
@@ -70,10 +74,25 @@ export function createAppHandlers(ctx) {
     render();
   }
 
+  let openCapsule;
+  const currentHistory = () => ({data:state.snapshot, index:getSnapshotIndex()});
+  const details = view => ctx.dialogHistory ? ctx.dialogHistory(view) : currentHistory();
+
+  async function showArcs() {
+    const {data,index} = await details("arcs");
+    showDialog("Focus arcs", renderArcsDialog(data,state,index));
+  }
+
+  function displayCapsule() {
+    const {data,index} = openCapsule ?? currentHistory();
+    showDialog("Focus capsule", renderFocusCapsule(data,state,index));
+  }
+
   function downloadCapsule() {
-    const arc = (state.snapshot.seasons ?? []).find(row => row.id === state.arcId) ?? null;
+    const {data,index} = openCapsule ?? currentHistory();
+    const arc = (data.seasons ?? []).find(row => row.id === state.arcId) ?? null;
     const accent = state.preferences?.accent ?? "spruce";
-    const svg = capsuleSvg(buildFocusCapsule(state.snapshot, state.today, state.capsuleScope, arc), accent);
+    const svg = capsuleSvg(buildFocusCapsule(data, state.today, state.capsuleScope, arc, index), accent);
     const url = URL.createObjectURL(new Blob([svg], {type: "image/svg+xml;charset=utf-8"}));
     const link = doc.createElement("a");
     link.href = url;
@@ -196,17 +215,20 @@ export function createAppHandlers(ctx) {
       const id = el.dataset.id;
       if (state.collapsedChapters.has(id)) state.collapsedChapters.delete(id);
       else state.collapsedChapters.add(id);
-      render();
+      renderMastery();
     },
-    "arcs-manage": () => showDialog("Focus arcs", renderArcsDialog(state.snapshot, state)),
+    "history-older": () => historyPage(1),
+    "history-newer": () => historyPage(-1),
+    "history-clear": () => { state.historyMonth = ""; historyPage(); },
+    "arcs-manage": showArcs,
     "arc-create": () => showDialog("New Focus arc", arcForm(null, state.today)),
     "arc-edit": el => { const a = (state.snapshot.seasons ?? []).find(r => r.id === el.dataset.id); if (a) showDialog("Edit Focus arc", arcForm(a, state.today)); },
-    "arc-delete": async el => { await change({action: "season-delete", id: el.dataset.id}); showDialog("Focus arcs", renderArcsDialog(state.snapshot, state)); render(); },
+    "arc-delete": async el => { await change({action: "season-delete", id: el.dataset.id}); render(); await showArcs(); },
     "pace-echo-toggle": () => { savePref({paceEcho: !state.preferences.paceEcho}); render(); },
     "stats-prev": () => { state.statsOffset = (state.statsOffset ?? 0) - 1; render(); },
     "stats-next": () => { state.statsOffset = Math.min(0, (state.statsOffset ?? 0) + 1); render(); },
-    "capsule-open": () => showDialog("Focus capsule", renderFocusCapsule(state.snapshot, state)),
-    "capsule-scope": el => { state.capsuleScope = el.dataset.scope; showDialog("Focus capsule", renderFocusCapsule(state.snapshot, state)); },
+    "capsule-open": async () => { openCapsule = await details("capsule"); displayCapsule(); },
+    "capsule-scope": el => { state.capsuleScope = el.dataset.scope; displayCapsule(); },
     "capsule-download": downloadCapsule,
     "calendar-day": el => calendar(el.dataset.day, {section: el.dataset.calendarSection}),
     "previous-day": () => calendar(shiftDay(state.calendarDay ?? state.today, -1)),
@@ -218,7 +240,7 @@ export function createAppHandlers(ctx) {
     "dayoff-toggle": el => runOwnerMutation({action: "dayoff-toggle", date: el.dataset.day}),
     "break-delete": el => runOwnerMutation({action: "break-delete", id: el.dataset.id}),
     "session-create": () => showDialog("Add study session", sessionForm(state.snapshot, state.subjectId, state.calendarDay, null)),
-    "session-detail": el => { const m = sessionDetailMarkup(state.snapshot, state.calendarDay, el.dataset.id); if (m) showDialog("Session details", m); },
+    "session-detail": el => { const m = sessionDetailMarkup(state.snapshot, state.calendarDay, el.dataset.id, getSnapshotIndex()); if (m) showDialog("Session details", m); },
     "session-edit": el => { const s = state.snapshot.sessions.find(r => r.id === el.dataset.id); showDialog(s ? "Edit session" : "Add study session", sessionForm(state.snapshot, state.subjectId, state.calendarDay, s)); },
     "session-delete": el => runOwnerMutation({action: "session-delete", id: el.dataset.id}, true),
     "task-create": () => showDialog("Add study task", taskForm(state.snapshot, state.subjectId, state.calendarDay, null)),
@@ -265,7 +287,10 @@ export function createAppHandlers(ctx) {
 
   const formActions = {
     "practice-save": async (form, fields) => {
-      const {subjectId} = await change(buildPracticeResultCommand(form, fields));
+      const {subjectId, id} = await change(buildPracticeResultCommand(form, fields));
+      state.historyAnchor = id;
+      state.historyPage = 0;
+      state.historyMonth = "";
       if (state.filter !== "all" && state.filter !== subjectId) state.filter = "all";
       const arc = (state.snapshot.seasons ?? []).find(row => row.id === state.arcId);
       if (arc && !dateInSpan(arcDateSpan(arc, state.today), fields.date)) state.arcId = "all";
@@ -352,11 +377,12 @@ export function createAppHandlers(ctx) {
       if (!state.themeDraft) return;
       state.themeDraft = settings({...state.themeDraft, warnOnClose: Boolean(el.checked)});
     },
-    "mastery-subject": el => { state.masterySubjectId = el.value; render(); },
-    "mastery-filter": el => { state.masteryFilter = el.value; render(); },
-    arc: el => { state.arcId = el.value; state.statsOffset = 0; render(); },
+    "mastery-subject": el => { state.masterySubjectId = el.value; renderMastery(); },
+    "mastery-filter": el => { state.masteryFilter = el.value; renderMastery(); },
+    arc: el => { state.arcId = el.value; state.statsOffset = 0; historyPage(); },
     period: el => { state.period = el.value; state.statsOffset = 0; render(); ui.content.querySelector?.('[data-control="period"]')?.focus?.(); },
-    filter: el => { state.filter = el.value; render(); ui.content.querySelector?.('[data-control="filter"]')?.focus?.(); },
+    "history-month": el => { state.historyMonth = /^\d{4}-(0[1-9]|1[012])$/.test(el.value) ? el.value : ""; historyPage(); },
+    filter: el => { state.filter = el.value; historyPage(); ui.content.querySelector?.('[data-control="filter"]')?.focus?.(); },
     "practice-subject": el => {
       const label = el.form.querySelector("[data-new-subject]");
       const input = el.form.querySelector('[name="newSubjectName"]');
@@ -368,5 +394,5 @@ export function createAppHandlers(ctx) {
     },
   };
 
-  return {radioActions, actions, formActions, controlHandlers};
+  return {radioActions, actions, formActions, controlHandlers, releaseDialog() { openCapsule = null; }};
 }

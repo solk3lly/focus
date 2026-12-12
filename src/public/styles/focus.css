@@ -207,7 +207,7 @@ button:disabled, select:disabled { cursor: not-allowed; opacity: 0.52; }
 }
 .text-button:hover, .record-link:hover { text-decoration: underline; }
 
-select {
+select, .records-panel input[type="month"] {
   max-width: 100%;
   min-height: 44px;
   padding: 6px 28px 6px 12px;
@@ -667,9 +667,14 @@ select {
 .capsule-bar > span { display: block; height: 100%; border-radius: inherit; background: var(--accent-bar); }
 .capsule-facts { display: grid; gap: 8px; border-top: 1px solid var(--stage-rule); padding-top: 12px; }
 .capsule-facts > div { display: flex; justify-content: space-between; gap: 12px; font-size: 0.82rem; }
+.capsule-facts dd small { display: block; margin-top: 4px; overflow-wrap: anywhere; }
 .capsule-facts dd { text-align: right; font-weight: 640; font-variant-numeric: tabular-nums; }
 
 /* Progress, Mastery Map, and right-aligned tabular tables */
+.history-pager { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-block: 12px; font-size: 0.86rem; }
+.history-month { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 0.875rem; }
+.records-panel input[type="month"] { min-width: 0; padding-right: 10px; }
+[data-mastery-slot] { min-width: 0; }
 .mastery-summary { display: grid; gap: 8px; margin-bottom: 16px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
 .mastery-summary-row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; font-size: 0.88rem; }
 .mastery-summary-row > span { display: inline-flex; align-items: center; gap: 8px; }
@@ -761,7 +766,6 @@ tbody tr:last-child > * { border-bottom: 0; }
   color: var(--ink);
   font: inherit;
 }
-.editor-form input[aria-invalid="true"], .editor-form select[aria-invalid="true"] { border-color: var(--danger); }
 .consent-check { display: flex; align-items: flex-start; gap: 10px; font-size: 0.86rem; line-height: 1.45; }
 .consent-check input { width: 20px; height: 20px; margin-top: 2px; flex: 0 0 20px; accent-color: var(--accent); }
 .form-error { color: var(--danger); font-size: 0.84rem; font-weight: 560; }

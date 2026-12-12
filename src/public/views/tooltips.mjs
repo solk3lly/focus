@@ -6,7 +6,7 @@ export function installTooltips({tooltip, shortcutsEnabled = () => true} = {}) {
   if (!tooltip) return () => {};
   const label = tooltip.querySelector("[data-tooltip-text]");
   const keycap = tooltip.querySelector("[data-tooltip-key]");
-  const coarse = globalThis.matchMedia?.("(pointer: coarse)") ?? {matches: false, addEventListener() {}};
+  const coarse = globalThis.matchMedia?.("(pointer: coarse)") ?? {matches: false, addEventListener() {}, removeEventListener() {}};
   let trigger = null;
   let pointerTrigger = null;
   let timer = null;
@@ -65,36 +65,55 @@ export function installTooltips({tooltip, shortcutsEnabled = () => true} = {}) {
     else timer = setTimeout(() => show(control), OPEN_DELAY_MS);
   }
 
-  document.addEventListener("pointerover", event => {
+  const onPointerOver = event => {
     if (event.pointerType === "touch") return;
     const control = findTarget(event.target);
     if (!control) return;
     pointerTrigger = control;
     schedule(control);
-  });
-  document.addEventListener("pointerout", event => {
+  };
+  const onPointerOut = event => {
     if (!pointerTrigger || tooltip.contains(event.relatedTarget) || pointerTrigger.contains(event.relatedTarget)) return;
     if (findTarget(event.target) !== pointerTrigger && !tooltip.contains(event.target)) return;
     const previous = pointerTrigger;
     pointerTrigger = null;
     if (trigger === previous && !previous.matches(":focus-visible")) hide();
-  });
-  document.addEventListener("focusin", event => {
+  };
+  const onFocusIn = event => {
     const control = findTarget(event.target);
     if (control?.matches(":focus-visible")) schedule(control);
-  });
-  document.addEventListener("focusout", event => {
+  };
+  const onFocusOut = event => {
     if (trigger === event.target && pointerTrigger !== trigger) hide();
-  });
-  document.addEventListener("click", hide, {capture: true});
-  document.addEventListener("keydown", event => {
+  };
+  const onKeydown = event => {
     if (event.key === "Escape" && !tooltip.hidden) {
       hide();
       event.preventDefault();
     }
-  });
+  };
+
+  document.addEventListener("pointerover", onPointerOver);
+  document.addEventListener("pointerout", onPointerOut);
+  document.addEventListener("focusin", onFocusIn);
+  document.addEventListener("focusout", onFocusOut);
+  document.addEventListener("click", hide, {capture: true});
+  document.addEventListener("keydown", onKeydown);
   globalThis.addEventListener("resize", hide);
   globalThis.addEventListener("scroll", hide, {passive: true});
   coarse.addEventListener("change", hide);
-  return hide;
+
+  return function dispose() {
+    hide();
+    pointerTrigger = null;
+    document.removeEventListener?.("pointerover", onPointerOver);
+    document.removeEventListener?.("pointerout", onPointerOut);
+    document.removeEventListener?.("focusin", onFocusIn);
+    document.removeEventListener?.("focusout", onFocusOut);
+    document.removeEventListener?.("click", hide, {capture: true});
+    document.removeEventListener?.("keydown", onKeydown);
+    globalThis.removeEventListener?.("resize", hide);
+    globalThis.removeEventListener?.("scroll", hide, {passive: true});
+    coarse.removeEventListener?.("change", hide);
+  };
 }

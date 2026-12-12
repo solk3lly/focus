@@ -1,43 +1,14 @@
 import {findSubject} from "../shared/model.mjs";
+import {
+  MAX_MANUAL_SESSION_MS, MAX_TIMER_SESSION_MS, parseSegments, segmentsEqual, sessionsOverlap, upsertById,
+} from "../shared/commands.mjs";
 import {InputError, text} from "./validation.mjs";
 
-const MAX_TIMER_SESSION_MS = 12 * 3600000;
-const MAX_MANUAL_SESSION_MS = 24 * 3600000;
-
-function interval(segment, previous, now) {
-  const pair = Array.isArray(segment) && segment.length === 2;
-  if (!pair || !segment.every(Number.isSafeInteger)) {
-    throw new InputError("Invalid session time range.");
-  }
-  const [start, end] = segment;
-  const ordered = start >= previous && end > start;
-  if (!ordered || end > now + 60000) throw new InputError("Check the session start and end times.");
-  return [start, end];
-}
-
-function checkTotalDuration(parsed, minMs, maxMs) {
-  const totalMs = parsed.reduce((sum, [start, end]) => sum + end - start, 0);
-  if (totalMs < minMs) throw new InputError("Duration must be at least 1 second.");
-  if (totalMs > maxMs) throw new InputError("Duration exceeds the allowed limit.");
-}
+const inputError = msg => new InputError(msg);
 
 export function segmentsFrom(segments, now, minMs = 1000, maxMs = Infinity) {
-  const valid = Array.isArray(segments) && segments.length >= 1 && segments.length <= 500;
-  if (!valid) throw new InputError("Session must include study time.");
-  let previous = Date.UTC(1970, 0, 1);
-  const parsed = segments.map(segment => {
-    const result = interval(segment, previous, now);
-    previous = result[1];
-    return result;
-  });
-  checkTotalDuration(parsed, minMs, maxMs);
-  return parsed;
+  return parseSegments(segments, now, minMs, maxMs, inputError);
 }
-
-const pairOverlaps = ([a, b], [start, end]) => a < end && b > start;
-const listOverlaps = (left, right) => left.some(item => right.some(other => pairOverlaps(item, other)));
-const rowOverlaps = (row, id, ranges) => row.id !== id && listOverlaps(row.segments ?? [], ranges);
-const overlaps = (sessions, id, ranges) => sessions.some(row => rowOverlaps(row, id, ranges));
 
 function requestedSession(data, command, now, id, current) {
   const subject = findSubject(data, command.subjectId);
@@ -68,12 +39,15 @@ function checkExisting(current, edit) {
   if (current && !edit) throw new InputError("Session ID is already in use.", 409);
 }
 
-function upsertSession(sessions, current, session) {
-  if (current) sessions[sessions.indexOf(current)] = session;
-  else sessions.push(session);
+function sameRecord(left, right) {
+  return Boolean(left)
+    && left.id === right.id
+    && left.subjectId === right.subjectId
+    && left.kind === right.kind
+    && Object.hasOwn(left, "subjectName") === Object.hasOwn(right, "subjectName")
+    && left.subjectName === right.subjectName
+    && segmentsEqual(left.segments ?? [], right.segments ?? []);
 }
-
-const sameRecord = (left, right) => Boolean(left) && JSON.stringify(left) === JSON.stringify(right);
 
 export function saveSession(data, command, now) {
   const id = text(command.id);
@@ -82,10 +56,10 @@ export function saveSession(data, command, now) {
   if (sameRecord(current, session)) return {status: "unchanged", id: session.id};
   checkExisting(current, command.action === "session-edit");
   checkAvailability(subject, session, current);
-  if (overlaps(data.sessions, id, session.segments ?? [])) {
+  if (sessionsOverlap(data.sessions, id, session.segments ?? [])) {
     throw new InputError("This session overlaps with an existing session.", 409);
   }
-  upsertSession(data.sessions, current, session);
+  upsertById(data.sessions, session);
   return {status: "saved", id: session.id};
 }
 

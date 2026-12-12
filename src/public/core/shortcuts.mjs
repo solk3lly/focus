@@ -151,9 +151,12 @@ export function installShortcuts({
   }
 
   function onKeydown(event) {
+    if (skipKey(event)) return;
+    const key = event.key;
+    if (key !== "Tab" && key !== "Escape" && !bindings.has(key?.toLowerCase())) return;
     const activeDialog = dialogInUse(document);
     const activeElement = document.activeElement;
-    if (event.key === "Tab" && activeDialog && !skipKey(event)) {
+    if (key === "Tab" && activeDialog) {
       wrapDialogFocus(event, activeDialog, activeElement);
       return;
     }

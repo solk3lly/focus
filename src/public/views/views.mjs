@@ -3,7 +3,8 @@ import {
 } from "../../shared/data.mjs";
 import {
   dayStart, displaySubject, findSubject, formatDday, formatResultSummary, indexStudyData,
-  primaryDday, streakCount, studyDay, studyFor, studyTimestamp, subjectColorLabels, subjectColors,
+  numberFormat, percentFormat, primaryDday, streakCount, studyDay, studyFor, studyTimestamp,
+  subjectColorLabels, subjectColors,
 } from "../../shared/model.mjs";
 import {accentNames, appearanceNames, cards} from "../core/preferences.mjs";
 import {presetDurations, timerReading} from "../core/timer.mjs";
@@ -11,11 +12,9 @@ import {arcDateSpan, dailyGoalProgress, dateInSpan, subjectMastery} from "../cor
 
 const symbols = {"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"};
 export const html = value => String(value ?? "").replace(/[&<>"']/g, char => symbols[char]);
-const num = new Intl.NumberFormat("en-US");
-export const number = value => value == null ? "None" : num.format(value);
-const percentage = new Intl.NumberFormat("en-US", {style: "percent", maximumFractionDigits: 1});
-export const percent = value => value == null ? "None" : percentage.format(value);
-export const plural = (count, singular, many) => `${num.format(count)} ${count === 1 ? singular : many}`;
+export const number = value => value == null ? "None" : numberFormat.format(value);
+export const percent = value => value == null ? "None" : percentFormat.format(value);
+export const plural = (count, singular, many) => `${numberFormat.format(count)} ${count === 1 ? singular : many}`;
 const selected = (value, expected) => value === expected ? " selected" : "";
 export const checked = condition => condition ? "true" : "false";
 export const icon = name => `<svg class="icon" aria-hidden="true" focusable="false"><use href="/icons.svg#${html(name)}"></use></svg>`;
@@ -150,8 +149,8 @@ function todayPanel(data, state, todayData, index) {
   </section>`;
 }
 
-function todayPlan(data, today) {
-  const tasks = (data.tasks ?? []).filter(task => task.date === today);
+function todayPlan(data, today, index = null) {
+  const tasks = index?.tasksByDay ? (index.tasksByDay.get(today) ?? []) : (data.tasks ?? []).filter(task => task.date === today);
   const done = tasks.filter(task => task.status === "done");
   const preview = [...tasks.filter(task => task.status !== "done"), ...done].slice(0, 3);
   const dday = primaryDday(data.ddays, today);
@@ -172,10 +171,10 @@ function todayPlan(data, today) {
   </section>`;
 }
 
-export function renderTimer(data, state, pulseMarkup = "") {
+export function renderTimer(data, state, pulseMarkup = "", index = null) {
   const {timer} = state;
-  const index = indexStudyData(data);
-  const todayData = studyFor(data, state.today, index);
+  const idx = index ?? indexStudyData(data);
+  const todayData = studyFor(data, state.today, idx);
   const available = data.subjects.some(subject => !subject.archived);
   const locked = Boolean(timer.active || timer.rest);
   const {workMin, restMin} = customPresetMinutes(timer);
@@ -193,7 +192,7 @@ export function renderTimer(data, state, pulseMarkup = "") {
     "timer-option",
   )).join("");
   const currentSubjectId = timer.active?.subjectId ?? state.subjectId;
-  const currentSubject = findSubject(data, currentSubjectId);
+  const currentSubject = findSubject(data, currentSubjectId, idx);
   const subjectPill = currentSubject && !timer.rest
     ? `<div class="timer-active-pill">${subjectDot(currentSubject.color)}<span>${html(currentSubject.name)}</span></div>`
     : "";
@@ -215,7 +214,7 @@ export function renderTimer(data, state, pulseMarkup = "") {
   const addSubject = className => button(`${icon("plus")} Add subject`, "subject-create", 'aria-haspopup="dialog"', className);
   const needsSubject = !available && !locked;
   const registry = `<section class="panel subject-panel"><div class="panel-heading"><h2>Subjects</h2>${needsSubject ? "" : addSubject("button button-light")}</div>
-    ${subjectRows(data, state, todayData)}
+    ${subjectRows(data, state, todayData, idx)}
   </section>`;
   return `${heading("Study timer", `<time datetime="${state.today}">${dateLabel(state.today, {weekday: "long", month: "long", day: "numeric"})}</time>`)}
     ${sessionFeedback(state)}
@@ -231,32 +230,35 @@ export function renderTimer(data, state, pulseMarkup = "") {
         </div>
         <div data-recovery-slot>${pulseMarkup}</div>
         ${toolsBar}
-        ${lastSessionMarkup(data)}
+        ${lastSessionMarkup(data, idx)}
       </section>
-      <div class="timer-overview side-stack">${todayPanel(data, state, todayData, index)}${todayPlan(data, state.today)}</div>
+      <div class="timer-overview side-stack">${todayPanel(data, state, todayData, idx)}${todayPlan(data, state.today, idx)}</div>
       ${registry}
     </div>`;
 }
 
-function lastSessionMarkup(data) {
-  let latest = null;
-  for (const session of data.sessions) {
-    const end = session.segments?.at(-1)?.[1];
-    const timed = Number.isFinite(end);
-    let order = end - 1;
-    if (!timed) {
-      order = dayStart(session.date);
-      if (session.startTime) {
-        const estimatedEnd = studyTimestamp(session.date, session.startTime) + sessionSeconds(session) * 1000;
-        if (Number.isFinite(estimatedEnd)) order = Math.min(estimatedEnd, order + 24 * 3600000 - 1);
+function lastSessionMarkup(data, index = null) {
+  let latest = index ? index.latestSession : undefined;
+  if (latest === undefined) {
+    latest = null;
+    for (const session of data.sessions) {
+      const end = session.segments?.at(-1)?.[1];
+      const timed = Number.isFinite(end);
+      let order = end - 1;
+      if (!timed) {
+        order = dayStart(session.date);
+        if (session.startTime) {
+          const estimatedEnd = studyTimestamp(session.date, session.startTime) + sessionSeconds(session) * 1000;
+          if (Number.isFinite(estimatedEnd)) order = Math.min(estimatedEnd, order + 24 * 3600000 - 1);
+        }
       }
+      if (Number.isFinite(order) && (!latest || order >= latest.order)) latest = {session, timed, order};
     }
-    if (Number.isFinite(order) && (!latest || order >= latest.order)) latest = {session, timed, order};
   }
   if (!latest) return "";
   const {session, timed, order} = latest;
   const day = timed ? studyDay(order) : session.date;
-  const subject = displaySubject(data, session.subjectId, session.subjectName);
+  const subject = displaySubject(data, session.subjectId, session.subjectName, index);
   return `<section class="timer-last-session">
     <div><h2>Last session</h2>
     <p><strong>${html(subject)}</strong> <time datetime="${html(day)}">${dateLabel(day, {month: "short", day: "numeric", year: "numeric"})}</time></p></div>
@@ -267,12 +269,12 @@ function lastSessionMarkup(data) {
   </section>`;
 }
 
-function subjectRows(data, state, todayData) {
+function subjectRows(data, state, todayData, index = null) {
   const active = data.subjects.filter(subject => !subject.archived)
     .sort((a, b) => Number(b.pinned === true) - Number(a.pinned === true));
   const archived = data.subjects.filter(subject => subject.archived);
   const locked = Boolean(state.timer.active || state.timer.rest);
-  const context = {data, activeTimer: state.timer.active, locked, todayData};
+  const context = {data, activeTimer: state.timer.active, locked, todayData, index};
   const rows = active.map(subject => subjectRow(subject, context)).join("");
   const retired = archived.map(subject => subjectRow(subject, context)).join("");
   const emptyAction = button(`${icon("plus")} Add subject`, "subject-create", 'aria-haspopup="dialog"', "button button-primary button-sm");
@@ -281,10 +283,10 @@ function subjectRows(data, state, todayData) {
 }
 
 function subjectRow(subject, ctx) {
-  const {data, activeTimer, locked, todayData} = ctx;
+  const {data, activeTimer, locked, todayData, index} = ctx;
   const id = `data-id="${html(subject.id)}"`;
   const seconds = todayData.totals.get(subject.id) ?? 0;
-  const mastery = subjectMastery(data, subject.id);
+  const mastery = subjectMastery(data, subject.id, index);
   const running = subject.id === activeTimer?.subjectId;
   const playing = running && activeTimer.started !== null;
   const actionLabel = playing ? "Pause" : running ? "Resume" : "Start";
@@ -357,21 +359,22 @@ function provenanceSuffix(source) {
 
 const metricLabels = {correct: "Correct", wrong: "Incorrect", blank: "Unanswered", total: "Total", completed: "Completed", score: "Score"};
 
-function attemptsTable(data, rows) {
+function attemptsTable(data, rows, index = null) {
   if (!rows.length) {
-    if (data.practice.length) return '<p class="section-note">No results match these filters.</p>';
+    if (data.practice.length || data.viewMeta?.hasPractice) return '<p class="section-note">No results match these filters.</p>';
     return empty(
       "No results yet",
       "Record a score or answer counts to start tracking practice.",
       button("Add result", "practice-add", 'aria-haspopup="dialog"', "button button-primary button-sm"),
     );
   }
+  const byId = index?.subjectsById ?? new Map((data.subjects ?? []).map(s => [s.id, s]));
   const body = rows.map(attempt => {
     const origin = evidenceLabel(attempt);
     return `<tr>
     <th scope="row">${button(html(attempt.title), "attempt", `data-id="${html(attempt.id)}" aria-haspopup="dialog"`, "record-link")}
-      <span class="record-meta">${attempt.results.map(row => html(displaySubject(data, row.subjectId, row.subjectName))).join(", ")}</span>
-      <time class="record-meta"${attempt.date ? ` datetime="${html(attempt.date)}"` : ""}>${dateLabel(attempt.date)}</time>
+      <span class="record-meta">${attempt.results.map(row => html(byId.get(row.subjectId)?.name ?? row.subjectName ?? "No subject")).join(", ")}</span>
+      <time class="record-meta"${attempt.date ? ` datetime="${html(attempt.date)}"` : ""}>${dateLabel(attempt.date, {year:"numeric", month:"short", day:"numeric"})}</time>
     </th>
     <td class="figure-cell numeric-col">${html(formatResultSummary(attempt.results))}
       ${origin ? `<span class="evidence">${origin}</span>` : ""}
@@ -396,22 +399,63 @@ export function arcSelect(data, current, unfilteredLabel = "All time") {
   </select></label>`;
 }
 
-export function renderProgress(data, state, masteryMarkup = "") {
-  const arc = (data.seasons ?? []).find(row => row.id === state.arcId) ?? null;
-  const arcSpan = arc ? arcDateSpan(arc, state.today) : null;
-  const rows = data.practice
-    .filter(attempt => state.filter === "all" || attempt.results.some(row => row.subjectId === state.filter))
-    .filter(attempt => !arcSpan || dateInSpan(arcSpan, attempt.date))
-    .sort((a, b) => (b.date ?? "").localeCompare(a.date ?? ""));
+const PAGE_ROWS = 50;
+
+export function historySlice(data, state, index = null) {
+  if (data.viewMeta?.view === "progress") {
+    return {rows: data.practice, page: data.viewMeta.page, total: data.viewMeta.total};
+  }
+  const arc = (data.seasons ?? []).find(row => row.id === state.arcId);
+  const month = state.historyMonth || "";
+  const key = JSON.stringify([state.filter, arc, state.today, month]);
+  const cache = index ?? {};
+  if (cache.history?.source !== data.practice) {
+    // Append to date buckets in source order so equal dates keep their original order.
+    const byDate = new Map();
+    for (const row of data.practice) {
+      const date = row.date ?? "";
+      if (!byDate.has(date)) byDate.set(date, []);
+      byDate.get(date).push(row);
+    }
+    const ordered = [];
+    for (const date of [...byDate.keys()].sort().reverse()) {
+      for (const row of byDate.get(date)) ordered.push(row);
+    }
+    cache.history = {source: data.practice, ordered};
+  }
+  const history = cache.history;
+  if (history.key !== key) {
+    const span = arc && arcDateSpan(arc, state.today);
+    history.rows = !month && !span && state.filter === "all" ? history.ordered : history.ordered.filter(row =>
+      (!month || row.date?.startsWith(month)) && (!span || dateInSpan(span, row.date))
+      && (state.filter === "all" || row.results.some(r => r.subjectId === state.filter)));
+    history.key = key;
+  }
+  const total = history.rows.length;
+  const anchor = state.historyAnchor ? history.rows.findIndex(row => row.id === state.historyAnchor) : -1;
+  const page = anchor >= 0 ? Math.floor(anchor / PAGE_ROWS)
+    : Math.max(0, Math.min(state.historyPage || 0, Math.ceil(total / PAGE_ROWS) - 1));
+  return {page, total, rows: history.rows.slice(page * PAGE_ROWS, (page + 1) * PAGE_ROWS)};
+}
+
+export function renderProgress(data, state, masteryMarkup = "", index = null) {
+  const {page, total, rows} = historySlice(data, state, index);
+  const pager = total > PAGE_ROWS ? `<nav class="history-pager" aria-label="Result history pages">
+    ${button("Newer", "history-newer", page ? "" : "disabled")}
+    <span class="tabular" aria-live="polite">${page * PAGE_ROWS + 1}–${page * PAGE_ROWS + rows.length} of ${total}</span>
+    ${button("Older", "history-older", (page + 1) * PAGE_ROWS >= total ? "disabled" : "")}
+  </nav>` : "";
   const filter = `<div class="calendar-controls">${arcSelect(data, state.arcId ?? "all")}
     <label><span class="sr-only">Filter by subject</span><select data-control="filter">
-      ${option("all", "All subjects", state.filter)}${subjectOptions(data, state.filter, true)}</select></label></div>`;
+      ${option("all", "All subjects", state.filter)}${subjectOptions(data, state.filter, true)}</select></label>
+    <label class="history-month"><span>Month</span><input type="month" aria-label="Filter by month" data-control="history-month" value="${html(state.historyMonth || "")}"></label>
+    ${state.historyMonth ? button("All months", "history-clear") : ""}</div>`;
   const controls = `<div class="calendar-controls">${button("Focus arcs", "arcs-manage")}${button(`${icon("plus")} Add result`, "practice-add", 'aria-haspopup="dialog"', "button button-primary")}</div>`;
   return `${heading("Progress", "Practice results and subject mastery", controls)}
     <div class="main-stack">
-      <section class="panel records-panel"><div class="panel-heading"><div><h2>Result history</h2><p>${plural(rows.length, "record", "records")}</p></div>${filter}</div>
-      ${attemptsTable(data, rows)}</section>
-      ${masteryMarkup}
+      <section class="panel records-panel"><div class="panel-heading"><div><h2>Result history</h2><p>${plural(total, "record", "records")}</p></div>${filter}</div>
+      ${pager}${attemptsTable(data, rows, index)}</section>
+      <div data-mastery-slot>${masteryMarkup}</div>
     </div>${reportVolumes(data.practiceVolume)}`;
 }
 
@@ -666,22 +710,6 @@ export function themeForm(preferences) {
     ${button("Reset defaults", "theme-reset")}${button("Cancel", "close")}</div></form>`;
 }
 
-export function shortcutsListMarkup(shortcutsEnabled = true) {
-  const rows = [
-    ["S", "Start or pause study timer", false],
-    ["B", "Start or end break", false],
-    ["1", "Open Timer", false],
-    ["2", "Open Calendar", false],
-    ["3", "Open Stats", false],
-    ["4", "Open Progress", false],
-    ["?", "Open or close keyboard shortcuts", false],
-    ["Esc", "Close dialog", true],
-  ];
-  return `<div class="shortcut-list" data-shortcut-list data-disabled="${checked(!shortcutsEnabled)}">${rows.map(([key, label, always]) =>
-    `<div class="shortcut-row"${always ? ' data-always-available="true"' : ""}><span>${label}</span><kbd class="keycap">${key}</kbd></div>`
-  ).join("")}</div>`;
-}
-
 function passwordInput(name, labelText, {autocomplete = "current-password", placeholder = "", minLength = null} = {}) {
   const minAttr = minLength ? ` minlength="${minLength}" maxlength="128"` : "";
   return `<label><span class="field-label-inline">${icon("lock")}${labelText}</span>
@@ -799,8 +827,4 @@ export function renderSupabaseAuth({mode = "signin", email = "", error = "", not
       ${footerMarkup}
     </div>
   </section>`;
-}
-
-export function renderSupabaseSignIn(errorMessage = "") {
-  return renderSupabaseAuth({mode: "signin", error: errorMessage});
 }

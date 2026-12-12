@@ -1,21 +1,13 @@
+import {isValidIsoDate} from "../shared/data.mjs";
 import {findSubject} from "../shared/model.mjs";
+import {MASTERY_STAGES, upsertById} from "../shared/commands.mjs";
 import {InputError, text} from "./validation.mjs";
 
-export const masteryStages = ["untouched", "learning", "practiced", "mastered"];
+export const masteryStages = MASTERY_STAGES;
 
 function validDate(value) {
-  const ok = typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value);
-  const ms = ok ? Date.parse(value) : NaN;
-  if (!Number.isFinite(ms) || new Date(ms).toISOString().slice(0, 10) !== value) {
-    throw new InputError("Invalid date.");
-  }
+  if (!isValidIsoDate(value)) throw new InputError("Invalid date.");
   return value;
-}
-
-function upsertById(rows, record) {
-  const index = rows.findIndex(row => row.id === record.id);
-  if (index >= 0) rows[index] = record;
-  else rows.push(record);
 }
 
 function isTopChapter(parent, subjectId) {

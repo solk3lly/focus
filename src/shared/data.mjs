@@ -1,20 +1,8 @@
-export const subtests = {
-  PU: "Penalaran Umum",
-  PPU: "Pengetahuan dan Pemahaman Umum",
-  PBM: "Pemahaman Bacaan dan Menulis",
-  PK: "Pengetahuan Kuantitatif",
-  LBI: "Literasi Bahasa Indonesia",
-  LBE: "Literasi Bahasa Inggris",
-  PM: "Penalaran Matematika",
-};
-
 export const DEFAULT_TIMEZONE = "Asia/Singapore";
-export const timeZone = DEFAULT_TIMEZONE;
-export const TIMEZONE_LABEL = "UTC+8";
-export const TIMEZONE_OFFSET_MINUTES = 8 * 60;
-export const TIMEZONE_OFFSET_MS = TIMEZONE_OFFSET_MINUTES * 60000;
 export const STUDY_DAY_START_HOUR = 5;
-export const STUDY_DAY_OFFSET_MS = STUDY_DAY_START_HOUR * 3600000;
+
+const DAY_MS = 86400000;
+const STUDY_DAY_OFFSET_MS = STUDY_DAY_START_HOUR * 3600000;
 
 export const COMMON_TIMEZONES = Object.freeze([
   ["Asia/Jakarta", "WIB · Jakarta (UTC+7)"],
@@ -55,11 +43,42 @@ const FIXED_OFFSETS_MS = new Map([
   ["Asia/Dubai", 4 * 3600000],
 ]);
 const MODERN_EPOCH_MS = Date.UTC(1990, 0, 1);
+const MAX_CACHE_ENTRIES = 4096;
 
 let activeTimeZone = DEFAULT_TIMEZONE;
-const dateFormatters = new Map();
 const partsFormatters = new Map();
 const tzValidity = new Map();
+const dayOffsetCaches = new Map();
+const dayStartCaches = new Map();
+const utcDayStringCache = new Map();
+const dateLabelFormatters = new Map();
+const dateLabelCache = new Map();
+
+function trimCache(map, limit = MAX_CACHE_ENTRIES) {
+  if (map.size >= limit) map.clear();
+}
+
+export function formatUtcDay(utcDayNum) {
+  let str = utcDayStringCache.get(utcDayNum);
+  if (str === undefined) {
+    trimCache(utcDayStringCache, 8192);
+    str = new Date(utcDayNum * DAY_MS).toISOString().slice(0, 10);
+    utcDayStringCache.set(utcDayNum, str);
+  }
+  return str;
+}
+
+export function isValidIsoDate(value) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith("0000-")) {
+    return false;
+  }
+  const y = Number(value.slice(0, 4));
+  const m = Number(value.slice(5, 7));
+  const d = Number(value.slice(8, 10));
+  if (m < 1 || m > 12 || d < 1 || d > 31) return false;
+  const check = new Date(Date.UTC(y, m - 1, d));
+  return check.getUTCFullYear() === y && check.getUTCMonth() === m - 1 && check.getUTCDate() === d;
+}
 
 export function isValidTimeZone(tz) {
   if (typeof tz !== "string") return false;
@@ -97,19 +116,8 @@ export function detectBrowserTimeZone() {
 }
 
 function resolveZone(tz) {
-  if (tz && isValidTimeZone(tz)) return tz.trim();
-  return activeTimeZone;
-}
-
-function getDateFormatter(tz) {
-  let fmt = dateFormatters.get(tz);
-  if (!fmt) {
-    fmt = new Intl.DateTimeFormat("en-CA", {
-      timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit",
-    });
-    dateFormatters.set(tz, fmt);
-  }
-  return fmt;
+  if (tz === activeTimeZone || !tz) return activeTimeZone;
+  return isValidTimeZone(tz) ? tz.trim() : activeTimeZone;
 }
 
 function getPartsFormatter(tz) {
@@ -126,41 +134,94 @@ function getPartsFormatter(tz) {
   return fmt;
 }
 
-export function timeZoneOffsetMs(timestamp = Date.now(), tz = activeTimeZone) {
-  const safeTz = resolveZone(tz);
-  const ms = Number.isFinite(timestamp) ? timestamp : Date.now();
-  if (ms >= MODERN_EPOCH_MS && FIXED_OFFSETS_MS.has(safeTz)) {
-    return FIXED_OFFSETS_MS.get(safeTz);
-  }
-  const parts = {};
+function rawTimeZoneOffsetMs(ms, safeTz) {
+  let year = 0;
+  let month = 0;
+  let day = 0;
+  let hour = 0;
+  let minute = 0;
+  let second = 0;
   for (const {type, value} of getPartsFormatter(safeTz).formatToParts(new Date(ms))) {
-    if (type !== "literal") parts[type] = Number(value);
+    if (type === "year") year = Number(value);
+    else if (type === "month") month = Number(value);
+    else if (type === "day") day = Number(value);
+    else if (type === "hour") hour = Number(value);
+    else if (type === "minute") minute = Number(value);
+    else if (type === "second") second = Number(value);
   }
-  const asUtc = Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour % 24, parts.minute, parts.second);
+  const asUtc = Date.UTC(year, month - 1, day, hour % 24, minute, second);
   const baseSec = Math.floor(ms / 1000) * 1000;
   return Math.round((asUtc - baseSec) / 60000) * 60000;
 }
 
+export function timeZoneOffsetMs(timestamp = Date.now(), tz = activeTimeZone) {
+  const safeTz = resolveZone(tz);
+  const ms = Number.isFinite(timestamp) ? timestamp : Date.now();
+  if (ms >= MODERN_EPOCH_MS) {
+    const fixed = FIXED_OFFSETS_MS.get(safeTz);
+    if (fixed !== undefined) return fixed;
+  }
+  // Cache constant UTC-day offsets for DST zones (~363 of 365 days/year need zero Intl calls after warmup).
+  let zoneCache = dayOffsetCaches.get(safeTz);
+  if (!zoneCache) {
+    zoneCache = new Map();
+    dayOffsetCaches.set(safeTz, zoneCache);
+  }
+  const utcDay = Math.floor(ms / DAY_MS);
+  let cached = zoneCache.get(utcDay);
+  if (cached === undefined) {
+    trimCache(zoneCache);
+    const o1 = rawTimeZoneOffsetMs(utcDay * DAY_MS, safeTz);
+    const o2 = rawTimeZoneOffsetMs((utcDay + 1) * DAY_MS - 1000, safeTz);
+    cached = o1 === o2 ? o1 : null;
+    zoneCache.set(utcDay, cached);
+  }
+  return cached !== null ? cached : rawTimeZoneOffsetMs(ms, safeTz);
+}
+
 export function localDateTimeToUtc(date, hour, minute = 0, tz = activeTimeZone) {
   const safeTz = resolveZone(tz);
-  const hh = String(hour).padStart(2, "0");
-  const mm = String(minute).padStart(2, "0");
-  const guess = Date.parse(`${date}T${hh}:${mm}:00Z`);
+  const y = Number(date.slice(0, 4));
+  const m = Number(date.slice(5, 7));
+  const d = Number(date.slice(8, 10));
+  const guess = Date.UTC(y, m - 1, d, hour, minute, 0);
   if (!Number.isFinite(guess)) return NaN;
+  if (guess >= MODERN_EPOCH_MS) {
+    const fixed = FIXED_OFFSETS_MS.get(safeTz);
+    if (fixed !== undefined) return guess - fixed;
+  }
   const offset1 = timeZoneOffsetMs(guess, safeTz);
   let candidate = guess - offset1;
   const offset2 = timeZoneOffsetMs(candidate, safeTz);
   if (offset2 !== offset1) candidate = guess - offset2;
-  // Map nonexistent Spring Forward gap times consistently forward into the post-transition hour
+  // Map nonexistent Spring Forward gap times consistently forward into the post-transition hour.
   const checkOffset = timeZoneOffsetMs(candidate, safeTz);
-  const checkClock = new Date(candidate + checkOffset).toISOString().slice(11, 16);
-  if (checkClock !== `${hh}:${mm}`) {
+  const checkLocal = candidate + checkOffset;
+  const checkDay = Math.floor(checkLocal / DAY_MS);
+  const checkMin = Math.floor((checkLocal - checkDay * DAY_MS) / 60000);
+  if (checkMin !== hour * 60 + minute) {
     const afterOffset = timeZoneOffsetMs(candidate + 3600000, safeTz);
     if (afterOffset > checkOffset) {
       candidate = guess - checkOffset;
     }
   }
   return candidate;
+}
+
+export function cachedStudyDayStart(date, tz = activeTimeZone) {
+  const safeTz = resolveZone(tz);
+  let zoneCache = dayStartCaches.get(safeTz);
+  if (!zoneCache) {
+    zoneCache = new Map();
+    dayStartCaches.set(safeTz, zoneCache);
+  }
+  let ms = zoneCache.get(date);
+  if (ms === undefined) {
+    trimCache(zoneCache);
+    ms = localDateTimeToUtc(date, STUDY_DAY_START_HOUR, 0, safeTz);
+    zoneCache.set(date, ms);
+  }
+  return ms;
 }
 
 export function formatTimeWithSecondsOffset(timestamp, offsetMs = null) {
@@ -193,54 +254,82 @@ export function studyDayClockOffset(minutes, startOffsetMs = STUDY_DAY_OFFSET_MS
 }
 
 export function daysInMonthOf(date) {
-  const [year, month] = date.split("-").map(Number);
-  return new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const y = Number(date.slice(0, 4));
+  const m = Number(date.slice(5, 7));
+  return new Date(Date.UTC(y, m, 0)).getUTCDate();
 }
 
 export function todayKey(now = new Date(), tz = activeTimeZone) {
   const safeTz = resolveZone(tz);
   const ms = now instanceof Date ? now.getTime() : Number(now);
-  if (ms >= MODERN_EPOCH_MS && FIXED_OFFSETS_MS.has(safeTz)) {
-    return new Date(ms + FIXED_OFFSETS_MS.get(safeTz)).toISOString().slice(0, 10);
-  }
-  const parts = Object.fromEntries(getDateFormatter(safeTz).formatToParts(new Date(ms)).map(({type, value}) => [type, value]));
-  return `${parts.year}-${parts.month}-${parts.day}`;
+  const offset = timeZoneOffsetMs(ms, safeTz);
+  return formatUtcDay(Math.floor((ms + offset) / DAY_MS));
 }
 
 export function shiftDay(date, step) {
-  const point = new Date(`${date}T00:00:00Z`);
-  point.setUTCDate(point.getUTCDate() + step);
-  return point.toISOString().slice(0, 10);
+  const y = Number(date.slice(0, 4));
+  const m = Number(date.slice(5, 7));
+  const d = Number(date.slice(8, 10));
+  return formatUtcDay(Math.floor(Date.UTC(y, m - 1, d) / DAY_MS) + step);
 }
 
-export function dateLabel(date, fields = {month: "short", day: "numeric"}) {
-  return date ? new Intl.DateTimeFormat("en-US", {...fields, timeZone: "UTC"})
-    .format(new Date(`${date}T00:00:00Z`)) : "Unknown date";
+function getDateLabelFormatter(fields) {
+  const key = `${fields.weekday ?? ""}|${fields.year ?? ""}|${fields.month ?? ""}|${fields.day ?? ""}`;
+  let entry = dateLabelFormatters.get(key);
+  if (!entry) {
+    entry = {key, fmt: new Intl.DateTimeFormat("en-US", {...fields, timeZone: "UTC"})};
+    dateLabelFormatters.set(key, entry);
+  }
+  return entry;
+}
+
+const DEFAULT_DATE_FIELDS = Object.freeze({month: "short", day: "numeric"});
+
+export function dateLabel(date, fields = DEFAULT_DATE_FIELDS) {
+  if (!date) return "Unknown date";
+  const {key, fmt} = getDateLabelFormatter(fields);
+  const cacheKey = `${key}:${date}`;
+  let label = dateLabelCache.get(cacheKey);
+  if (label === undefined) {
+    trimCache(dateLabelCache);
+    label = fmt.format(new Date(`${date}T00:00:00Z`));
+    dateLabelCache.set(cacheKey, label);
+  }
+  return label;
 }
 
 export function dateRange(first, length) {
-  return Array.from({length}, (_, index) => shiftDay(first, index));
-}
-
-export function weekOf(date) {
-  const day = new Date(`${date}T00:00:00Z`).getUTCDay();
-  return dateRange(shiftDay(date, -((day + 6) % 7)), 7);
+  if (length <= 0) return [];
+  const y = Number(first.slice(0, 4));
+  const m = Number(first.slice(5, 7));
+  const d = Number(first.slice(8, 10));
+  const startDay = Math.floor(Date.UTC(y, m - 1, d) / DAY_MS);
+  const out = new Array(length);
+  for (let i = 0; i < length; i++) out[i] = formatUtcDay(startDay + i);
+  return out;
 }
 
 export function monthGrid(date) {
-  const first = `${date.slice(0, 7)}-01`;
-  const [year, month] = first.split("-").map(Number);
-  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
-  const lead = (new Date(`${first}T00:00:00Z`).getUTCDay() + 6) % 7;
+  const monthPrefix = date.slice(0, 7);
+  const y = Number(date.slice(0, 4));
+  const m = Number(date.slice(5, 7));
+  const daysInMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const firstMs = Date.UTC(y, m - 1, 1);
+  const lead = (new Date(firstMs).getUTCDay() + 6) % 7;
   const totalCells = Math.ceil((lead + daysInMonth) / 7) * 7;
-  const gridStart = shiftDay(first, -lead);
-  return dateRange(gridStart, totalCells).map(day => ({day, inMonth: day.slice(0, 7) === first.slice(0, 7)}));
+  const startDay = Math.floor(firstMs / DAY_MS) - lead;
+  const out = new Array(totalCells);
+  for (let i = 0; i < totalCells; i++) {
+    const day = formatUtcDay(startDay + i);
+    out[i] = {day, inMonth: day.slice(0, 7) === monthPrefix};
+  }
+  return out;
 }
 
 export function shiftMonth(date, delta) {
-  const [year, month] = date.split("-").map(Number);
-  const moved = new Date(Date.UTC(year, month - 1 + delta, 1));
-  return moved.toISOString().slice(0, 10);
+  const y = Number(date.slice(0, 4));
+  const m = Number(date.slice(5, 7));
+  return formatUtcDay(Math.floor(Date.UTC(y, m - 1 + delta, 1) / DAY_MS));
 }
 
 export function duration(seconds) {
@@ -252,120 +341,8 @@ export function duration(seconds) {
 }
 
 export function clockText(seconds) {
-  return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
-    .map(part => String(part).padStart(2, "0")).join(":");
-}
-
-function text(value) {
-  if (typeof value !== "string" || !value.trim()) throw new Error("Text field cannot be empty.");
-  return value.trim();
-}
-
-function count(value) {
-  if (!Number.isSafeInteger(value) || value < 0) throw new Error("Invalid numeric value.");
-  return value;
-}
-
-const optionalCount = value => value == null ? null : count(value);
-
-function dateKey(value) {
-  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
-    throw new Error("Invalid date format.");
-  }
-  if (shiftDay(value, 0) !== value) throw new Error("Invalid calendar date.");
-  return value;
-}
-
-function startTime(value) {
-  if (value == null) return null;
-  if (typeof value !== "string" || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value)) {
-    throw new Error("Invalid start time.");
-  }
-  return value;
-}
-
-function unique(items, key) {
-  if (new Set(items.map(item => item[key])).size !== items.length) {
-    throw new Error("Duplicate record IDs found.");
-  }
-  return items;
-}
-
-function resultFrom(result) {
-  const {subtest} = result;
-  if (!Object.hasOwn(subtests, subtest)) throw new Error("Unknown subtest code.");
-  const correct = optionalCount(result.correct);
-  const wrong = optionalCount(result.wrong);
-  const blank = optionalCount(result.blank);
-  const counts = [correct, wrong, blank];
-  const sum = counts.reduce((total, part) => total + (part ?? 0), 0);
-  const complete = counts.every(part => part !== null);
-  const total = optionalCount(result.total) ?? (complete ? sum : null);
-  const exceedsTotal = total !== null && sum > total;
-  const mismatchedTotal = complete && sum !== total;
-  if (exceedsTotal || mismatchedTotal) {
-    throw new Error("Answer counts do not match the total.");
-  }
-  return {subtest, correct, wrong, blank, total};
-}
-
-function practiceFrom(attempt) {
-  if (!["photo", "source"].includes(attempt.verification)) {
-    throw new Error("Invalid verification status.");
-  }
-  if (!attempt.results?.length) throw new Error("Attempt must include at least one result.");
-  return {
-    id: text(attempt.id), date: attempt.date == null ? null : dateKey(attempt.date),
-    title: text(attempt.title), source: text(attempt.source), verification: attempt.verification,
-    durationSeconds: optionalCount(attempt.durationSeconds),
-    results: unique(attempt.results.map(resultFrom), "subtest"),
-  };
-}
-
-function sessionFrom(session) {
-  return {
-    id: text(session.id), date: dateKey(session.date), subject: text(session.subject),
-    durationSeconds: count(session.durationSeconds), startTime: startTime(session.startTime),
-  };
-}
-
-function dayFrom(day) {
-  const durationSeconds = count(day.durationSeconds);
-  const subjects = (day.subjects ?? []).map(subject => ({
-    name: text(subject.name), durationSeconds: count(subject.durationSeconds),
-  }));
-  if (subjects.reduce((sum, subject) => sum + subject.durationSeconds, 0) > durationSeconds) {
-    throw new Error("Subject durations exceed the daily total.");
-  }
-  return {date: dateKey(day.date), durationSeconds, subjects};
-}
-
-function volumeFrom(report) {
-  const startDate = report.startDate == null ? null : dateKey(report.startDate);
-  const endDate = report.endDate == null ? null : dateKey(report.endDate);
-  const hasDateRange = startDate !== null && endDate !== null;
-  if (hasDateRange && startDate > endDate) throw new Error("Summary date range is reversed.");
-  const categories = report.categories.map(category => ({
-    name: text(category.name), count: count(category.count),
-  }));
-  if (!categories.length) throw new Error("Summary must include at least one category.");
-  return {id: text(report.id), source: text(report.source), startDate, endDate, categories: unique(categories, "name")};
-}
-
-export function normalizeSnapshot(input) {
-  if (input?.version !== 1) throw new Error("Unsupported snapshot version.");
-  return {
-    version: 1,
-    practice: unique(input.practice.map(practiceFrom), "id"),
-    sessions: unique(input.sessions.map(sessionFrom), "id"),
-    studyDays: unique(input.studyDays.map(dayFrom), "date"),
-    practiceVolume: unique((input.practiceVolume ?? []).map(volumeFrom), "id"),
-  };
-}
-
-export function practiceAccuracy(results) {
-  const scored = results.filter(result => result.correct !== null && result.total > 0);
-  const denominator = scored.reduce((total, result) => total + result.total, 0);
-  const correct = scored.reduce((total, result) => total + result.correct, 0);
-  return denominator ? correct / denominator : null;
+  const h = Math.floor(seconds / 3600);
+  const m = Math.floor(seconds / 60) % 60;
+  const s = seconds % 60;
+  return `${h < 10 ? "0" : ""}${h}:${m < 10 ? "0" : ""}${m}:${s < 10 ? "0" : ""}${s}`;
 }

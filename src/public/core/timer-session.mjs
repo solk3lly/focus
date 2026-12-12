@@ -4,6 +4,7 @@ import {
   pause, presetDurations, presets,
 } from "./timer.mjs";
 import {detectIdleGap, proportionalBreakMs} from "./insights.mjs";
+import {readCanonical, writeCanonical} from "./storage.mjs";
 import {readTimerDraft, savePreferences, saveTimerDraft, settings} from "./preferences.mjs";
 
 export const IDLE_HEARTBEAT_MS = 5000;
@@ -94,6 +95,15 @@ export function appendClaim(claims, key) {
   return base.slice(-MAX_CLAIMS);
 }
 
+export function heartbeatTime(scope, record, storage, now) {
+  if (!scope || record.idleGap || !isOpenRunning(record.timer)) return record.lastTickAt;
+  const pulse = readCanonical({storage, key:`focus:heartbeat:${scope}`});
+  if (pulse?.id !== record.timer.active.id || pulse.started !== record.timer.active.started
+      || pulse.updatedAt !== record.draftUpdatedAt || !Number.isFinite(pulse.lastTickAt)
+      || pulse.lastTickAt > now || pulse.lastTickAt <= (record.lastTickAt ?? 0)) return record.lastTickAt;
+  return pulse.lastTickAt;
+}
+
 export function readDraftRecord(scope, {storage, preferences, now, randomId}) {
   const draft = readTimerDraft(scope, {storage, fallback: null});
   const timer = migrateTimer(draft?.timer, {preferences, now, randomId});
@@ -108,11 +118,18 @@ export function readDraftRecord(scope, {storage, preferences, now, randomId}) {
     : null;
   const completedClaims = normalizeClaims(draft?.completedClaims);
   const draftUpdatedAt = Number.isFinite(draft?.updatedAt) ? draft.updatedAt : 0;
-  return {timer, pending, lastTickAt, idleGap, sparkIgnitedId, completedClaims, draftUpdatedAt};
+  const record = {timer, pending, lastTickAt, idleGap, sparkIgnitedId, completedClaims, draftUpdatedAt};
+  record.lastTickAt = heartbeatTime(scope, record, storage, now);
+  return record;
 }
 
 export function writeDraftRecord(scope, record, {storage, heartbeatOnly = false}) {
   if (!scope) return true;
+  if (heartbeatOnly && !record.idleGap && isOpenRunning(record.timer)) {
+    const {id,started} = record.timer.active;
+    return writeCanonical({storage, key:`focus:heartbeat:${scope}`,
+      value:{id, started, updatedAt:record.draftUpdatedAt ?? 0, lastTickAt:record.lastTickAt}});
+  }
   const existing = readTimerDraft(scope, {storage, fallback: null}) ?? {};
   if (heartbeatOnly && existing.idleGap && existing.idleGap.timerId === record.timer?.active?.id) {
     return true;

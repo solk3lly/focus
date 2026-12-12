@@ -1,24 +1,12 @@
-import {DEFAULT_TIMEZONE, isValidTimeZone, shiftDay} from "../shared/data.mjs";
+import {DEFAULT_TIMEZONE, isValidIsoDate, isValidTimeZone, shiftDay} from "../shared/data.mjs";
 import {findSubject, studyDay} from "../shared/model.mjs";
+import {MAX_BREAK_MS, TASK_STATES, segmentsEqual, upsertById} from "../shared/commands.mjs";
 import {InputError, text} from "./validation.mjs";
 import {segmentsFrom} from "./sessions.mjs";
 
-const MAX_BREAK_MS = 3 * 3600000;
-const taskStates = ["todo", "half", "done"];
-
 function validDate(value) {
-  const ok = typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value);
-  const ms = ok ? Date.parse(value) : NaN;
-  if (!Number.isFinite(ms) || new Date(ms).toISOString().slice(0, 10) !== value) {
-    throw new InputError("Invalid date.");
-  }
+  if (!isValidIsoDate(value)) throw new InputError("Invalid date.");
   return value;
-}
-
-function upsertById(rows, record) {
-  const index = rows.findIndex(row => row.id === record.id);
-  if (index >= 0) rows[index] = record;
-  else rows.push(record);
 }
 
 function removeById(rows, id, notFound) {
@@ -39,7 +27,9 @@ function saveBreak(data, command, now) {
   const segments = segmentsFrom(command.segments, now, 1000, MAX_BREAK_MS);
   const record = {id, kind, segments};
   const current = data.breaks.find(row => row.id === id);
-  if (current && JSON.stringify(current) === JSON.stringify(record)) return {status: "unchanged", id};
+  if (current && current.kind === kind && segmentsEqual(current.segments ?? [], segments)) {
+    return {status: "unchanged", id};
+  }
   if (current) throw new InputError("Break ID is already in use.", 409);
   data.breaks.push(record);
   return {status: "saved", id};
@@ -56,7 +46,7 @@ function saveTask(data, command) {
   const subjectId = command.subjectId ? text(command.subjectId) : null;
   if (subjectId && !findSubject(data, subjectId)) throw new InputError("Select an existing subject.");
   const status = command.status ?? "todo";
-  if (!taskStates.includes(status)) throw new InputError("Invalid task status.");
+  if (!TASK_STATES.includes(status)) throw new InputError("Invalid task status.");
   upsertById(data.tasks, {id, subjectId, title, date, status});
   return {status: "saved", id};
 }
@@ -79,8 +69,8 @@ function rescheduleTask(data, command, now) {
 function toggleTask(data, command) {
   const task = data.tasks.find(row => row.id === text(command.id));
   if (!task) throw new InputError("Task not found.", 404);
-  const next = command.status ?? taskStates[(taskStates.indexOf(task.status) + 1) % taskStates.length];
-  if (!taskStates.includes(next)) throw new InputError("Invalid task status.");
+  const next = command.status ?? TASK_STATES[(TASK_STATES.indexOf(task.status) + 1) % TASK_STATES.length];
+  if (!TASK_STATES.includes(next)) throw new InputError("Invalid task status.");
   if (task.status === next) return {status: "unchanged", id: task.id};
   task.status = next;
   return {status: "saved", id: task.id};

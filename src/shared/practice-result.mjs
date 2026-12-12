@@ -1,3 +1,4 @@
+import {isValidIsoDate} from "./data.mjs";
 import {subjectName} from "./model.mjs";
 
 const counts = {correct: "Correct", wrong: "Incorrect", blank: "Unanswered", total: "Total", completed: "Completed"};
@@ -29,9 +30,7 @@ export function validatePracticeResult(command) {
   const title = typeof command.title === "string" ? command.title.trim() : "";
   if (!title || title.length > 120 || title.includes("\0")) throw new Error("Enter a title of up to 120 characters.");
   const {date} = command;
-  if (typeof date !== "string" || !/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(date) ||
-      date.startsWith("0000-") || !Number.isFinite(Date.parse(date)) ||
-      new Date(date).toISOString().slice(0, 10) !== date) throw new Error("Enter a valid result date.");
+  if (!isValidIsoDate(date)) throw new Error("Enter a valid result date.");
   const metrics = Object.fromEntries(Object.entries(counts).map(([key, label]) => [key, metric(command[key], label)]));
   const {correct, wrong, blank, total, completed} = metrics;
   const score = metric(command.score, "Score", false);

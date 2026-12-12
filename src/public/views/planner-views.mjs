@@ -8,7 +8,7 @@ import {
   studyFor, subjectColors, timelineBlocks,
 } from "../../shared/model.mjs";
 import {
-  arcDateSpan, dailyGoalProgress, dateInSpan, formatSpanLabel, rangeSummary, weekOverWeek,
+  arcDateSpan, dailyGoalProgress, practiceCount, formatSpanLabel, rangeSummary, weekOverWeek,
 } from "../core/insights.mjs";
 import {cards} from "../core/preferences.mjs";
 import {arcSelect, button, checked, empty, heading, html, icon, number, option, percent, plural, subjectDot, taskIcons, taskLabels} from "./views.mjs";
@@ -20,8 +20,8 @@ const targetMinutes = 48;
 const clockOffset = minutes => studyDayClockOffset(minutes);
 const dayLabel = {weekday: "long", month: "long", day: "numeric", year: "numeric"};
 
-function categoriesPanel(data, days, emptyAction) {
-  const subjects = durationsBySubject(data, days);
+function categoriesPanel(data, days, emptyAction, index = null) {
+  const subjects = durationsBySubject(data, days, index);
   const total = subjects.reduce((sum, [, seconds]) => sum + seconds, 0);
   const list = subjects.map(([name, seconds, color]) => {
     const share = total ? seconds / total : 0;
@@ -38,24 +38,27 @@ function categoriesPanel(data, days, emptyAction) {
 function monthHeatmap(data, state, index) {
   const calendarDay = state.calendarDay ?? state.today;
   const goalMinutes = data.settings?.dailyGoalMinutes ?? 240;
-  const {t1, t2, t3} = heatmapThresholds(goalMinutes);
-  const taskDates = new Set((data.tasks ?? []).map(row => row.date));
+  const thresholds = heatmapThresholds(goalMinutes);
+  const {t1, t2, t3} = thresholds;
+  const taskDates = index?.taskDates ?? new Set((data.tasks ?? []).map(row => row.date));
+  const durations = index?.durationByDay;
   let monthTotal = 0;
   const buttons = monthGrid(calendarDay).map(({day, inMonth}) => {
-    const info = studyFor(data, day, index);
-    if (inMonth) monthTotal += info.durationSeconds;
+    const durationSeconds = durations ? (durations.get(day) ?? 0) : studyFor(data, day, index).durationSeconds;
+    const dayOff = index ? index.dayOffSet.has(day) : (data.dayOffs ?? []).includes(day);
+    if (inMonth) monthTotal += durationSeconds;
     const today = day === state.today;
     const hasTasks = taskDates.has(day);
-    const study = duration(info.durationSeconds ?? 0);
-    const minutes = Math.floor(info.durationSeconds / 60);
+    const study = duration(durationSeconds);
+    const minutes = Math.floor(durationSeconds / 60);
     const shortTime = minutes ? `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, "0")}` : "&lt;1m";
-    const label = [dateLabel(day, dayLabel), `${study} studied`, info.dayOff && "Day off", hasTasks && "Study plan tasks"].filter(Boolean).join(", ");
+    const label = [dateLabel(day, dayLabel), `${study} studied`, dayOff && "Day off", hasTasks && "Study plan tasks"].filter(Boolean).join(", ");
     return `<button type="button" class="calendar-date${inMonth ? "" : " is-outside"}" data-action="calendar-day" data-day="${day}"
-      data-heat="${heatmapLevel(info.durationSeconds, goalMinutes)}" aria-pressed="${checked(calendarDay === day)}"${today ? ' aria-current="date"' : ""}
+      data-heat="${heatmapLevel(durationSeconds, goalMinutes, thresholds)}" aria-pressed="${checked(calendarDay === day)}"${today ? ' aria-current="date"' : ""}
       aria-label="${html(label)}" title="${html(label)}">
       <span class="calendar-date-head"><strong>${Number(day.slice(8))}</strong>${hasTasks ? '<span class="calendar-task-dot" aria-hidden="true"></span>' : ""}</span>
-      ${info.dayOff ? '<span class="calendar-day-off">Off</span>' : ""}
-      ${info.durationSeconds ? `<small aria-hidden="true">${shortTime}</small>` : ""}
+      ${dayOff ? '<span class="calendar-day-off">Off</span>' : ""}
+      ${durationSeconds ? `<small aria-hidden="true">${shortTime}</small>` : ""}
     </button>`;
   }).join("");
   const headers = weekdayLabels.map(day => `<span>${day}</span>`).join("");
@@ -112,10 +115,10 @@ function eventPositions(blocks, totalMinutes = studyDayMinutes) {
   }));
 }
 
-function sessionEvent(data, session, block, style) {
+function sessionEvent(data, session, block, style, index = null) {
   const {subjectName, color} = block ?? {
-    subjectName: displaySubject(data, session.subjectId, session.subjectName),
-    color: findSubject(data, session.subjectId)?.color,
+    subjectName: displaySubject(data, session.subjectId, session.subjectName, index),
+    color: findSubject(data, session.subjectId, index)?.color,
   };
   const safeColor = subjectColors.includes(color) ? color : "ungu";
   const when = block ? blockTime(block, session) : "";
@@ -166,16 +169,16 @@ function timelineAxisTicks(origin, end) {
   return ticks;
 }
 
-function timelinePanel(data, day, state) {
+function timelinePanel(data, day, state, index = null) {
   const origin = dayStart(day.date);
   const end = dayStart(shiftDay(day.date, 1));
   const dayMinutes = Math.max(60, (end - origin) / 60000);
   const tzLabel = timeZoneLabel(getActiveTimeZone(), origin);
-  const blocks = timelineBlocks(data, day);
+  const blocks = timelineBlocks(data, day, index);
   const byId = new Map(day.sessions.map(session => [session.id, session]));
   const withTime = new Set(blocks.map(block => block.id));
-  const timed = eventPositions(blocks, dayMinutes).map(({block, style}) => sessionEvent(data, byId.get(block.id), block, style)).join("");
-  const untimed = day.sessions.filter(session => !withTime.has(session.id)).map(session => sessionEvent(data, session)).join("");
+  const timed = eventPositions(blocks, dayMinutes).map(({block, style}) => sessionEvent(data, byId.get(block.id), block, style, index)).join("");
+  const untimed = day.sessions.filter(session => !withTime.has(session.id)).map(session => sessionEvent(data, session, null, "", index)).join("");
   const marks = timelineAxisTicks(origin, end)
     .map(({offset, label, midnight}) => `<span class="calendar-axis-tick${midnight ? " calendar-midnight" : ""}" style="--tick-start:${proportion(offset, dayMinutes)}">${label}</span>`)
     .join("");
@@ -210,13 +213,13 @@ function timelinePanel(data, day, state) {
   </section>`;
 }
 
-export function sessionDetailMarkup(data, date, id) {
-  const day = studyFor(data, date);
+export function sessionDetailMarkup(data, date, id, index = null) {
+  const day = studyFor(data, date, index);
   const session = day.sessions.find(item => item.id === id);
   if (!session) return null;
-  const color = findSubject(data, session.subjectId)?.color;
-  const name = displaySubject(data, session.subjectId, session.subjectName);
-  const blocks = timelineBlocks(data, {...day, sessions: [session]});
+  const color = findSubject(data, session.subjectId, index)?.color;
+  const name = displaySubject(data, session.subjectId, session.subjectName, index);
+  const blocks = timelineBlocks(data, {...day, sessions: [session]}, index);
   const times = blocks.map(block => `<li><span>${html(blockTime(block, session))}</span><strong class="tabular">${duration(block.durationSeconds ?? 0)}</strong></li>`).join("");
   const tzLabel = timeZoneLabel(getActiveTimeZone(), dayStart(date));
   return `<div class="calendar-session-detail">
@@ -228,11 +231,11 @@ export function sessionDetailMarkup(data, date, id) {
   </div>`;
 }
 
-function tasksPanel(data, day, today) {
-  const items = (data.tasks ?? []).filter(row => row.date === day.date);
+function tasksPanel(data, day, today, index = null) {
+  const items = index?.tasksByDay ? (index.tasksByDay.get(day.date) ?? []) : (data.tasks ?? []).filter(row => row.date === day.date);
   const done = items.filter(row => row.status === "done").length;
   const list = items.map(task => {
-    const subjectLabel = task.subjectId ? displaySubject(data, task.subjectId, task.subjectName) : "General";
+    const subjectLabel = task.subjectId ? displaySubject(data, task.subjectId, task.subjectName, index) : "General";
     const tomorrowBtn = day.date === today && task.status !== "done" ? button("Tomorrow", "task-reschedule",
       `data-id="${html(task.id)}" data-day="${day.date}" aria-label="Move ${html(task.title)} to tomorrow"`, "button button-light button-sm") : "";
     return `<li class="task-row is-${task.status}">
@@ -261,9 +264,9 @@ function ddaysPanel(data, today) {
   </section>`;
 }
 
-export function renderCalendar(data, state) {
-  const index = indexStudyData(data);
-  const day = studyFor(data, state.calendarDay ?? state.today, index);
+export function renderCalendar(data, state, index = null) {
+  const idx = index ?? indexStudyData(data);
+  const day = studyFor(data, state.calendarDay ?? state.today, idx);
   const dayStepper = `<div class="calendar-day-nav">
     ${button(icon("chevron-left"), "previous-day", 'aria-label="Previous day" data-tooltip="Previous day"', "button button-light calendar-icon-button")}
     ${button("Today", "this-week")}
@@ -281,11 +284,11 @@ export function renderCalendar(data, state) {
   return `<div class="calendar-page">
     ${heading("Calendar", selected, controls)}
     <div class="calendar-layout">
-      ${monthHeatmap(data, state, index)}
-      ${timelinePanel(data, day, state)}
+      ${monthHeatmap(data, state, idx)}
+      ${timelinePanel(data, day, state, idx)}
       <div class="calendar-planner">
-        ${tasksPanel(data, day, state.today)}
-        ${categoriesPanel(data, [day], daySessionAction)}
+        ${tasksPanel(data, day, state.today, idx)}
+        ${categoriesPanel(data, [day], daySessionAction, idx)}
         ${ddaysPanel(data, state.today)}
       </div>
     </div>
@@ -305,7 +308,7 @@ function summaryStats(data, span, insights, state, index) {
     days: number(insights.activeDays),
     streak: plural(streakCount(data, state.today, index), "day", "days"),
     avgDay: duration(insights.avgWithoutDayOff ?? 0),
-    progress: number(data.practice.filter(attempt => dateInSpan(span, attempt.date)).length),
+    progress: number(practiceCount(data, span, index)),
   };
   return `<section class="metrics" aria-label="Period statistics">${order.map(id =>
     `<div class="metric"><span>${html(cards[id])}</span><strong class="tabular">${values[id]}</strong></div>`).join("")}</section>`;
@@ -491,8 +494,8 @@ function insightsPanel(data, insights, todayData, hit, index) {
   </section>`;
 }
 
-export function renderSummary(data, state) {
-  const index = indexStudyData(data);
+export function renderSummary(data, state, index = null) {
+  const idx = index ?? indexStudyData(data);
   const period = state.period ?? "minggu";
   const offset = Math.min(0, Math.trunc(Number(state.statsOffset) || 0));
   const paceEcho = state.preferences?.paceEcho ?? true;
@@ -503,16 +506,17 @@ export function renderSummary(data, state) {
         const dates = datesInPeriod(state.today, period, offset);
         return {start: dates[0], end: dates.at(-1), days: dates.length};
       })();
-  const {recordedDays, insights, hitRate} = rangeSummary(data, span.start, span.end, index);
-  const todayData = studyFor(data, state.today, index);
+  const {recordedDays, insights, hitRate} = rangeSummary(data, span.start, span.end, idx);
+  const todayDuration = idx.durationByDay ? (idx.durationByDay.get(state.today) ?? 0) : studyFor(data, state.today, idx).durationSeconds;
+  const todayData = {durationSeconds: todayDuration};
   const rangeText = span.days === 1
     ? dateLabel(span.start, dayLabel)
     : formatSpanLabel(span.start, span.end, {includeYear: true});
   const subtitle = arc ? `${html(arc.name)} · ${rangeText}` : rangeText;
   const showEcho = !arc && period === "minggu";
   const chartMarkup = showEcho
-    ? echoChart(weekOverWeek(data, state.today, offset, index), paceEcho, offset)
-    : standardChart(span, recordedDays, index);
+    ? echoChart(weekOverWeek(data, state.today, offset, idx), paceEcho, offset)
+    : standardChart(span, recordedDays, idx);
   const periodNav = arc ? "" : `<div class="calendar-day-nav">
     ${button(icon("chevron-left"), "stats-prev", 'aria-label="Previous period" data-tooltip="Previous period"', "button button-light calendar-icon-button")}
     ${button(icon("chevron-right"), "stats-next", `aria-label="Next period" data-tooltip="Next period"${offset >= 0 ? " disabled" : ""}`, "button button-light calendar-icon-button")}
@@ -527,11 +531,9 @@ export function renderSummary(data, state) {
       <div class="calendar-controls">${periodControl(period, Boolean(arc))}${periodNav}${arcSelect(data, state.arcId ?? "all", "All arcs")}</div>
       <div class="calendar-controls">${button("Focus arcs", "arcs-manage")}${button("Metrics", "theme")}</div>
     </div>
-    ${summaryStats(data, span, insights, state, index)}
+    ${summaryStats(data, span, insights, state, idx)}
     <div class="dashboard-grid">
-      <div class="main-stack">${chartMarkup}${insightsPanel(data, insights, todayData, hitRate, index)}</div>
-      <div class="side-stack">${categoriesPanel(data, recordedDays, timerLink)}</div>
+      <div class="main-stack">${chartMarkup}${insightsPanel(data, insights, todayData, hitRate, idx)}</div>
+      <div class="side-stack">${categoriesPanel(data, recordedDays, timerLink, idx)}</div>
     </div>`;
 }
-
-export const renderStats = renderSummary;

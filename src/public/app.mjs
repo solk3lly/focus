@@ -1,7 +1,7 @@
 import {detectBrowserTimeZone, getActiveTimeZone, setActiveTimeZone} from "../shared/data.mjs";
-import {emptyState, findSubject, indexStudyData, studyDay} from "../shared/model.mjs";
+import {datesInPeriod, emptyState, findSubject, indexStudyData, studyDay} from "../shared/model.mjs";
 import {AFK_EXPIRE_MS, activeElapsedMs, initialTimer, timerReading} from "./core/timer.mjs";
-import {detectIdleGap} from "./core/insights.mjs";
+import {arcDateSpan, detectIdleGap} from "./core/insights.mjs";
 import {
   installAppearance, readPreferences, readTimerSubject, saveTimerSubject, settings,
 } from "./core/preferences.mjs";
@@ -9,15 +9,14 @@ import {installShortcuts} from "./core/shortcuts.mjs";
 import {createTimerFavicon} from "./core/timer-favicon.mjs";
 import {
   CHECKPOINT_MAX_MS, IDLE_HEARTBEAT_MS, STORAGE_DRAFT_WARNING, STORAGE_PREF_ERROR, claimCompletion,
-  isBlockedSyncStatus, isOpenRunning, nextCheckpointDelayMs, readDraftRecord, reconcileRemoteTimer,
+  heartbeatTime, isBlockedSyncStatus, isOpenRunning, nextCheckpointDelayMs, readDraftRecord, reconcileRemoteTimer,
   removePendingEntry, serializeRemoteDraft, transitionCheckIdleGap, transitionEndRest,
   transitionFinishStudy, transitionResolveIdleGap, transitionSparkIgnition,
   transitionStartOrToggle, transitionStartSpark5, writeDraftRecord, writePreferencesChecked,
 } from "./core/timer-session.mjs";
-import {parseAuthHash} from "./core/supabase-client.mjs";
-import {createDataClient} from "./core/data-client.mjs";
+import {createDataClient, parseAuthHash} from "./core/data-client.mjs";
 import {
-  PAGES, buildDeleteCommand, formatTabTitle, resolveRoute, validDate,
+  PAGES, buildDeleteCommand, escapeAttr, formatTabTitle, resolveRoute, validDate,
 } from "./core/app-forms.mjs";
 import {discardForm, html, renderProgress, renderSupabaseAuth, renderTimer, timerStatus} from "./views/views.mjs";
 import {renderCalendar, renderSummary} from "./views/planner-views.mjs";
@@ -28,11 +27,6 @@ import {installRadioGroup, setRadioSelection} from "./views/radio-group.mjs";
 import {installTooltips} from "./views/tooltips.mjs";
 
 export {PAGES, buildDeleteCommand, formatTabTitle, resolveRoute};
-
-function escapeAttr(value) {
-  if (typeof CSS !== "undefined" && typeof CSS.escape === "function") return CSS.escape(value);
-  return String(value).replace(/["\\]/g, "\\$&");
-}
 
 function browserStore(name) {
   try { return globalThis[name] ?? null; } catch { return null; }
@@ -48,6 +42,7 @@ function queryShellElements(doc) {
     shortcutsList: shortcutsDialog?.querySelector("[data-shortcut-list]") ?? null,
     tooltipEl: q("#control-tooltip"), badge: q("#data-source"), ownerButton: q('[data-action="owner"]'),
     announcement: q("#announcement"), noticeEl: q("#notice"), topbarSection: q("#topbar-section"),
+    navLinks: [...(doc.querySelectorAll?.("[data-view]") ?? [])],
   };
 }
 
@@ -57,9 +52,10 @@ const AUTH_ALLOWED_ACTIONS = new Set([
   "auth-mode", "toggle-password", "theme", "appearance-mode", "accent-choice",
   "card-up", "card-down", "theme-reset", "close", "skip",
 ]);
-const AUTH_ALLOWED_FORMS = new Set([
-  "supabase-signin", "supabase-signup", "supabase-forgot", "supabase-recovery", "theme",
+const AUTH_SELF_RENDERING_FORMS = new Set([
+  "supabase-signin", "supabase-signup", "supabase-forgot", "supabase-recovery",
 ]);
+const AUTH_ALLOWED_FORMS = new Set([...AUTH_SELF_RENDERING_FORMS, "theme"]);
 
 function createInitialState(savedPreferences, now, calendarDay) {
   return {
@@ -99,6 +95,7 @@ export function createFocusApp(deps = {}) {
   const setTimeoutFn = deps.setTimeout ?? win.setTimeout?.bind(win);
   const clearTimeoutFn = deps.clearTimeout ?? win.clearTimeout?.bind(win);
   const allowAutoDetectTz = deps.detectTimeZone ?? (deps.window === undefined);
+  const browserZone = allowAutoDetectTz ? (deps.browserTimeZone ?? detectBrowserTimeZone()) : null;
 
   const ui = queryShellElements(doc);
   const savedPreferences = readPreferences({storage});
@@ -106,6 +103,10 @@ export function createFocusApp(deps = {}) {
 
   let latestChange = Promise.resolve();
   let activeRefresh = null;
+  let loadedKey = null;
+  let failedKey = null;
+  let pendingFocus = null;
+
   let renderedPage = null;
   let tickHandle = null;
   let tickIntervalMs = null;
@@ -121,6 +122,10 @@ export function createFocusApp(deps = {}) {
   let lastHiddenAt = null;
   let onlineRetryTimer = null;
   let disposed = false;
+  const viewDom = {clockEls: [], orbitEls: [], recoverySlot: null, nowLine: null};
+  let lastTickSecond = null;
+  let lastTickProgress = null;
+  let lastNowBucket = null;
 
   const dateFromLocation = () => {
     const params = new URLSearchParams(loc?.search ?? "");
@@ -175,12 +180,29 @@ export function createFocusApp(deps = {}) {
 
   const initialAuthHash = consumeAuthHash(loc?.hash ?? "");
 
+  function requestedView() {
+    const view = page();
+    const day = view === "calendar" ? state.calendarDay : state.today;
+    const zone = browserZone ?? getActiveTimeZone();
+    if (view === "progress") {
+      return {view, day, zone, page:state.historyPage ?? 0, month:state.historyMonth ?? "",
+        anchor:state.historyAnchor ?? null, filter:state.filter, arcId:state.arcId};
+    }
+    if (view === "stats") {
+      const arc = state.snapshot.seasons.find(row => row.id === state.arcId);
+      const span = arc && arcDateSpan(arc,state.today);
+      const dates = span ? null : datesInPeriod(day,state.period,state.statsOffset);
+      return {view, day, zone, start:span?.start ?? dates[0], end:span?.end ?? dates.at(-1)};
+    }
+    return {view, day, zone};
+  }
+
   function getSnapshotIndex() {
     const tz = getActiveTimeZone();
     if (indexedRef !== state.snapshot || indexedTz !== tz) {
       indexedRef = state.snapshot;
       indexedTz = tz;
-      indexedCache = indexStudyData(state.snapshot);
+      indexedCache = indexStudyData(state.snapshot, indexedCache);
     }
     return indexedCache;
   }
@@ -316,7 +338,7 @@ export function createFocusApp(deps = {}) {
     const ok = writeDraftRecord(state.scope, {
       timer, pending, lastTickAt: nextTickAt, idleGap: nextIdleGap,
       sparkIgnitedId: nextSparkId, completedClaims: nextClaims, draftUpdatedAt: nextUpdatedAt,
-    }, {storage, heartbeatOnly: Boolean(overrides.heartbeatOnly)});
+    }, {storage, heartbeatOnly: Boolean(overrides.heartbeatOnly && !state.storageWarning)});
     if (ok) { persistedTickAt = nextTickAt; state.storageWarning = ""; }
     else { state.storageWarning = STORAGE_DRAFT_WARNING; notify(STORAGE_DRAFT_WARNING, true); }
     if (overrides.syncRemote) void pushActiveTimer({updatedAt: nextUpdatedAt});
@@ -362,6 +384,28 @@ export function createFocusApp(deps = {}) {
     }
   }
 
+  function refreshViewDom() {
+    const seenClocks = new Set();
+    const clocks = [];
+    const seenOrbits = new Set();
+    const orbits = [];
+    for (const root of [doc, ui.content]) {
+      for (const el of root?.querySelectorAll?.("[data-timer-clock]") ?? []) {
+        if (!seenClocks.has(el)) { seenClocks.add(el); clocks.push(el); }
+      }
+      for (const el of root?.querySelectorAll?.("[data-timer-orbit]") ?? []) {
+        if (!seenOrbits.has(el)) { seenOrbits.add(el); orbits.push(el); }
+      }
+    }
+    viewDom.clockEls = clocks;
+    viewDom.orbitEls = orbits;
+    viewDom.recoverySlot = ui.content?.querySelector?.("[data-recovery-slot]") ?? null;
+    viewDom.nowLine = ui.content?.querySelector?.(".calendar-now-line") ?? null;
+    lastTickSecond = null;
+    lastTickProgress = null;
+    lastNowBucket = null;
+  }
+
   function replaceMarkup(container, markup) {
     const active = doc.activeElement;
     const keys = ["data-action", "data-control", "data-id", "data-day", "data-segment", "data-preset"];
@@ -369,7 +413,8 @@ export function createFocusApp(deps = {}) {
       ? keys.filter(key => active.hasAttribute?.(key)).map(key => `[${key}="${escapeAttr(active.getAttribute(key))}"]`).join("")
       : null;
     container.innerHTML = markup;
-    bindRadioGroups(container);
+    if (String(markup).includes('role="radiogroup"')) bindRadioGroups(container);
+    if (container === ui.content) refreshViewDom();
     if (!target) return;
     const replacement = container.querySelector?.(target);
     if (replacement && !replacement.disabled && (replacement.getClientRects?.().length ?? 1) > 0) {
@@ -431,10 +476,10 @@ export function createFocusApp(deps = {}) {
     : installTooltips({tooltip: ui.tooltipEl, shortcutsEnabled: () => shortcuts.enabled()});
 
   const renderers = {
-    timer: (data, current) => renderTimer(data, current, recoveryBanner(data, current, current.now, getSnapshotIndex())),
-    calendar: renderCalendar,
-    stats: renderSummary,
-    progress: (data, current) => renderProgress(data, current, renderMasteryMapPanel(data, current)),
+    timer: (data, current, index) => renderTimer(data, current, recoveryBanner(data, current, current.now, index), index),
+    calendar: (data, current, index) => renderCalendar(data, current, index),
+    stats: (data, current, index) => renderSummary(data, current, index),
+    progress: (data, current, index) => renderProgress(data, current, renderMasteryMapPanel(data, current, index), index),
   };
 
   function render() {
@@ -446,7 +491,7 @@ export function createFocusApp(deps = {}) {
     timerFavicon.setTimerRunning?.(Boolean(state.timer.rest || state.timer.active?.started != null));
     if (ui.topbarSection) ui.topbarSection.textContent = PAGES[current];
     updateTabTitle();
-    for (const link of doc.querySelectorAll?.("[data-view]") ?? []) {
+    for (const link of ui.navLinks) {
       if (link.dataset.view === current) link.setAttribute("aria-current", "page");
       else link.removeAttribute("aria-current");
     }
@@ -473,14 +518,27 @@ export function createFocusApp(deps = {}) {
       shortcuts?.refresh?.();
       return;
     }
-    if (!state.source) {
+    const key = loadedKey === null ? null : JSON.stringify(requestedView());
+    const needsView = state.source && loadedKey !== key;
+    if (!state.source || needsView) {
+      if (needsView && !state.loading && failedKey !== key) {
+        const el = doc.activeElement;
+        if (ui.content.contains?.(el)) pendingFocus = el?.dataset?.control || el?.dataset?.action;
+        void refresh();
+      }
       renderedPage = current;
       ui.content.innerHTML = renderLoadingPanel(current, state.loadError);
+      refreshViewDom();
       shortcuts?.refresh?.();
       return;
     }
     renderedPage = current;
-    replaceMarkup(ui.content, renderers[current](state.snapshot, state));
+    replaceMarkup(ui.content, renderers[current](state.snapshot, state, getSnapshotIndex()));
+    if (pendingFocus) {
+      const name = escapeAttr(pendingFocus);
+      pendingFocus = null;
+      ui.content.querySelector?.(`[data-control="${name}"],[data-action="${name}"]:not(:disabled)`)?.focus?.({preventScroll:true});
+    }
     if (savedScrollY !== null && typeof win?.scrollTo === "function" && win.scrollY !== savedScrollY) {
       win.scrollTo(0, savedScrollY);
     }
@@ -526,10 +584,19 @@ export function createFocusApp(deps = {}) {
     if (state.arcId !== "all" && !(state.snapshot.seasons ?? []).some(row => row.id === state.arcId)) state.arcId = "all";
   }
 
+  function savedIds(known, rows, local, remote) {
+    if (known) return new Set(known);
+    const ids = new Set();
+    for (const timer of [local,remote]) {
+      if (timer?.id && rows?.some(row => row.id === timer.id)) ids.add(timer.id);
+    }
+    return ids;
+  }
+
   function accept(payload) {
     const snapshotTz = payload.snapshot?.settings?.timeZone;
     const targetTz = payload.hasUserSettings === false && allowAutoDetectTz
-      ? (deps.browserTimeZone ?? detectBrowserTimeZone())
+      ? browserZone
       : snapshotTz;
     applyTimeZone(targetTz);
     if (payload.hasUserSettings === false && allowAutoDetectTz && payload.snapshot?.settings) {
@@ -556,8 +623,8 @@ export function createFocusApp(deps = {}) {
         localSparkIgnitedId: state.sparkIgnitedId,
         localUpdatedAt: state.draftUpdatedAt,
         remoteDraft: payload.remoteDraft,
-        savedSessionIds: new Set((payload.snapshot.sessions ?? []).map(s => s.id)),
-        savedBreakIds: new Set((payload.snapshot.breaks ?? []).map(b => b.id)),
+        savedSessionIds: savedIds(payload.savedSessionIds, payload.snapshot.sessions, state.timer.active, payload.remoteDraft?.timer?.active),
+        savedBreakIds: savedIds(payload.savedBreakIds, payload.snapshot.breaks, state.timer.rest, payload.remoteDraft?.timer?.rest),
         completedClaims: state.completedClaims,
         preferences: state.preferences,
         now: nowFn(),
@@ -635,6 +702,9 @@ export function createFocusApp(deps = {}) {
     if (activeRefresh) return activeRefresh;
     state.loading = true;
     const revision = state.revision;
+    const view = requestedView();
+    const key = JSON.stringify(view);
+    let redirected = false;
     activeRefresh = (async () => {
       try {
         if (dataClient.mode === "supabase" && !(await dataClient.hasSession())) {
@@ -643,13 +713,19 @@ export function createFocusApp(deps = {}) {
           state.loadError = "";
           return;
         }
-        const data = await dataClient.loadProgress();
-        if (revision !== state.revision) return;
+        const data = await dataClient.loadProgress(view, state.snapshot);
+        if (disposed || revision !== state.revision) return;
+        if (key !== JSON.stringify(requestedView())) { redirected = true; return; }
+        loadedKey = data.snapshot.viewMeta ? key : null;
+        failedKey = null;
         state.loadError = "";
         clearNotice();
         accept(data);
         if (state.pending.length) void syncPending();
       } catch (error) {
+        if (disposed || revision !== state.revision) return;
+        if (key !== JSON.stringify(requestedView())) { redirected = true; return; }
+        failedKey = key;
         if (dataClient.mode === "supabase" && error.status === 401) {
           state.authRequired = true;
           state.source = null;
@@ -662,10 +738,24 @@ export function createFocusApp(deps = {}) {
       } finally {
         state.loading = false;
         activeRefresh = null;
+        if (redirected && !disposed && !state.authRequired && loadedKey !== JSON.stringify(requestedView())) void refresh();
         render();
       }
     })();
     return activeRefresh;
+  }
+
+  // Keep dialog-specific data separate from the current page and timer reconciliation.
+  async function dialogHistory(view) {
+    if (!state.snapshot.viewMeta) return {data:state.snapshot, index:getSnapshotIndex()};
+    const revision = state.revision;
+    const key = JSON.stringify(requestedView());
+    const base = state.snapshot;
+    const {snapshot,scope} = await dataClient.loadProgress({...requestedView(), view, arcId:state.arcId});
+    if (disposed || state.snapshot !== base || revision !== state.revision || key !== JSON.stringify(requestedView()) || scope !== state.scope) {
+      throw new Error("Workspace changed. Reopen the dialog.");
+    }
+    return {data:snapshot,index:indexStudyData(snapshot)};
   }
 
   function setAuthMode(mode) {
@@ -739,6 +829,7 @@ export function createFocusApp(deps = {}) {
     state.revision += 1;
     latestPushSeq += 1;
     pendingPush = null;
+    loadedKey = failedKey = pendingFocus = null;
     flushOpenTick({keepalive: false, pushRemote: false});
     if (ui.dialog?.open) ui.dialog.close?.();
     await dataClient.signOut();
@@ -752,7 +843,7 @@ export function createFocusApp(deps = {}) {
     Object.assign(state, {
       source: null, scope: null, snapshot: emptyState(), authRequired: true, authMode: "signin",
       authEmail: "", authError: "", authNotice: "", userEmail: "",
-      today, calendarDay: today,
+      today, calendarDay: today, historyPage: 0, historyMonth: "", historyAnchor: null,
       loadError: "", storageWarning: "", subjectId: null, masterySubjectId: null,
       masteryFilter: "all", collapsedChapters: new Set(), filter: "all", arcId: "all", statsOffset: 0,
       timer: initialTimer(state.preferences.customWork, state.preferences.customRest),
@@ -764,8 +855,28 @@ export function createFocusApp(deps = {}) {
   }
 
   function change(command) {
+    const scope = state.scope;
     const next = latestChange.then(async () => {
-      const result = await dataClient.applyCommand(command, state.snapshot);
+      if (scope !== state.scope || state.authRequired) throw new Error("Account changed.");
+      const view = requestedView();
+      const base = state.snapshot;
+      const result = await dataClient.applyCommand(command, base, view);
+      if (disposed || scope !== state.scope || state.authRequired || result.scope !== scope) throw new Error("Account changed.");
+      if (dataClient.mode === "supabase" && state.snapshot !== base && (base.viewMeta || state.snapshot.viewMeta)) {
+        // A concurrent navigation or refresh installed another view while this save was in flight.
+        // Acknowledge the write, keep the visible view, then revalidate it against the new revision.
+        state.revision++;
+        loadedKey = "";
+        failedKey = null;
+        return result.result;
+      }
+      if (dataClient.mode === "http") {
+        loadedKey = result.snapshot.viewMeta ? JSON.stringify(view) : null;
+      } else if (result.snapshot.viewMeta && /^(session-|break-|goal-|task-(save|delete|reschedule)|practice-|season-)/.test(command.action)) {
+        // Preserve the write acknowledgement even if refreshing derived rows later fails.
+        loadedKey = "";
+        failedKey = null;
+      }
       state.revision += 1;
       accept(result);
       return result.result;
@@ -949,10 +1060,20 @@ export function createFocusApp(deps = {}) {
       state.today = day;
       render();
     }
-    if (page() === "calendar") patchCalendarNowLine(ui.content, state.today, now);
+    const hidden = doc.visibilityState === "hidden";
+    const currentPage = page();
+    if (!hidden && currentPage === "calendar") {
+      const bucket = Math.floor(now / 15000);
+      if (bucket !== lastNowBucket) {
+        lastNowBucket = bucket;
+        patchCalendarNowLine(ui.content, state.today, now, viewDom.nowLine ?? undefined);
+      }
+    }
     const active = Boolean(state.timer.active || state.timer.rest);
     if (!active) {
-      if (page() === "timer") patchRecoverySlot(ui.content, state.snapshot, state, now, getSnapshotIndex());
+      if (!hidden && currentPage === "timer") {
+        patchRecoverySlot(ui.content, state.snapshot, state, now, getSnapshotIndex(), viewDom.recoverySlot ?? undefined);
+      }
       updateTabTitle();
       return;
     }
@@ -972,13 +1093,36 @@ export function createFocusApp(deps = {}) {
         nextCheckpointAt = now + nextCheckpointDelayMs(rng);
       }
     }
-    updateClockElements(doc, ui.content, {reading, active: true});
-    if (page() === "timer") patchRecoverySlot(ui.content, state.snapshot, state, now, getSnapshotIndex());
-    updateTabTitle(reading);
+    const secondChanged = reading.seconds !== lastTickSecond;
+    const progressChanged = reading.progress !== lastTickProgress;
+    if (!hidden && (secondChanged || progressChanged)) {
+      updateClockElements(doc, ui.content, {
+        reading,
+        active: true,
+        clockEls: viewDom.clockEls.length ? viewDom.clockEls : null,
+        orbitEls: viewDom.orbitEls.length ? viewDom.orbitEls : null,
+      });
+      lastTickSecond = reading.seconds;
+      lastTickProgress = reading.progress;
+    }
+    if (!hidden && secondChanged && currentPage === "timer") {
+      patchRecoverySlot(ui.content, state.snapshot, state, now, getSnapshotIndex(), viewDom.recoverySlot ?? undefined);
+    }
+    if (secondChanged) {
+      updateTabTitle(reading);
+      if (hidden) lastTickSecond = reading.seconds;
+    }
+  }
+
+  function renderMastery() {
+    const slot = ui.content.querySelector?.("[data-mastery-slot]");
+    if (!slot || page() !== "progress") return render();
+    replaceMarkup(slot, renderMasteryMapPanel(state.snapshot, state, getSnapshotIndex()));
   }
 
   handlers = createAppHandlers({
-    doc, win, loc, hist, ui, state, randomId, page, render, refresh, request,
+    renderMastery, dialogHistory,
+    doc, win, loc, hist, ui, state, randomId, page, render, refresh, request, getSnapshotIndex,
     issueConfirmation: (action, id) => dataClient.issueConfirmation(action, id, state.snapshot),
     verifyOwner: () => dataClient.verifyOwner?.(),
     signIn, signUp, requestPasswordReset, updatePassword, setAuthMode, signOut,
@@ -1007,7 +1151,7 @@ export function createFocusApp(deps = {}) {
     try {
       await handlers.formActions[form.dataset.form](form, Object.fromEntries(new FormData(form)));
       if (ui.dialog?.open) ui.dialog.close?.();
-      render();
+      if (!AUTH_SELF_RENDERING_FORMS.has(form.dataset.form)) render();
     } catch (error) {
       const errEl = form.querySelector?.(".form-error");
       if (errEl) errEl.textContent = error.message;
@@ -1016,6 +1160,7 @@ export function createFocusApp(deps = {}) {
 
   const onChange = event => { const c = event.target?.dataset?.control; if (c && Object.hasOwn(handlers.controlHandlers, c)) handlers.controlHandlers[c](event.target); };
   const onDialogClose = () => {
+    handlers.releaseDialog();
     if (!revertThemePreview()) return;
     render();
   };
@@ -1026,6 +1171,9 @@ export function createFocusApp(deps = {}) {
     } else if (doc.visibilityState === "visible") {
       const awayMs = lastHiddenAt !== null ? nowFn() - lastHiddenAt : 0;
       lastHiddenAt = null;
+      lastTickSecond = null;
+      lastTickProgress = null;
+      lastNowBucket = null;
       tick();
       if (dataClient.mode === "supabase" && isWorkspaceReady()) {
         if (awayMs >= 60000) void refresh();
@@ -1066,6 +1214,10 @@ export function createFocusApp(deps = {}) {
     if (changingPage) win.scrollTo?.(0, 0);
   };
   const onStorage = event => {
+    if (state.scope && event.key === `focus:heartbeat:${state.scope}`) {
+      state.lastTickAt = heartbeatTime(state.scope, state, storage, nowFn());
+      return;
+    }
     if (state.scope && event.key === `focus:timer:${state.scope}`) { restoreDraft(); reopenIdleDialogIfPending(); render(); }
   };
 

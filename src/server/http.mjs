@@ -20,12 +20,36 @@ export function buildContentPolicy(connectOrigin = "") {
   }
 }
 
-export function send(response, status, type, body, policy = contentPolicy) {
-  response.writeHead(status, {
-    "Content-Type": type, "Content-Security-Policy": policy, "Cache-Control": "no-store",
-    "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
-  });
+export function send(response, status, type, body, policy = contentPolicy, extraHeaders = null) {
+  const headers = {
+    ...(type ? {"Content-Type": type} : {}),
+    "Content-Security-Policy": policy,
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    ...(extraHeaders ?? {}),
+  };
+  response.writeHead(status, headers);
   response.end(body);
+}
+
+export function negotiateEncoding(acceptEncoding = "") {
+  const header = String(acceptEncoding ?? "");
+  if (!header) return null;
+  if (/\bbr\b(?![^,]*;q=0(?:\.0+)?\b)/i.test(header)) return "br";
+  if (/\bgzip\b(?![^,]*;q=0(?:\.0+)?\b)/i.test(header)) return "gzip";
+  return null;
+}
+
+export function etagMatches(ifNoneMatch, etag) {
+  if (!ifNoneMatch || !etag) return false;
+  const raw = String(ifNoneMatch).trim();
+  if (raw === "*") return true;
+  for (const part of raw.split(",")) {
+    const token = part.trim().replace(/^W\//, "");
+    if (token === etag) return true;
+  }
+  return false;
 }
 
 export const json = (response, status, body) => send(response, status, "application/json; charset=utf-8", JSON.stringify(body));

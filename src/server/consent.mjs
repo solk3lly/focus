@@ -14,7 +14,7 @@ export function createConsent(store) {
   return {
     async issue(command) {
       if (!consentActions.includes(command.action)) throw new InputError("Invalid confirmation action.");
-      const {snapshot} = await store.read();
+      const {snapshot} = await (store.readSnapshot ? store.readSnapshot() : store.read());
       const subject = findSubject(snapshot, command.id);
       if (!subject) throw new InputError("Subject not found.", 404);
       const token = randomUUID();
