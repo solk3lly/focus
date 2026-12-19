@@ -51,6 +51,11 @@ fn apply_verified(path: &Path, update: &Update, bytes: &[u8]) -> bool {
     replace(path, bytes).is_ok()
 }
 
+pub fn valid_replacement(path: &Path, update: &Update) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o100 != 0)
+        && fs::read(path).is_ok_and(|bytes| compatible(&bytes) && update.verify(&bytes).is_ok())
+}
+
 fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let dir = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
     let folder = File::open(dir)?;
@@ -102,6 +107,9 @@ pub fn rehearse_update(dir: &Path, update: &Update, bytes: &[u8]) {
     assert!(fs::read(&path).unwrap() == before);
     assert!(apply_verified(&path, update, bytes));
     assert!(fs::read(&path).unwrap() == bytes);
+    assert!(valid_replacement(&path, update));
+    fs::write(&path, &bytes[..bytes.len() - 1]).unwrap();
+    assert!(!valid_replacement(&path, update));
     assert_ne!(fs::metadata(&path).unwrap().permissions().mode() & 0o100, 0);
     let backup = trial.join(format!(".{NAME}-{}.previous", env!("CARGO_PKG_VERSION")));
     assert!(fs::read(backup).unwrap() == before);

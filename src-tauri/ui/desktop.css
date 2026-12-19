@@ -18,8 +18,22 @@ focus-desktop-settings button, .desktop-news button {
   cursor:pointer;
 }
 focus-desktop-settings button:disabled {opacity:.6;cursor:default}
-focus-desktop-settings button[hidden] {display:none}
+focus-desktop-settings [hidden] {display:none}
 focus-desktop-settings button:enabled:hover {background:var(--accent-tint)}
+focus-desktop-settings button.desktop-primary {
+  color: var(--accent-ink);
+  background: var(--accent);
+  border-color: transparent;
+}
+focus-desktop-settings button.desktop-primary:enabled:hover {
+  background: color-mix(in srgb, var(--accent) 90%, var(--ink));
+}
+focus-desktop-settings section {
+  padding: 12px;
+  border-radius: var(--r-control);
+  background: var(--accent-tint);
+}
+focus-desktop-settings section p {margin:0 0 10px; font-size:14px}
 dialog.desktop-news {
   width: min(440px, 90vw);
   max-height: 90dvh;

@@ -5,7 +5,13 @@ import {projectHome, FOCUS_HOME} from "./core/project-routes.mjs";
 import {registerSettings, whatsNew} from "./settings.mjs";
 
 const {invoke} = window.__TAURI__.core;
-window.fetch = desktopFetch(invoke, window.fetch.bind(window), location, () => window.focusSessionId);
+let writes = 0;
+window.fetch = desktopFetch(async (command, args) => {
+  if (args.request.method === "GET") return invoke(command, args);
+  writes++;
+  try { return await invoke(command, args); }
+  finally { writes--; }
+}, window.fetch.bind(window), location, () => window.focusSessionId);
 
 async function boot() {
   const url = new URL(location.href);
@@ -38,7 +44,11 @@ async function boot() {
     event.preventDefault();
     invoke("open_resource", {url:link.href}).catch(() => window.alert("Unable to open resource."));
   });
-  registerSettings(invoke);
+  const {clientStateSaved} = await import("/core/client-state.mjs");
+  registerSettings(invoke, async () => {
+    if (!await clientStateSaved() || writes) return "saving";
+    return window.focusDesktop.restartBlock?.();
+  });
   await import("/views/project-switcher.mjs");
   const home = projectHome(url);
   if (home && home !== url.pathname) {

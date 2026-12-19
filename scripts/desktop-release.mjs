@@ -87,7 +87,7 @@ if (action==="stage") {
   }
   const data={
     version,
-    notes:"Focus Desktop "+version+" for Linux x86-64. Quit Focus from the tray and reopen it after installing.",
+    notes:"Focus Desktop "+version+" for Linux x86-64. After installing, choose Restart now in Settings. On versions before 0.1.3, choose Quit Focus from the tray and reopen Focus Desktop.",
     platforms:{[target]:{
       url:"https://github.com/solk3lly/focus/releases/download/v"+version+"/"+name, signature
     }}

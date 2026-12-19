@@ -1,5 +1,9 @@
 const t = (id, en) => document.documentElement.lang.startsWith("id") ? id : en;
 export const releaseNotes = {
+  "0.1.3": () => [
+    t("Mulai ulang aplikasi dari Pengaturan di Focus atau Odd Subject. Setelah memasang pembaruan, pilih Mulai ulang sekarang.", "Restart the app from Settings in Focus or Odd Subject. After installing an update, choose Restart now."),
+    t("Selesaikan sesi belajar sebelum memulai ulang. Anda perlu masuk kembali setelahnya.", "Finish your study session before restarting. You’ll need to sign in again.")
+  ],
   "0.1.2": () => [
     t("GitHub Actions kini membuat, menandatangani, dan menerbitkan pembaruan Focus dan Odd Subject.", "GitHub Actions now builds, signs and publishes updates for Focus and Odd Subject."),
     t("Focus memeriksa pembaruan saat dibuka. Anda juga bisa memeriksanya di Pengaturan.", "Focus checks for updates at startup. You can also check in Settings.")
@@ -50,7 +54,8 @@ function statusText({phase,bytes,next,installable}) {
     downloading:t("Mengunduh… ", "Downloading… ") + (bytes/1048576).toFixed(1) + " MB",
     ready:t("Tanda tangan terverifikasi untuk ", "Signature verified for ") + next + (installable ? "" : t(". Jalankan Focus yang terpasang untuk memperbarui.", ". Open your installed copy of Focus to update.")),
     installing:t("Memasang…","Installing…"),
-    installed:t("Keluar melalui tray dan buka kembali Focus.", "Quit from the tray and reopen Focus."),
+    installed:t(`Versi ${next} sudah terpasang. Mulai ulang untuk menggunakannya.`, `Version ${next} is installed. Restart to use it.`),
+    restarting:t("Memulai ulang…", "Restarting…"),
     incompatible:t("Rilis ini tidak mendukung instalasi Linux Anda.", "This release is incompatible with your Linux installation."),
     missing:t("Belum ada rilis publik. Coba lagi nanti.", "No public release is available yet. Try again later."),
     failed:t("Pemasangan gagal. Versi lama tetap tersedia.", "Installation failed. Your previous version is still available."),
@@ -58,23 +63,63 @@ function statusText({phase,bytes,next,installable}) {
   })[phase] || "";
 }
 
-export function registerSettings(invoke) {
+function restartMessage(reason) {
+  return ({
+    timer:t("Selesaikan sesi atau jeda di Focus sebelum memulai ulang.", "Finish your session or break in Focus before restarting."),
+    saving:t("Masih ada perubahan yang belum tersimpan. Periksa penyimpanan lalu coba lagi.", "Some changes are still unsaved. Check that they’re saved and try again."),
+    busy:t("Tunggu hingga pembaruan selesai.", "Wait for the update to finish."),
+    changed:t("Berkas pembaruan gagal diverifikasi ulang. Aplikasi tetap terbuka.", "The installed update failed verification. The app will stay open.")
+  })[reason] || t("Aplikasi gagal dimulai ulang. Coba lagi.", "Could not restart the app. Try again.");
+}
+
+export function registerSettings(invoke, restartBlock = () => null) {
   customElements.define("focus-desktop-settings", class extends HTMLElement {
     connectedCallback() {
-      this.innerHTML = '<strong></strong><div><button type="button"></button><button type="button"></button><button type="button" hidden></button></div><output role="status"></output><div><button type="button"></button></div><small></small>';
-      const [check,news,install,keys] = this.querySelectorAll("button");
+      this.innerHTML = `
+        <strong></strong>
+        <div>
+          <button type="button"></button><button type="button"></button>
+          <button type="button" hidden class="desktop-primary"></button>
+          <button type="button" hidden></button>
+        </div>
+        <output role="status"></output>
+        <section hidden>
+          <p role="status"></p>
+          <div><button type="button"></button><button type="button" class="desktop-primary"></button></div>
+        </section>
+        <div><button type="button"></button></div><small></small>`;
+      const [check,news,install,restart,cancel,confirm,keys] = this.querySelectorAll("button");
       const output = this.querySelector("output");
+      const prompt = this.querySelector("section");
+      let pending = false, error = "", generation = 0;
       check.textContent = t("Periksa pembaruan","Check for Updates");
       news.textContent = t("Yang baru","What's New");
       install.textContent = t("Pasang pembaruan","Install update");
+      cancel.textContent = t("Batal","Cancel");
+      confirm.textContent = t("Mulai ulang","Restart");
+      this.querySelector("p").textContent = t(
+        "Simpan perubahan sebelum melanjutkan. Focus dan Odd Subject akan ditutup dan Anda perlu masuk kembali.",
+        "Save your changes first. Focus and Odd Subject will close and you’ll need to sign in again."
+      );
       const refresh = async () => {
         clearTimeout(this.timeout);
         if (!this.isConnected) return;
+        const current = ++generation;
         const [state, shortcuts] = await Promise.all([invoke("update_status"),invoke("shortcut_status")]);
+        if (!this.isConnected || generation !== current) return;
         this.querySelector("strong").textContent = "Focus Desktop · " + state.version;
-        check.disabled = ["checking","downloading","installing","installed","ready"].includes(state.phase);
+        const installed = state.phase === "installed";
+        const busy = ["checking","downloading","installing","ready","restarting"].includes(state.phase);
+        check.disabled = busy || installed || !prompt.hidden;
         install.hidden = state.phase !== "ready" || !state.installable;
-        output.textContent = statusText(state);
+        restart.hidden = busy || (!installed && !state.installable);
+        restart.disabled = pending || !prompt.hidden;
+        restart.textContent = installed ? t("Mulai ulang sekarang","Restart now") : t("Mulai ulang aplikasi","Restart app");
+        restart.classList.toggle("desktop-primary", installed);
+        if (restart.hidden) prompt.hidden = true;
+        const hint = state.timerActive && installed ? " " + restartMessage("timer") : "";
+        const message = error || statusText(state) + hint;
+        if (output.textContent !== message) output.textContent = message;
         const enabled = shortcuts && shortcuts !== "unavailable";
         keys.disabled = ["pending","stopping"].includes(shortcuts);
         keys.textContent = enabled ? t("Nonaktifkan pintasan global","Disable global shortcuts") : t("Aktifkan pintasan global","Enable global shortcuts");
@@ -87,13 +132,48 @@ export function registerSettings(invoke) {
         if (this.isConnected) this.timeout = setTimeout(refresh, 1200);
       };
       const run = async (command,args) => {
+        error = "";
         try { await invoke(command,args); }
-        catch { output.textContent = t("Operasi gagal.", "Action failed."); }
+        catch { error = t("Operasi gagal.", "Action failed."); }
         await refresh();
       };
       check.onclick = () => run("check_updates");
       news.onclick = () => whatsNew(invoke);
-      install.onclick = () => run("install_update");
+      install.onclick = async () => {
+        install.disabled = true;
+        try { await run("install_update"); }
+        finally { install.disabled = false; }
+        if (!restart.hidden && check.disabled) restart.focus();
+      };
+      restart.onclick = () => {
+        error = "";
+        prompt.hidden = false;
+        check.disabled = restart.disabled = true;
+        cancel.focus();
+      };
+      cancel.onclick = () => {
+        prompt.hidden = true;
+        restart.disabled = false;
+        restart.focus();
+        void refresh();
+      };
+      confirm.onclick = async () => {
+        if (pending || prompt.hidden) return;
+        pending = confirm.disabled = cancel.disabled = true;
+        try {
+          const reason = await restartBlock();
+          if (reason) throw reason;
+          if (!this.isConnected) return;
+          await invoke("restart_desktop");
+          error = statusText({phase:"restarting"});
+        } catch (reason) {
+          pending = confirm.disabled = cancel.disabled = false;
+          error = restartMessage(reason);
+        }
+        prompt.hidden = true;
+        await refresh();
+        if (!pending) restart.focus();
+      };
       void refresh();
     }
     disconnectedCallback() {clearTimeout(this.timeout);}

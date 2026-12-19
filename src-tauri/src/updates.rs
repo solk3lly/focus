@@ -1,4 +1,4 @@
-use crate::native_update;
+use crate::{native_update, timer::Timer};
 use serde_json::{json, Value};
 use std::{sync::Mutex, time::Duration};
 use tauri::{AppHandle, Manager, State};
@@ -11,6 +11,7 @@ const ENDPOINT: &str = "https://github.com/solk3lly/focus/releases/latest/downlo
 pub struct Updates {
     phase: &'static str,
     ready: Option<(Update, Vec<u8>)>,
+    installed: Option<Update>,
     progress: u64,
 }
 type Store = Mutex<Updates>;
@@ -31,10 +32,11 @@ fn trusted(url: &Url) -> bool {
         && url.path().starts_with("/solk3lly/focus/releases/download/")
 }
 #[tauri::command]
-pub fn update_status(updates: State<Store>) -> Value {
+pub fn update_status(updates: State<Store>, timer: State<Mutex<Timer>>) -> Value {
     let state = updates.lock().unwrap();
     json!({"phase":state.phase,"bytes":state.progress,"version":env!("CARGO_PKG_VERSION"),
-        "next":state.ready.as_ref().map(|(update,_)|&update.version),
+        "next":state.installed.as_ref().or_else(||state.ready.as_ref().map(|(u,_)|u)).map(|u|&u.version),
+        "timerActive":timer.lock().unwrap().has_session(),
         "installable":installable()})
 }
 #[tauri::command]
@@ -43,7 +45,7 @@ pub fn check_updates(app: AppHandle) {
     let mut state = shared.lock().unwrap();
     if matches!(
         state.phase,
-        "checking" | "downloading" | "installing" | "ready" | "installed"
+        "checking" | "downloading" | "installing" | "ready" | "installed" | "restarting"
     ) {
         return;
     }
@@ -136,19 +138,87 @@ pub async fn install_update(app: AppHandle) -> Result<(), String> {
         ready
     };
     let result = tauri::async_runtime::spawn_blocking(move || {
-        if appimage() {
+        let applied = if appimage() {
             update.install(bytes).is_ok()
         } else {
             native_update::apply(&update, &bytes)
-        }
+        };
+        applied.then_some(update)
     })
     .await
-    .unwrap_or(false);
-    app.state::<Store>().lock().unwrap().phase = if result { "installed" } else { "failed" };
-    if result {
+    .unwrap_or(None);
+    let store = app.state::<Store>();
+    let mut state = store.lock().unwrap();
+    if let Some(update) = result {
+        state.installed = Some(update);
+        state.phase = "installed";
         Ok(())
     } else {
+        state.phase = "failed";
         Err("failed".into())
+    }
+}
+
+fn restart_allowed(phase: &str, timer_active: bool) -> Result<(), &'static str> {
+    if timer_active {
+        return Err("timer");
+    }
+    if matches!(
+        phase,
+        "checking" | "downloading" | "ready" | "installing" | "restarting"
+    ) {
+        return Err("busy");
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn restart_desktop(app: AppHandle) -> Result<(), &'static str> {
+    // After atomic replacement /proc/self/exe still points at the old inode.
+    // Tauri restarts from the original launch path cached before main().
+    let path = tauri::process::current_binary(&app.env()).map_err(|_| "unavailable")?;
+    let store = app.state::<Store>();
+    let timer = app.state::<Mutex<Timer>>();
+    let installed = {
+        let state = store.lock().unwrap();
+        restart_allowed(state.phase, timer.lock().unwrap().has_session())?;
+        state.installed.clone()
+    };
+    if let Some(update) = installed {
+        if app.env().appimage.is_none()
+            && !tauri::async_runtime::spawn_blocking(move || {
+                native_update::valid_replacement(&path, &update)
+            })
+            .await
+            .unwrap_or(false)
+        {
+            return Err("changed");
+        }
+    } else if !installable() {
+        return Err("unavailable");
+    }
+    let mut state = store.lock().unwrap();
+    restart_allowed(state.phase, timer.lock().unwrap().has_session())?;
+    state.phase = "restarting";
+    drop(state);
+    app.request_restart();
+    Ok(())
+}
+
+#[test]
+fn restart_waits_for_installation_and_timer() {
+    for phase in [
+        "checking",
+        "downloading",
+        "ready",
+        "installing",
+        "restarting",
+    ] {
+        assert_eq!(restart_allowed(phase, false), Err("busy"));
+    }
+    for phase in ["installed", "current", "offline"] {
+        assert_eq!(restart_allowed(phase, true), Err("timer"));
+        assert!(restart_allowed(phase, false).is_ok());
     }
 }
 

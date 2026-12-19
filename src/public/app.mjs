@@ -1313,6 +1313,11 @@ export function createFocusApp(deps = {}) {
     finishTimer, discardTimer, discardTimerDraft, startRest, endRest,
     signIn, signUp, setAuthMode, signOut,
     shouldWarnOnClose, pushActiveTimer,
+    restartBlock() {
+      if (state.timer.active || state.timer.rest) return "timer";
+      if (shouldWarnOnClose() || state.syncing || activeTimerDirty) return "saving";
+      return null;
+    },
     timerFavicon, appearance, shortcuts, actions: handlers.actions,
     formActions: handlers.formActions, controlHandlers: handlers.controlHandlers, dispose,
   };
@@ -1325,6 +1330,7 @@ if (typeof document !== "undefined" && document.querySelector?.("#content")) {
     const app = createFocusApp();
     if (globalThis.focusDesktop) {
       globalThis.focusDesktop.tick = app.tick;
+      globalThis.focusDesktop.restartBlock = app.restartBlock;
       globalThis.focusDesktop.toggle = () => {
         if (!document.querySelector("dialog[open]")) app.startOrToggleSubject();
       };

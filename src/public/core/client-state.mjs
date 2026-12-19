@@ -74,6 +74,11 @@ let queuedPatch = null;
 let flushTimer = null;
 let activeFlush = Promise.resolve(true);
 
+export async function clientStateSaved() {
+  const saving = activeFlush;
+  return await saving && saving === activeFlush && !queuedPatch;
+}
+
 function sessionHeader(explicit) {
   const sid = explicit || globalThis.focusSession?.sessionId || globalThis.focusSessionId || "";
   return sid ? {"X-Focus-Session": sid} : {};

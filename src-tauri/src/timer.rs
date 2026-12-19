@@ -19,6 +19,10 @@ pub struct Timer {
     indonesian: bool,
 }
 impl Timer {
+    pub fn has_session(&self) -> bool {
+        self.active.is_some()
+    }
+
     // Both the native deadline and the webview's successful completion can arrive first.
     fn finish(&mut self, id: String) -> bool {
         if self.notified.as_ref() == Some(&id) {
@@ -113,7 +117,9 @@ fn deadline_and_completion_notify_once() {
         ..Default::default()
     };
     assert!(!timer.poll(29));
+    assert!(timer.has_session());
     assert!(timer.poll(30));
+    assert!(!timer.has_session());
     assert!(!timer.poll(31));
     assert!(!timer.finish("first".into()));
     timer.active = Some(Alarm {
@@ -121,5 +127,6 @@ fn deadline_and_completion_notify_once() {
         at: None,
     });
     assert!(!timer.poll(1000));
+    assert!(timer.has_session());
     assert!(timer.finish("second".into()));
 }

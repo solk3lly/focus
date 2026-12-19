@@ -129,6 +129,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             updates::check_updates,
             updates::update_status,
             updates::install_update,
+            updates::restart_desktop,
             shortcuts::shortcuts_enable,
             shortcuts::shortcut_status
         ])
