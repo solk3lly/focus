@@ -1,6 +1,9 @@
 from pathlib import Path
+import os
 import runpy
+import tempfile
 import unittest
+from unittest.mock import patch
 
 release = runpy.run_path(str(Path(__file__).parents[1] / "scripts/github-release.py"))
 version = release["version"]
@@ -8,6 +11,25 @@ check = release["check_assets"]
 
 
 class DesktopRelease(unittest.TestCase):
+    def test_plan_uses_only_desktop_and_does_not_republish(self):
+        main = release["main"]
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp) / "plan"
+            with patch.dict(os.environ, GITHUB_REPOSITORY="solk3lly/focus",
+                            GITHUB_REF="refs/heads/desktop", GITHUB_OUTPUT=str(output)), \
+                    patch.object(Path, "read_text", return_value='[package]\nversion = "0.1.2"'):
+                for previous, expected in [((0, 1, 1), "true"), ((0, 1, 2), "false")]:
+                    with patch.dict(main.__globals__, latest=lambda: previous):
+                        main("plan")
+                        with output.open() as log:
+                            self.assertEqual(log.read().splitlines()[-1], "new=" + expected)
+                with patch.dict(main.__globals__, latest=lambda: (0, 1, 3)):
+                    with self.assertRaisesRegex(ValueError, "downgrade"):
+                        main("plan")
+                with patch.dict(os.environ, GITHUB_REF="refs/heads/main"):
+                    with self.assertRaisesRegex(ValueError, "channel"):
+                        main("plan")
+
     def test_stable_versions_only(self):
         self.assertGreater(version("1.10.0"), version("1.9.99"))
         for value in ("1.2", "01.0.0", "v1.0.0", "1.2.3-rc.1", "1.0.0\n"):
