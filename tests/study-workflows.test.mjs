@@ -160,3 +160,99 @@ test("pending feedback offers retry only after the save attempt settles",async()
   assert.doesNotMatch(saving,/Retry sync|Session saved/);
   assert.match(sessionFeedback({pending,syncing:false}),/Retry sync/);
 });
+
+test("account-mode savePreferences patches only the updated keys",async()=>{
+  const {savePreferences,defaultPreferences}=await import("../src/public/core/preferences.mjs");
+  const {resetClientState}=await import("../src/public/core/client-state.mjs");
+  const sent=[];
+  globalThis.focusSession={sessionId:"sid",user:{id:"u1"}};
+  globalThis.fetch=async(_,options)=>{
+    const patch=JSON.parse(options.body).p_patch;
+    sent.push(patch);
+    return new Response(JSON.stringify({...patch,appearance:"dark"}),{status:200,headers:{"Content-Type":"application/json"}});
+  };
+  try {
+    resetClientState({appearance:"dark",accent:"cobalt",pace_echo:true,warn_on_close:false,custom_work:45,custom_rest:10});
+    assert.equal(await savePreferences({paceEcho:false},{storage:null}),true);
+    await new Promise(resolve=>setTimeout(resolve,150));
+    assert.deepEqual(sent,[{pace_echo:false}]);
+  } finally {
+    resetClientState(null);
+    delete globalThis.focusSession;
+    delete globalThis.fetch;
+  }
+});
+
+test("settings dialog groups every setting accurately and updates display drafts in place",async()=>{
+  const {themeForm}=await import("../src/public/views/views.mjs");
+  const {defaultPreferences}=await import("../src/public/core/preferences.mjs");
+  const {createAppHandlers}=await import("../src/public/views/app-handlers.mjs");
+  const prefs=defaultPreferences();
+  const webMarkup=themeForm(prefs,{accountMode:true,email:"user@example.com",locale:"en-GB",desktop:false,autoBreak:true,shortcutsEnabled:true,settings:{dailyGoalMinutes:180,streakMinMinutes:30}});
+  for (const legend of ["Appearance &amp; language","Study goals &amp; timer","Stats &amp; display","Controls &amp; safeguards","Data &amp; backup","Account"]) {
+    assert.match(webMarkup,new RegExp(`<legend>${legend}</legend>`));
+  }
+  assert.match(webMarkup,/Warn before closing tab while timer is running/);
+  assert.doesNotMatch(webMarkup,/<focus-preferences|<focus-desktop-settings/);
+  assert.match(webMarkup,/user@example\.com/);
+  assert.match(webMarkup,/180 min goal, 30 min streak/);
+  const desktopMarkup=themeForm(prefs,{accountMode:true,email:"user@example.com",desktop:true});
+  assert.match(desktopMarkup,/<legend>Notifications<\/legend>[\s\S]*section="notifications"/);
+  assert.match(desktopMarkup,/<legend>Desktop app &amp; updates<\/legend>[\s\S]*section="startup"[\s\S]*<focus-desktop-settings>/);
+  assert.match(desktopMarkup,/Warn before reloading or leaving Focus while timer is running/);
+
+  // Verify moveCard and theme-reset patch the existing form in place rather than recreating mounted desktop elements.
+  let dialogCalls=0;
+  const orderList={innerHTML:""};
+  const warnBox={checked:false}, paceBox={checked:true};
+  const form={
+    querySelector(sel){
+      if (sel==='[data-theme-order]') return orderList;
+      if (sel==='[data-control="warn-on-close"]') return warnBox;
+      if (sel==='[data-control="pace-echo-draft"]') return paceBox;
+      return null;
+    },
+    querySelectorAll(){ return []; },
+  };
+  const state={preferences:{...prefs,warnOnClose:true,paceEcho:false},themeDraft:{...prefs,order:[...prefs.order],warnOnClose:true,paceEcho:false},snapshot:{settings:null}};
+  const handlers=createAppHandlers({
+    doc:{activeElement:null,createElement:()=>({})},win:{},loc:{href:"http://localhost/focus/#timer"},hist:{},
+    ui:{body:{querySelector:sel=>sel==='form[data-form="theme"]'?form:null},dialog:{open:true,close(){}},content:{querySelector:()=>null}},
+    state,randomId:()=>"id",page:()=>"timer",render(){},refresh(){},request(){},storage:null,
+    savePref(){},notify(){},showDialog(){dialogCalls++;},revertThemePreview(){},
+    appearance:{preview(){}},shortcuts:{enabled:()=>true},
+  });
+  handlers.actions["card-down"]({dataset:{id:"duration"}});
+  assert.equal(dialogCalls,0);
+  assert.equal(state.themeDraft.order[0],"sessions");
+  assert.equal(state.themeDraft.order[1],"duration");
+  assert.match(orderList.innerHTML,/Focus sessions[\s\S]*Study time/);
+  handlers.actions["theme-reset"]();
+  assert.equal(dialogCalls,0);
+  assert.equal(warnBox.checked,false);
+  assert.equal(paceBox.checked,true);
+});
+
+test("installShortcuts reacts to client state changes and syncs settings toggle",async()=>{
+  const {installShortcuts}=await import("../src/public/core/shortcuts.mjs");
+  const {resetClientState}=await import("../src/public/core/client-state.mjs");
+  const settingsToggle={checked:true};
+  const doc={
+    documentElement:{dataset:{}},
+    querySelector:sel=>sel==='[data-control="shortcuts-enabled-settings"]'?settingsToggle:null,
+    querySelectorAll:()=>[],
+    addEventListener(){},removeEventListener(){},
+  };
+  const box={checked:true,addEventListener(){},removeEventListener(){}};
+  const handle=installShortcuts({document:doc,storage:null,checkbox:box});
+  try {
+    resetClientState({shortcuts_enabled:false});
+    assert.equal(handle.enabled(),false);
+    assert.equal(box.checked,false);
+    assert.equal(settingsToggle.checked,false);
+    assert.equal(doc.documentElement.dataset.shortcuts,"disabled");
+  } finally {
+    handle.dispose();
+    resetClientState(null);
+  }
+});

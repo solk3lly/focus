@@ -3,7 +3,15 @@
 
 const VALID_APPEARANCES = new Set(["auto", "light", "dark"]);
 const VALID_ACCENTS = new Set(["spruce", "cobalt", "ochre"]);
-const VALID_LOCALES = new Set(["id-ID", "en-GB", "en-US", "es-ES", "fr-FR", "ru-RU"]);
+export const LOCALE_OPTIONS = Object.freeze([
+  ["id-ID", "Bahasa Indonesia"],
+  ["en-GB", "English (UK)"],
+  ["en-US", "English (US)"],
+  ["es-ES", "Español"],
+  ["fr-FR", "Français"],
+  ["ru-RU", "Русский"],
+]);
+const VALID_LOCALES = new Set(LOCALE_OPTIONS.map(([code]) => code));
 const VALID_PRESETS = new Set(["stopwatch", "spark5", "focus25", "focus50", "custom"]);
 const DEFAULT_CARD_ORDER = Object.freeze(["duration", "sessions", "days", "streak", "avgDay", "progress"]);
 

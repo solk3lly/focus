@@ -110,6 +110,16 @@ input::placeholder { color:var(--text-subtle); }
 .odd-recovery-dialog form, .odd-recovery-dialog label, .field { display:grid; gap:8px; }
 .odd-recovery-dialog form { gap:16px; }
 .odd-recovery-dialog ul { margin:0; }
+.odd-settings-dialog { width:min(560px,calc(100% - 24px)); max-height:88dvh; overflow:auto; border:1px solid var(--line); }
+.odd-settings-header { display:flex; align-items:center; justify-content:space-between; gap:12px; padding-bottom:8px; border-bottom:1px solid var(--line); }
+.odd-settings-header h2 { margin:0; }
+.odd-settings-section {
+  display:grid; gap:12px; margin:0; padding:12px 14px 14px;
+  border:1px solid var(--line); border-radius:var(--r-control);
+  background:var(--surface-raised); min-width:0;
+}
+.odd-settings-section > legend { padding-inline:6px; font-size:.78rem; font-weight:650; letter-spacing:.02em; text-transform:uppercase; color:var(--text-subtle); }
+.odd-settings-section .dialog-actions { display:flex; flex-wrap:wrap; gap:8px; }
 .button-row { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
 @media(min-width:960px) and (max-width:1180px) {
   .odd-header { grid-template-columns:auto 1fr auto; column-gap:12px; padding-inline:var(--gutter); }

@@ -1,5 +1,10 @@
 const t = (id, en) => document.documentElement.lang.startsWith("id") ? id : en;
 export const releaseNotes = {
+  "0.1.5": () => [
+    t("Semua pengaturan kini dikelompokkan dengan rapi di Focus dan Odd Subject.", "All settings are now clearly categorized across Focus and Odd Subject."),
+    t("Focus menambahkan pengaturan bahasa, jeda otomatis, pintasan papan ketik, warna aksen di Odd Subject, serta bagian Data dan Akun yang terpisah.", "Focus now includes language, auto-break, keyboard shortcuts, Focus accent color in Odd Subject, and dedicated Data and Account sections."),
+    t("Memperbaiki sinkronisasi preferensi lintas jendela, penyimpanan parsial agar tidak menimpa perubahan lain, dan pesan error saat pembaruan atau notifikasi gagal.", "Fixed cross-window preference sync, partial preference saves, and error handling for failed updates and notifications.")
+  ],
   "0.1.4": () => [
     t("Jeda dan lanjutkan timer dari kedua ruang belajar. Pilih tampilan ringkas atau layar penuh di Focus.", "Pause and resume from either workspace. Switch to Compact or Fullscreen in Focus."),
     t("Cari topik di Odd Subject, jadwalkan ulasan di Penguasaan, dan lihat riwayat sesi di halaman topik.", "Find topics in Odd Subject, schedule reviews in Mastery and see study history on each topic."),
@@ -83,6 +88,7 @@ export function registerSettings(invoke, restartBlock = () => null) {
   customElements.define("focus-desktop-settings", class extends HTMLElement {
     connectedCallback() {
       this.innerHTML = `
+        <h4 data-heading="updates"></h4>
         <strong></strong>
         <div>
           <button type="button"></button><button type="button"></button>
@@ -94,20 +100,28 @@ export function registerSettings(invoke, restartBlock = () => null) {
           <p role="status"></p>
           <div><button type="button"></button><button type="button" class="desktop-primary"></button></div>
         </section>
+        <h4 data-heading="shortcuts"></h4>
         <div><button type="button"></button></div><small></small>`;
       const [check,news,install,restart,cancel,confirm,keys] = this.querySelectorAll("button");
       const output = this.querySelector("output");
       const prompt = this.querySelector("section");
       let pending = false, error = "", generation = 0;
-      check.textContent = t("Periksa pembaruan","Check for Updates");
-      news.textContent = t("Yang baru","What's New");
-      install.textContent = t("Pasang pembaruan","Install update");
-      cancel.textContent = t("Batal","Cancel");
-      confirm.textContent = t("Mulai ulang","Restart");
-      this.querySelector("p").textContent = t(
-        "Simpan perubahan sebelum melanjutkan. Anda akan tetap masuk setelah aplikasi dimulai ulang.",
-        "Save your changes first. You’ll stay signed in after restarting."
-      );
+      const applyCopy = () => {
+        const updatesHeading = this.querySelector('[data-heading="updates"]');
+        const shortcutsHeading = this.querySelector('[data-heading="shortcuts"]');
+        if (updatesHeading) updatesHeading.textContent = t("Versi & pembaruan","Version & updates");
+        if (shortcutsHeading) shortcutsHeading.textContent = t("Pintasan global","Global shortcuts");
+        check.textContent = t("Periksa pembaruan","Check for Updates");
+        news.textContent = t("Yang baru","What's New");
+        install.textContent = t("Pasang pembaruan","Install update");
+        cancel.textContent = t("Batal","Cancel");
+        confirm.textContent = t("Mulai ulang","Restart");
+        this.querySelector("p").textContent = t(
+          "Simpan perubahan sebelum melanjutkan. Anda akan tetap masuk setelah aplikasi dimulai ulang.",
+          "Save your changes first. You’ll stay signed in after restarting."
+        );
+      };
+      applyCopy();
       const refresh = async () => {
         clearTimeout(this.timeout);
         if (!this.isConnected) return;
@@ -137,12 +151,22 @@ export function registerSettings(invoke, restartBlock = () => null) {
         })[shortcuts] ?? shortcuts;
         keys.onclick = () => run("shortcuts_enable", {enable:!enabled});
         if (this.isConnected) this.timeout = setTimeout(refresh, 1200);
+        return state;
+      };
+      this.refreshLocale = () => {
+        applyCopy();
+        void refresh();
       };
       const run = async (command,args) => {
         error = "";
+        let failed = false;
         try { await invoke(command,args); }
-        catch { error = t("Operasi gagal.", "Action failed."); }
-        await refresh();
+        catch { failed = true; }
+        const state = await refresh();
+        if (failed && state?.phase !== "failed") {
+          error = t("Operasi gagal.", "Action failed.");
+          if (output.textContent !== error) output.textContent = error;
+        }
       };
       check.onclick = () => run("check_updates");
       news.onclick = () => whatsNew(invoke);

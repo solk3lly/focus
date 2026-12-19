@@ -750,6 +750,9 @@ tbody tr:last-child > * { border-bottom: 0; }
 :root[data-resolved-mode="dark"] .accent-swatch-dot[data-accent="ochre"] { --swatch: #f0b67d; }
 .theme-order li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); }
 .theme-order li > div { display: flex; gap: 6px; }
+.settings-form, .settings-section, .settings-field, .settings-footer { display: grid; gap: 6px; margin: 0; min-width: 0; } .settings-form { gap: 16px; }
+.settings-section { gap: 12px; padding: 14px 16px 16px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--panel); } .settings-section > legend { padding-inline: 6px; font-size: 0.8rem; font-weight: 650; letter-spacing: 0.02em; text-transform: uppercase; color: var(--muted); }
+.settings-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; } .settings-row > div { min-width: 0; flex: 1 1 200px; } .settings-row .section-note, .settings-footer .section-note { margin: 2px 0 0; } .settings-account { display: inline-flex; align-items: center; gap: 8px; min-width: 0; overflow-wrap: anywhere; font-size: 0.9rem; } .settings-account .icon { width: 16px; height: 16px; flex: 0 0 auto; color: var(--muted); } .settings-footer { gap: 10px; padding-top: 12px; border-top: 1px solid var(--line); }
 
 .shortcut-list { display: grid; gap: 4px; margin-top: 14px; }
 .shortcut-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); font-size: 0.88rem; }

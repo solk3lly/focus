@@ -112,8 +112,9 @@ export function readPreferences(options = {}) {
 export function savePreferences(value, options = {}) {
   const storage = local(options);
   if (!storage) {
-    const next = settings({...readPreferences({storage: null}), ...value});
-    return patchClientState(prefPatchToClientPatch(next));
+    // Only send the validated keys being updated so concurrent changes to other preferences stay intact.
+    const patch = prefPatchToClientPatch(collect(focusCodecs, value));
+    return patchClientState(patch);
   }
   return save(storage, appearanceKey, settings({...readPreferences({storage}), ...value}));
 }

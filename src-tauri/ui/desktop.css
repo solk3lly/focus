@@ -1,13 +1,15 @@
 focus-desktop-settings {
   display: grid;
   gap: 10px;
-  padding-block: 16px;
-  border-block: 1px solid var(--line);
+  padding-block: 12px 0;
+  border-top: 1px solid var(--line);
   color: var(--ink);
   font: 500 15px/1.4 var(--font-body);
 }
+focus-desktop-settings h4 { margin: 8px 0 0; font-size: 0.82rem; font-weight: 620; color: var(--muted); }
+focus-desktop-settings h4:first-child { margin-top: 0; }
 focus-desktop-settings div {display:flex; gap:8px; flex-wrap:wrap}
-focus-desktop-settings :is(output, small), .desktop-news small {font-size: 13px; color: var(--muted)}
+focus-desktop-settings :is(output, small), focus-preferences output, .desktop-news small {font-size: 13px; color: var(--muted)}
 focus-desktop-settings button, .desktop-news button {
   background: var(--panel);
   border: 1px solid var(--control-line);

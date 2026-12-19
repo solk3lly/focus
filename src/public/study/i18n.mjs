@@ -101,10 +101,10 @@ export function messageText(value, fallback = 'error.generic') {
   if (value instanceof Error && value.message) return value.message;
   return t(fallback);
 }
-export function setLocale(locale, { persist = true } = {}) {
+export function setLocale(locale, { persist = true, immediate = false } = {}) {
   if (!Object.hasOwn(CATALOGUES, locale))
     throw Error('Unsupported locale: ' + locale);
-  if (persist) void patchClientState({ locale });
+  if (persist) void patchClientState({ locale }, immediate ? { immediate: true } : undefined);
   if (locale === currentLocale) return;
   currentLocale = locale;
   for (const listener of localeListeners) listener(locale);

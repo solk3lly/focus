@@ -1224,7 +1224,7 @@ export function createFocusApp(deps = {}) {
     verifyOwner: () => dataClient.verifyOwner?.(),
     signIn, signUp, setAuthMode, signOut,
     change, syncPending, setDraft, savePref, notify, showDialog, revertThemePreview,
-    appearance, selectTimerSubject, startOrToggleSubject, startSpark5,
+    appearance, shortcuts, selectTimerSubject, startOrToggleSubject, startSpark5,
     finishTimer, discardTimer, discardTimerDraft, startRest, endRest, resolveIdleGap,
   });
 
@@ -1256,8 +1256,8 @@ export function createFocusApp(deps = {}) {
     "session-setup": ()=>{
       const options = getClientState().study_options;
       showDialog("Session setup",setupForm(`<label>Intention for this session<input name="intention" maxlength="160" value="${html(state.intention)}"></label>
-        <label><input type="checkbox" name="remember" ${options["preset:"+state.subjectId] ? "checked":""}> Use this timer mode and durations for ${html(findSubject(state.snapshot,state.subjectId)?.name)}</label>
-        <label><input type="checkbox" name="autoBreak" ${options.autoBreak ? "checked":""}> Start the suggested break after saving</label>`));
+        <label class="switch"><input class="switch__input" type="checkbox" name="remember" ${options["preset:"+state.subjectId] ? "checked":""}><span class="switch__track" aria-hidden="true"></span><span>Use this timer mode and durations for ${html(findSubject(state.snapshot,state.subjectId)?.name)}</span></label>
+        <label class="switch"><input class="switch__input" type="checkbox" name="autoBreak" ${options.autoBreak ? "checked":""}><span class="switch__track" aria-hidden="true"></span><span>Start the suggested break after saving</span></label>`));
     },
     reflect:()=>showDialog("Session reflection",`<form class="editor-form" data-form="reflect" data-id="${html(state.lastSession.id)}">
       <label>Difficulty<select name="difficulty"><option>Easy</option><option selected>Moderate</option><option>Hard</option></select></label>
@@ -1377,9 +1377,23 @@ export function createFocusApp(deps = {}) {
         state.pending=structuredClone(next.timer_pending);
         render();
       }
+      const synced = readPreferences({storage: null});
+      const displayChanged = synced.paceEcho !== state.preferences.paceEcho
+        || synced.customWork !== state.preferences.customWork
+        || synced.customRest !== state.preferences.customRest
+        || synced.order.join(",") !== state.preferences.order.join(",");
       if (next.appearance !== state.preferences.appearance || next.accent !== state.preferences.accent) {
         appearance.commit?.({appearance: next.appearance, accent: next.accent});
       }
+      state.preferences = synced;
+      if (next.locale && doc.documentElement) {
+        doc.documentElement.lang = next.locale;
+        state.locale = next.locale.toLowerCase().startsWith("id") ? "id" : "en";
+        for (const node of ui.body?.querySelectorAll?.("focus-preferences, focus-desktop-settings") ?? []) {
+          node.refreshLocale?.();
+        }
+      }
+      if (displayChanged) render();
       if (next.last_subject_id && !state.timer.active && next.last_subject_id !== state.subjectId) {
         state.subjectId = next.last_subject_id;
       }

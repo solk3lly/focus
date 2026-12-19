@@ -10,8 +10,18 @@ export async function readyToLeave(desktop,client,writes,{quit=false}={}) {
 
 export function registerPreferences(invoke,client) {
   customElements.define("focus-preferences",class extends HTMLElement {
+    refreshLocale() {
+      if (this.isConnected) void this.connectedCallback();
+    }
     async connectedCallback() {
-      const preferences = client.getClientState().study_options.desktop || {};
+      this.replaceChildren();
+      const section = this.getAttribute?.("section") || "all";
+      const showStartup = section === "all" || section === "startup";
+      const showNotifications = section === "all" || section === "notifications";
+      const desktopPrefs = client.getClientState().study_options?.desktop;
+      const preferences = desktopPrefs && typeof desktopPrefs === "object" && !Array.isArray(desktopPrefs) ? desktopPrefs : {};
+      const status = document.createElement("output");
+      status.setAttribute?.("role", "status");
       const add = (caption,type,value,save) => {
         const label = document.createElement("label");
         const field = document.createElement("input");
@@ -21,36 +31,63 @@ export function registerPreferences(invoke,client) {
           field.value=value;
           field.maxLength=180;
           field.placeholder=t("Teks bawaan","Default message");
+          // Prevent Enter inside an embedded text field from submitting an outer Settings form.
+          field.onkeydown = event => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              field.blur();
+            }
+          };
         }
         field.onchange=async ()=>{
           field.disabled=true;
+          status.textContent="";
           try {
             await save(type==="checkbox" ? field.checked : field.value.trim());
             status.textContent=t("Tersimpan","Saved");
           } catch(error) {
-            if (type==="checkbox") field.checked=!field.checked;
-            status.textContent=String(error);
+            status.textContent=error instanceof Error ? error.message : String(error);
           } finally {field.disabled=false;}
         };
         label.append(caption,field);
         this.append(label);
         return field;
       };
-      const status=document.createElement("output");
-      const login=add(t("Buka saat masuk","Launch at login"),"checkbox",false,enabled=>invoke("launch_at_login",{enabled}));
-      login.disabled=true;
-      const save=key=>async value=>{
-        const desktop={...client.getClientState().study_options.desktop,[key]:value};
-        if (!await client.patchClientState({study_options:{desktop}},{immediate:true})) throw Error("Retry saving preferences.");
-        window.focusDesktop.tick?.();
-      };
-      for (const [key,label] of [["study",t("Sesi selesai","Study complete")],["break",t("Jeda selesai","Break complete")]]) {
-        add(label,"checkbox",preferences[key+"Enabled"]!==false,save(key+"Enabled"));
-        add(label+" · "+t("Teks","Message"),"text",preferences[key+"Text"] || "",save(key+"Text"));
+      let login;
+      if (showStartup) {
+        login = add(t("Buka saat masuk","Launch at login"),"checkbox",false,async enabled=>{
+          try {
+            await invoke("launch_at_login",{enabled});
+          } catch (error) {
+            login.checked = !enabled;
+            throw error;
+          }
+        });
+        login.disabled=true;
+      }
+      if (showNotifications) {
+        const save=key=>async value=>{
+          const current = client.getClientState().study_options?.desktop;
+          const desktop={...(current && typeof current === "object" && !Array.isArray(current) ? current : {}),[key]:value};
+          if (!await client.patchClientState({study_options:{desktop}},{immediate:true})) {
+            throw Error(t("Belum tersimpan. Gunakan Coba lagi untuk menyimpan perubahan.","Not saved yet. Use Retry to save your change."));
+          }
+          const app = window.focusDesktop?.app;
+          if (app) window.focusDesktop.syncTimer?.(app.state.timer,app.state.idleGap);
+          window.focusDesktop?.tick?.();
+        };
+        for (const [key,label] of [["study",t("Sesi selesai","Study complete")],["break",t("Jeda selesai","Break complete")]]) {
+          add(label,"checkbox",preferences[key+"Enabled"]!==false,save(key+"Enabled"));
+          add(label+" · "+t("Teks","Message"),"text",preferences[key+"Text"] || "",save(key+"Text"));
+        }
       }
       this.append(status);
-      try { login.checked=await invoke("launch_at_login",{enabled:null}); login.disabled=false; }
-      catch (error) {status.textContent=String(error);}
+      if (login) {
+        try {
+          login.checked=await invoke("launch_at_login",{enabled:null});
+          login.disabled=false;
+        } catch (error) {status.textContent=String(error);}
+      }
     }
   });
 }

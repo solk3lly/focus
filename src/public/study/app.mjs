@@ -81,6 +81,7 @@ const strings = {
     progress: 'Progress Focus',
     signout: 'Keluar',
     account: 'Akun',
+    settings: 'Pengaturan',
     loading: 'Memuat katalog…',
     minutes: 'menit dari Focus',
     roadmapEmpty: 'Simpan jalur belajar dari Jelajahi untuk melihat urutannya di sini.',
@@ -157,6 +158,7 @@ const strings = {
     progress: 'Focus Progress',
     signout: 'Sign out',
     account: 'Account',
+    settings: 'Settings',
     loading: 'Loading catalogue…',
     minutes: 'minutes from Focus',
     roadmapEmpty: 'Save a roadmap from Explore to see its sequence here.',
@@ -739,7 +741,7 @@ function render(previous = captureCatalogPage(app.querySelector('#catalog-main')
           </select>
         </div>
         <button class="btn quiet" data-action="theme" aria-label="${text('mode')}" title="${text('mode')}">${icon(mode === 'dark' ? 'sun' : 'moon')}</button>
-        <button class="btn quiet" data-action="settings" aria-label="${text('account')}" title="${text('account')}" aria-haspopup="dialog">${icon('settings')}</button>
+        <button class="btn quiet" data-action="settings" aria-label="${text('settings')}" title="${text('settings')}" aria-haspopup="dialog">${icon('settings')}</button>
       </div>
     </header>
     ${globalThis.focusDesktop ? '<odd-timer></odd-timer>' : ''}
@@ -904,25 +906,72 @@ document.addEventListener('click', async e => {
       notice(t(`Cadangan database tersimpan (${String(result.checksum || '').slice(0, 10)}).`, `Database backup saved (${String(result.checksum || '').slice(0, 10)}).`));
     } else if (a === 'settings') {
       const modal = document.createElement('dialog');
-      modal.className = 'odd-recovery-dialog';
-      modal.innerHTML = `<form method="dialog"><h2>${text('account')}</h2>
-        <p>${esc(cloud.enabled ? createAccountAuth().getUserEmail() : t('Pengembangan lokal', 'Local development'))}</p>
-        <label>${text('theme')} <select id="modal-theme"><option value="auto">${t('Otomatis', 'Auto')}</option><option value="light">${text('light')}</option><option value="dark">${text('dark')}</option></select></label>
-        ${globalThis.focusDesktop ? "<focus-preferences></focus-preferences><focus-desktop-settings></focus-desktop-settings>" : ""}
-        <div class="dialog-actions">
-          <button type="button" class="btn quiet" data-action="restore-backup">${t('Pulihkan cadangan','Restore backup')}</button>
-          <button type="button" class="btn quiet" data-action="backup-db">${t('Cadangkan ke database', 'Backup to database')}</button>
-          <button type="button" class="btn quiet" data-action="signout">${text('signout')}</button>
-          <button class="btn strong">OK</button>
-        </div></form>`;
+      modal.className = 'odd-recovery-dialog odd-settings-dialog';
+      const paint = () => {
+        const current = getClientState();
+        const heading = t('Pengaturan', 'Settings');
+        const desktop = Boolean(globalThis.focusDesktop);
+        modal.innerHTML = `<form method="dialog">
+          <div class="odd-settings-header"><h2>${esc(heading)}</h2><button class="btn quiet" type="submit" aria-label="${esc(t('Tutup', 'Close'))}">${icon('x')}</button></div>
+          <fieldset class="odd-settings-section">
+            <legend>${esc(t('Tampilan & bahasa', 'Appearance & language'))}</legend>
+            <label>${esc(text('theme'))}<select id="modal-theme"><option value="auto">${esc(t('Otomatis', 'Auto'))}</option><option value="light">${esc(text('light'))}</option><option value="dark">${esc(text('dark'))}</option></select></label>
+            <label>${esc(t('Warna aksen Focus', 'Focus accent color'))}<select id="modal-accent"><option value="spruce">${esc(t('Hijau', 'Green'))}</option><option value="cobalt">${esc(t('Biru', 'Blue'))}</option><option value="ochre">${esc(t('Okre', 'Ochre'))}</option></select><span class="small muted">${esc(t('Berlaku untuk Focus dan tombol utama desktop.', 'Applies to Focus and primary desktop buttons.'))}</span></label>
+            <label>${esc(text('language'))}<select id="modal-locale">${LANGUAGES.map(l => `<option value="${esc(l.code)}">${esc(l.name)}</option>`).join('')}</select></label>
+          </fieldset>
+          ${desktop ? `
+          <fieldset class="odd-settings-section">
+            <legend>${esc(t('Notifikasi', 'Notifications'))}</legend>
+            <focus-preferences section="notifications"></focus-preferences>
+          </fieldset>
+          <fieldset class="odd-settings-section">
+            <legend>${esc(t('Aplikasi desktop & pembaruan', 'Desktop app & updates'))}</legend>
+            <focus-preferences section="startup"></focus-preferences>
+            <focus-desktop-settings></focus-desktop-settings>
+          </fieldset>` : ''}
+          <fieldset class="odd-settings-section">
+            <legend>${esc(t('Data & cadangan', 'Data & backup'))}</legend>
+            <div class="dialog-actions">
+              <button type="button" class="btn quiet" data-action="backup-db">${esc(t('Cadangkan ke database', 'Backup to database'))}</button>
+              <button type="button" class="btn quiet" data-action="restore-backup">${esc(t('Pulihkan cadangan', 'Restore backup'))}</button>
+            </div>
+          </fieldset>
+          <fieldset class="odd-settings-section">
+            <legend>${esc(text('account'))}</legend>
+            <p class="small muted">${esc(cloud.enabled ? createAccountAuth().getUserEmail() : t('Pengembangan lokal', 'Local development'))}</p>
+            <div class="dialog-actions">
+              <button type="button" class="btn quiet" data-action="signout">${esc(text('signout'))}</button>
+            </div>
+          </fieldset>
+          <div class="dialog-actions"><button class="btn strong">${esc(t('Selesai', 'Done'))}</button></div>
+        </form>`;
+        const themeSelect = modal.querySelector('#modal-theme');
+        const accentSelect = modal.querySelector('#modal-accent');
+        const localeSelect = modal.querySelector('#modal-locale');
+        themeSelect.value = current.appearance || 'auto';
+        accentSelect.value = current.accent || 'spruce';
+        localeSelect.value = getLocale();
+        themeSelect.onchange = async ev => {
+          const ok = await patchClientState({ appearance: ev.target.value }, { immediate: true });
+          if (!ok) notice(t('Tema belum tersimpan. Gunakan Coba lagi.', 'Theme not saved. Use Retry to try again.'));
+          render();
+        };
+        accentSelect.onchange = async ev => {
+          const ok = await patchClientState({ accent: ev.target.value }, { immediate: true });
+          if (!ok) notice(t('Warna aksen belum tersimpan. Gunakan Coba lagi.', 'Accent color not saved. Use Retry to try again.'));
+          render();
+        };
+        localeSelect.onchange = ev => {
+          setLocale(ev.target.value, { immediate: true });
+          document.documentElement.lang = getLocale();
+          paint();
+          modal.querySelector('#modal-locale')?.focus();
+        };
+      };
+      paint();
       document.body.append(modal);
       modal.showModal();
       modal.addEventListener('close', () => modal.remove());
-      modal.querySelector('select').value = getClientState().appearance || 'auto';
-      modal.querySelector('select').onchange = async ev => {
-        await patchClientState({ appearance: ev.target.value }, { immediate: true });
-        render();
-      };
     } else if (a === 'signout') {
       if (writing || !await flushClientState()) throw Error(t("Simpan perubahan terlebih dahulu.","Save pending changes before signing out."));
       await cloud.signOut();
@@ -944,7 +993,7 @@ document.addEventListener('change', async e => {
       return;
     }
     if (el.id === 'locale') {
-      setLocale(el.value);
+      setLocale(el.value, { immediate: true });
       return;
     }
     if (el.id === 'catalog-kind') {

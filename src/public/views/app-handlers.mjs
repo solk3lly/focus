@@ -10,14 +10,14 @@ import {
   escapeAttr, parseCustomTimerFields,
 } from "../core/app-forms.mjs";
 import {
-  attemptDetail, consentForm, customTimerForm, ddayForm, goalForm,
+  attemptDetail, consentForm, customTimerForm, ddayForm, goalForm, metricOrderMarkup,
   ownerForm, pendingSessionForm, practiceResultForm, sessionForm, subjectForm, subjectManagementMarkup,
   taskForm, themeForm,
 } from "./views.mjs";
 import {sessionDetailMarkup} from "./planner-views.mjs";
 import {arcForm, renderArcsDialog, renderFocusCapsule, syllabusForm} from "./insights-views.mjs";
 import {openRecovery} from "../core/recovery.mjs";
-import {flushClientState,createUserBackup} from "../core/client-state.mjs";
+import {flushClientState,createUserBackup,getClientState,patchClientState} from "../core/client-state.mjs";
 import {loadOwnedOddTopics, saveFocusSubjectMapping} from "../core/odd-bridge.mjs";
 
 export function createAppHandlers(ctx) {
@@ -25,7 +25,7 @@ export function createAppHandlers(ctx) {
     doc, win, loc, hist, ui, state, randomId, page, render, refresh, request, storage, getSnapshotIndex = () => null,
     issueConfirmation, verifyOwner, signIn, signUp, setAuthMode, signOut,
     change, syncPending, setDraft, savePref, notify, showDialog, revertThemePreview,
-    appearance, selectTimerSubject, startOrToggleSubject, startSpark5,
+    appearance, shortcuts, selectTimerSubject, startOrToggleSubject, startSpark5,
     finishTimer, discardTimer, discardTimerDraft, startRest, endRest, resolveIdleGap,
   } = ctx;
 
@@ -109,6 +109,47 @@ export function createAppHandlers(ctx) {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
+  function settingsContext() {
+    const client = getClientState();
+    return {
+      email: state.userEmail,
+      accountMode: state.source === "postgres",
+      locale: client.locale,
+      shortcutsEnabled: shortcuts?.enabled?.() ?? Boolean(client.shortcuts_enabled),
+      autoBreak: Boolean(client.study_options?.autoBreak),
+      desktop: Boolean(win?.focusDesktop),
+      customWork: state.preferences?.customWork ?? 45,
+      customRest: state.preferences?.customRest ?? 10,
+      settings: state.snapshot?.settings ?? null,
+    };
+  }
+
+  function syncThemeDraftControls(draft) {
+    const form = ui.body.querySelector?.('form[data-form="theme"]');
+    if (!form) return false;
+    const appearanceInput = form.querySelector('input[name="appearance"]');
+    const accentInput = form.querySelector('input[name="accent"]');
+    if (appearanceInput) appearanceInput.value = draft.appearance;
+    if (accentInput) accentInput.value = draft.accent;
+    for (const btn of form.querySelectorAll?.('[data-action="appearance-mode"]') ?? []) {
+      const active = btn.dataset.appearance === draft.appearance;
+      btn.setAttribute("aria-checked", active ? "true" : "false");
+      btn.setAttribute("tabindex", active ? "0" : "-1");
+    }
+    for (const btn of form.querySelectorAll?.('[data-action="accent-choice"]') ?? []) {
+      const active = btn.dataset.accent === draft.accent;
+      btn.setAttribute("aria-checked", active ? "true" : "false");
+      btn.setAttribute("tabindex", active ? "0" : "-1");
+    }
+    const pace = form.querySelector('[data-control="pace-echo-draft"]');
+    if (pace) pace.checked = draft.paceEcho !== false;
+    const warn = form.querySelector('[data-control="warn-on-close"]');
+    if (warn) warn.checked = Boolean(draft.warnOnClose);
+    const list = form.querySelector('[data-theme-order]');
+    if (list) list.innerHTML = metricOrderMarkup(draft.order);
+    return true;
+  }
+
   function moveCard(id, direction) {
     if (!state.themeDraft) return;
     const order = state.themeDraft.order;
@@ -116,7 +157,13 @@ export function createAppHandlers(ctx) {
     const other = index + direction;
     if (index < 0 || other < 0 || other >= order.length) return;
     [order[index], order[other]] = [order[other], order[index]];
-    showDialog("Appearance and metrics", themeForm(state.themeDraft));
+    // Update the card list in place so mounted desktop controls keep their live state.
+    if (!syncThemeDraftControls(state.themeDraft)) {
+      showDialog("Settings", themeForm(state.themeDraft, settingsContext()));
+    }
+    const moved = ui.body.querySelector?.(`[data-action="${direction < 0 ? "card-up" : "card-down"}"][data-id="${escapeAttr(id)}"]`);
+    if (moved && !moved.disabled) moved.focus?.();
+    else ui.body.querySelector?.(`[data-action="${direction < 0 ? "card-down" : "card-up"}"][data-id="${escapeAttr(id)}"]`)?.focus?.();
     render();
   }
 
@@ -321,12 +368,33 @@ export function createAppHandlers(ctx) {
         notify(err?.message || "Could not create database backup.", true);
       }
     },
-    theme: () => { state.themeDraft = structuredClone(state.preferences); showDialog("Appearance and metrics", themeForm(state.themeDraft)); },
+    "shortcuts-open": () => {
+      if (ui.dialog?.open) {
+        const reverted = Boolean(revertThemePreview?.());
+        ui.dialog.close?.();
+        if (reverted) render();
+      }
+      if (ui.shortcutsDialog && !ui.shortcutsDialog.open) ui.shortcutsDialog.showModal?.();
+    },
+    "theme": () => {
+      state.themeDraft = structuredClone(state.preferences);
+      showDialog("Settings", themeForm(state.themeDraft, settingsContext()));
+    },
     "card-up": el => moveCard(el.dataset.id, -1), "card-down": el => moveCard(el.dataset.id, 1),
     "theme-reset": () => {
-      state.themeDraft = defaultPreferences();
+      const defaults = defaultPreferences();
+      state.themeDraft = settings({
+        ...state.themeDraft,
+        appearance: defaults.appearance,
+        accent: defaults.accent,
+        order: defaults.order,
+        paceEcho: defaults.paceEcho,
+        warnOnClose: defaults.warnOnClose,
+      });
       previewTheme(state.themeDraft);
-      showDialog("Appearance and metrics", themeForm(state.themeDraft));
+      if (!syncThemeDraftControls(state.themeDraft)) {
+        showDialog("Settings", themeForm(state.themeDraft, settingsContext()));
+      }
       render();
     },
   };
@@ -372,8 +440,8 @@ export function createAppHandlers(ctx) {
     },
     theme: async () => {
       if (!state.themeDraft) return;
-      const {appearance: mode, accent, order, warnOnClose} = state.themeDraft;
-      savePref({appearance: mode, accent, order, warnOnClose: Boolean(warnOnClose)}, {throwOnFail: true});
+      const {appearance: mode, accent, order, warnOnClose, paceEcho} = state.themeDraft;
+      savePref({appearance: mode, accent, order, warnOnClose: Boolean(warnOnClose), paceEcho: Boolean(paceEcho)}, {throwOnFail: true});
       if (!storage && !await flushClientState()) throw Error("Changes unsaved. Retry before closing.");
       state.themeDraft = null;
       if (appearance.commit) appearance.commit({appearance: mode, accent});
@@ -420,6 +488,35 @@ export function createAppHandlers(ctx) {
     "warn-on-close": el => {
       if (!state.themeDraft) return;
       state.themeDraft = settings({...state.themeDraft, warnOnClose: Boolean(el.checked)});
+    },
+    "pace-echo-draft": el => {
+      if (!state.themeDraft) return;
+      state.themeDraft = settings({...state.themeDraft, paceEcho: Boolean(el.checked)});
+    },
+    "auto-break": async el => {
+      if (storage) return;
+      el.disabled = true;
+      try {
+        const ok = await patchClientState({study_options: {autoBreak: Boolean(el.checked)}}, {immediate: true});
+        if (!ok) notify("Auto-break preference unsaved. Use Retry to try again.", true);
+      } finally { el.disabled = false; }
+    },
+    "shortcuts-enabled-settings": el => {
+      shortcuts?.setEnabled?.(Boolean(el.checked));
+    },
+    "settings-locale": async el => {
+      if (storage) return;
+      const locale = el.value;
+      el.disabled = true;
+      try {
+        doc.documentElement.lang = locale;
+        state.locale = locale.toLowerCase().startsWith("id") ? "id" : "en";
+        const ok = await patchClientState({locale}, {immediate: true});
+        if (!ok) notify("Language preference unsaved. Use Retry to try again.", true);
+        for (const node of ui.body.querySelectorAll?.("focus-preferences, focus-desktop-settings") ?? []) {
+          node.refreshLocale?.();
+        }
+      } finally { el.disabled = false; }
     },
     "mastery-subject": el => { state.masterySubjectId = el.value; renderMastery(); },
     "mastery-filter": el => { state.masteryFilter = el.value; renderMastery(); },

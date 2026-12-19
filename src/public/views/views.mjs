@@ -8,6 +8,7 @@ import {
   subjectColorLabels, subjectColors,
 } from "../../shared/model.mjs";
 import {accentNames, appearanceNames, cards} from "../core/preferences.mjs";
+import {LOCALE_OPTIONS} from "../core/client-state.mjs";
 import {presetDurations, timerReading} from "../core/timer.mjs";
 import {arcDateSpan, dailyGoalProgress, dateInSpan, subjectMastery} from "../core/insights.mjs";
 
@@ -724,10 +725,25 @@ export function customTimerForm(preferences) {
 
 const appearanceIcons = {auto: "monitor", light: "sun", dark: "moon"};
 
-export function themeForm(preferences) {
+export function metricOrderMarkup(order) {
+  return order.map((id, index) => `<li><span>${html(cards[id])}</span>
+      <div>${button(icon("arrow-up"), "card-up", `data-id="${html(id)}" aria-label="Move ${html(cards[id])} up" ${index === 0 ? "disabled" : ""}`, "icon-button")}
+      ${button(icon("arrow-down"), "card-down", `data-id="${html(id)}" aria-label="Move ${html(cards[id])} down" ${index === order.length - 1 ? "disabled" : ""}`, "icon-button")}</div></li>`).join("");
+}
+
+export function themeForm(preferences, context = {}) {
   const currentAppearance = preferences.appearance ?? "auto";
   const currentAccent = preferences.accent ?? "spruce";
   const order = preferences.order ?? Object.keys(cards);
+  const paceEcho = preferences.paceEcho !== false;
+  const desktop = Boolean(context.desktop ?? globalThis.focusDesktop);
+  const accountMode = Boolean(context.accountMode);
+  const currentLocale = context.locale || "en-GB";
+  const customWork = context.customWork ?? preferences.customWork ?? 45;
+  const customRest = context.customRest ?? preferences.customRest ?? 10;
+  const goalSummary = context.settings
+    ? `${numberFormat.format(context.settings.dailyGoalMinutes ?? 240)} min goal, ${numberFormat.format(context.settings.streakMinMinutes ?? 60)} min streak`
+    : "Daily goal, streak minimum, and time zone";
   const modeButtons = Object.entries(appearanceNames).map(([key, label]) => button(
     `${icon(appearanceIcons[key] ?? "monitor")}<span>${html(label)}</span>`,
     "appearance-mode",
@@ -740,27 +756,110 @@ export function themeForm(preferences) {
     `role="radio" data-accent="${html(key)}" aria-checked="${checked(key === currentAccent)}" tabindex="${key === currentAccent ? "0" : "-1"}"`,
     "button button-light accent-swatch",
   )).join("");
-  return `<form data-form="theme" class="editor-form">
+  const localeSelect = accountMode ? `<label class="settings-field"><span class="editor-label">App language</span>
+      <select name="locale" data-control="settings-locale">${LOCALE_OPTIONS.map(([code, label]) => option(code, label, currentLocale)).join("")}</select>
+      <span class="section-note">Applies to Odd Subject, sign-in, notifications, and desktop settings. Focus views stay in English.</span></label>` : "";
+  const autoBreakRow = accountMode ? `<label class="switch">
+      <input class="switch__input" type="checkbox" name="autoBreak" data-control="auto-break"${context.autoBreak ? " checked" : ""}>
+      <span class="switch__track" aria-hidden="true"></span>
+      <span>Auto-start suggested break after saving a session</span>
+    </label>` : "";
+  const shortcutsRow = `<div class="settings-row">
+      <label class="switch">
+        <input class="switch__input" type="checkbox" data-control="shortcuts-enabled-settings"${context.shortcutsEnabled === false ? "" : " checked"}>
+        <span class="switch__track" aria-hidden="true"></span>
+        <span>Enable single-key shortcuts</span>
+      </label>
+      ${button("View shortcuts", "shortcuts-open", 'aria-haspopup="dialog"', "button button-light button-sm")}
+    </div>`;
+  const warnLabel = desktop
+    ? "Warn before reloading or leaving Focus while timer is running"
+    : "Warn before closing tab while timer is running";
+  const warnNote = desktop
+    ? '<span class="section-note">Closing the window hides Focus to the system tray. Quitting from the tray always waits for pending saves.</span>'
+    : "";
+  const desktopSections = desktop ? `
+    <fieldset class="settings-section">
+      <legend>Notifications</legend>
+      <focus-preferences section="notifications"></focus-preferences>
+    </fieldset>
+    <fieldset class="settings-section">
+      <legend>Desktop app &amp; updates</legend>
+      <focus-preferences section="startup"></focus-preferences>
+      <focus-desktop-settings></focus-desktop-settings>
+    </fieldset>` : "";
+  const accountSection = accountMode ? `
+    <fieldset class="settings-section">
+      <legend>Account</legend>
+      <div class="settings-row">
+        <span class="settings-account">${icon("mail")}<span>${html(context.email || "Signed in")}</span></span>
+        ${button("Sign out", "account-signout", "", "button button-light button-sm")}
+      </div>
+    </fieldset>` : "";
+  return `<form data-form="theme" class="editor-form settings-form">
     <input type="hidden" name="appearance" value="${html(currentAppearance)}">
     <input type="hidden" name="accent" value="${html(currentAccent)}">
-    <span class="editor-label">Appearance mode</span>
-    <div class="calendar-controls" role="radiogroup" aria-label="Appearance mode">${modeButtons}</div>
-    <span class="editor-label">Accent color</span>
-    <div class="accent-swatches" role="radiogroup" aria-label="Accent color">${accentButtons}</div>
-    ${globalThis.focusDesktop ? "<focus-preferences></focus-preferences><focus-desktop-settings></focus-desktop-settings>" : ""}
-    <span class="editor-label">Session safeguards</span>
-    <label class="switch">
-      <input class="switch__input" type="checkbox" name="warnOnClose" data-control="warn-on-close"${preferences.warnOnClose ? " checked" : ""}>
-      <span class="switch__track" aria-hidden="true"></span>
-      <span>Warn before closing tab while timer is running</span>
-    </label>
-    <span class="editor-label">Stats metric order</span>
-    <ol class="theme-order">${order.map((id, index) => `<li><span>${html(cards[id])}</span>
-      <div>${button(icon("arrow-up"), "card-up", `data-id="${html(id)}" aria-label="Move ${html(cards[id])} up" ${index === 0 ? "disabled" : ""}`, "icon-button")}
-      ${button(icon("arrow-down"), "card-down", `data-id="${html(id)}" aria-label="Move ${html(cards[id])} down" ${index === order.length - 1 ? "disabled" : ""}`, "icon-button")}</div></li>`).join("")}</ol>
+    <fieldset class="settings-section">
+      <legend>Appearance &amp; language</legend>
+      <div class="settings-field">
+        <span class="editor-label">Appearance mode</span>
+        <div class="calendar-controls" role="radiogroup" aria-label="Appearance mode">${modeButtons}</div>
+      </div>
+      <div class="settings-field">
+        <span class="editor-label">Accent color</span>
+        <div class="accent-swatches" role="radiogroup" aria-label="Accent color">${accentButtons}</div>
+      </div>
+      ${localeSelect}
+    </fieldset>
+    <fieldset class="settings-section">
+      <legend>Study goals &amp; timer</legend>
+      <div class="settings-row">
+        <div><strong>Study goals &amp; time zone</strong><p class="section-note">${html(goalSummary)}</p></div>
+        ${button("Edit goals", "goal-edit", 'aria-haspopup="dialog"', "button button-light button-sm")}
+      </div>
+      <div class="settings-row">
+        <div><strong>Default custom timer</strong><p class="section-note">${numberFormat.format(customWork)} min focus, ${numberFormat.format(customRest)} min break</p></div>
+        ${button("Edit durations", "custom-timer", 'aria-haspopup="dialog"', "button button-light button-sm")}
+      </div>
+      ${autoBreakRow}
+    </fieldset>
+    <fieldset class="settings-section">
+      <legend>Stats &amp; display</legend>
+      <label class="switch">
+        <input class="switch__input" type="checkbox" name="paceEcho" data-control="pace-echo-draft"${paceEcho ? " checked" : ""}>
+        <span class="switch__track" aria-hidden="true"></span>
+        <span>Show previous 7-day comparison (Pace echo)</span>
+      </label>
+      <div class="settings-field">
+        <span class="editor-label">Stats metric order</span>
+        <ol class="theme-order" data-theme-order>${metricOrderMarkup(order)}</ol>
+      </div>
+    </fieldset>
+    <fieldset class="settings-section">
+      <legend>Controls &amp; safeguards</legend>
+      ${shortcutsRow}
+      <label class="switch">
+        <input class="switch__input" type="checkbox" name="warnOnClose" data-control="warn-on-close"${preferences.warnOnClose ? " checked" : ""}>
+        <span class="switch__track" aria-hidden="true"></span>
+        <span>${warnLabel}</span>
+      </label>
+      ${warnNote}
+    </fieldset>
+    ${desktopSections}
+    <fieldset class="settings-section">
+      <legend>Data &amp; backup</legend>
+      <div class="calendar-controls">${button("Backup to database", "backup-db")}${button("Restore backup", "restore-backup")}</div>
+    </fieldset>
+    ${accountSection}
     <p class="form-error" role="alert"></p>
-    <div class="calendar-controls"><button class="button button-primary" type="submit">Save appearance</button>
-    ${button("Backup to database", "backup-db")}${button("Restore backup","restore-backup")}${button("Reset defaults", "theme-reset")}${button("Cancel", "close")}</div></form>`;
+    <div class="settings-footer">
+      <p class="section-note">Changes to language, break, shortcuts, notifications, and desktop controls apply immediately.</p>
+      <div class="calendar-controls">
+        <button class="button button-primary" type="submit">Save settings</button>
+        ${button("Reset display defaults", "theme-reset")}
+        ${button("Cancel", "close")}
+      </div>
+    </div></form>`;
 }
 
 function passwordInput(name, labelText, {autocomplete = "current-password", placeholder = "", minLength = null} = {}) {

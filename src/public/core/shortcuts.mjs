@@ -1,4 +1,4 @@
-import {getClientState, patchClientState} from "./client-state.mjs";
+import {getClientState, onClientStateChange, patchClientState} from "./client-state.mjs";
 import {readCanonical, writeCanonical} from "./storage.mjs";
 
 const shortcutsKey = "focus:shortcuts";
@@ -120,6 +120,8 @@ export function installShortcuts({
 
   function refresh() {
     if (checkbox) checkbox.checked = enabled;
+    const settingsToggle = document.querySelector?.('[data-control="shortcuts-enabled-settings"]');
+    if (settingsToggle) settingsToggle.checked = enabled;
     if (list) list.dataset.disabled = String(!enabled);
     document.documentElement.dataset.shortcuts = enabled ? "enabled" : "disabled";
     for (const control of document.querySelectorAll("[aria-keyshortcuts]")) {
@@ -132,12 +134,25 @@ export function installShortcuts({
     }
   }
 
-  function changeEnabled() {
-    enabled = checkbox.checked;
-    saveEnabled(storage, enabled);
+  function setEnabled(next, {persist = true} = {}) {
+    const value = Boolean(next);
+    enabled = value;
+    if (persist) saveEnabled(storage, enabled);
     refresh();
     onEnabledChange(enabled);
+    return enabled;
   }
+
+  function changeEnabled() {
+    setEnabled(checkbox.checked);
+  }
+
+  const disposeState = !storage
+    ? onClientStateChange((next, source) => {
+      if ((source !== "broadcast" && source !== "remote" && source !== "reset") || Boolean(next.shortcuts_enabled) === enabled) return;
+      setEnabled(next.shortcuts_enabled, {persist: false});
+    })
+    : () => {};
 
   function closeDialog() {
     dialog.close();
@@ -182,8 +197,10 @@ export function installShortcuts({
   refresh();
   return {
     enabled: () => enabled,
+    setEnabled,
     refresh,
     dispose() {
+      disposeState();
       trigger?.removeEventListener("click", toggleDialog);
       closeButton?.removeEventListener("click", closeDialog);
       checkbox?.removeEventListener("change", changeEnabled);
