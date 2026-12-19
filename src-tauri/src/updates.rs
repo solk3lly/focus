@@ -1,0 +1,293 @@
+use crate::native_update;
+use serde_json::{json, Value};
+use std::{sync::Mutex, time::Duration};
+use tauri::{AppHandle, Manager, State};
+use tauri_plugin_updater::{Error, Update, UpdaterExt};
+use url::Url;
+
+const ENDPOINT: &str = "https://github.com/solk3lly/focus/releases/latest/download/latest.json";
+
+#[derive(Default)]
+pub struct Updates {
+    phase: &'static str,
+    ready: Option<(Update, Vec<u8>)>,
+    progress: u64,
+}
+type Store = Mutex<Updates>;
+fn appimage() -> bool {
+    !cfg!(debug_assertions)
+        && std::env::var_os("APPIMAGE").is_some()
+        && native_update::installed_path().is_none()
+}
+fn installable() -> bool {
+    native_update::installed_path().is_some() || appimage()
+}
+fn trusted(url: &Url) -> bool {
+    url.scheme() == "https"
+        && url.host_str() == Some("github.com")
+        && url.port().is_none()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.path().starts_with("/solk3lly/focus/releases/download/")
+}
+#[tauri::command]
+pub fn update_status(updates: State<Store>) -> Value {
+    let state = updates.lock().unwrap();
+    json!({"phase":state.phase,"bytes":state.progress,"version":env!("CARGO_PKG_VERSION"),
+        "next":state.ready.as_ref().map(|(update,_)|&update.version),
+        "installable":installable()})
+}
+#[tauri::command]
+pub fn check_updates(app: AppHandle) {
+    let shared = app.state::<Store>();
+    let mut state = shared.lock().unwrap();
+    if matches!(
+        state.phase,
+        "checking" | "downloading" | "installing" | "ready" | "installed"
+    ) {
+        return;
+    }
+    let Some(key) = option_env!("FOCUS_UPDATER_PUBLIC_KEY")
+        .or_else(|| {
+            app.config()
+                .plugins
+                .0
+                .get("updater")?
+                .get("pubkey")?
+                .as_str()
+        })
+        .map(str::trim)
+        .filter(|k| !k.is_empty())
+        .map(str::to_owned)
+    else {
+        state.phase = "unconfigured";
+        return;
+    };
+    state.phase = "checking";
+    state.progress = 0;
+    drop(state);
+    tauri::async_runtime::spawn(async move {
+        let shared = app.state::<Store>();
+        let result = download(&app, &shared, &key).await;
+        let mut state = shared.lock().unwrap();
+        match result {
+            Ok(Some(verified)) => {
+                state.ready = Some(verified);
+                state.phase = "ready"
+            }
+            Ok(None) => state.phase = "current",
+            Err(reason) => state.phase = reason,
+        }
+    });
+}
+async fn download(
+    app: &AppHandle,
+    state: &Store,
+    key: &str,
+) -> Result<Option<(Update, Vec<u8>)>, &'static str> {
+    let builder = app.updater_builder();
+    let builder = if appimage() {
+        builder
+    } else {
+        builder.target(native_update::TARGET)
+    };
+    let updater = builder
+        .pubkey(key)
+        .endpoints(vec![Url::parse(ENDPOINT).unwrap()])
+        .map_err(|_| "configuration")?
+        .timeout(Duration::from_secs(180))
+        .configure_client(|c| c.https_only(true))
+        .build()
+        .map_err(|_| "configuration")?;
+    let Some(mut update) = updater.check().await.map_err(|err| match err {
+        Error::ReleaseNotFound => "missing",
+        Error::TargetNotFound(_) | Error::TargetsNotFound(_) => "incompatible",
+        _ => "offline",
+    })?
+    else {
+        return Ok(None);
+    };
+    if !trusted(&update.download_url) || update.signature.trim().is_empty() {
+        return Err("rejected");
+    }
+    update.timeout = Some(Duration::from_secs(300));
+    state.lock().unwrap().phase = "downloading";
+    // The plugin verifies the artifact and signed version before returning any bytes.
+    let bytes = update
+        .download(|n, _| state.lock().unwrap().progress += n as u64, || {})
+        .await
+        .map_err(|_| "rejected")?;
+    if !appimage() && !native_update::compatible(&bytes) {
+        return Err("incompatible");
+    }
+    Ok(Some((update, bytes)))
+}
+
+#[tauri::command]
+pub async fn install_update(app: AppHandle) -> Result<(), String> {
+    if !installable() {
+        return Err("unsupported".into());
+    }
+    let (update, bytes) = {
+        let store = app.state::<Store>();
+        let mut state = store.lock().unwrap();
+        let ready = state.ready.take().ok_or("unavailable")?;
+        state.phase = "installing";
+        ready
+    };
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        if appimage() {
+            update.install(bytes).is_ok()
+        } else {
+            native_update::apply(&update, &bytes)
+        }
+    })
+    .await
+    .unwrap_or(false);
+    app.state::<Store>().lock().unwrap().phase = if result { "installed" } else { "failed" };
+    if result {
+        Ok(())
+    } else {
+        Err("failed".into())
+    }
+}
+
+#[test]
+fn restrict_release_sources() {
+    assert!(trusted(
+        &Url::parse("https://github.com/solk3lly/focus/releases/download/v1/file").unwrap()
+    ));
+    for s in [
+        "http://github.com/solk3lly/focus/releases/download/f",
+        "https://github.com/other/focus/releases/download/f",
+        "https://github.com.example.org/solk3lly/focus/releases/download/f",
+    ] {
+        assert!(!trusted(&Url::parse(s).unwrap()))
+    }
+    let conf: Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+    assert!(conf["plugins"]["updater"]["pubkey"]
+        .as_str()
+        .is_some_and(|key| !key.is_empty()));
+    assert_eq!(conf["plugins"]["updater"]["requireSignedVersion"], true);
+    assert_eq!(conf["plugins"]["updater"]["allowDowngrades"], false);
+}
+
+#[cfg(test)]
+mod release_tests {
+    use super::*;
+    use std::{env, fs, path::PathBuf};
+    use tauri::test::{mock_builder, mock_context, noop_assets};
+    use tauri_plugin_updater::Updater;
+
+    // Use the real Tauri updater without starting a window, tray or database.
+    fn client(version: &str) -> Updater {
+        let config: Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let mut context = mock_context(noop_assets());
+        context.package_info_mut().version = version.parse().unwrap();
+        context
+            .config_mut()
+            .plugins
+            .0
+            .insert("updater".into(), config["plugins"]["updater"].clone());
+        let app = mock_builder()
+            .plugin(tauri_plugin_updater::Builder::new().build())
+            .build(context)
+            .unwrap();
+        app.updater_builder()
+            .target(native_update::TARGET)
+            .endpoints(vec![Url::parse(ENDPOINT).unwrap()])
+            .unwrap()
+            .timeout(Duration::from_secs(90))
+            .configure_client(|c| c.https_only(true))
+            .build()
+            .unwrap()
+    }
+
+    fn manifest(version: &str) -> Value {
+        json!({"version":version,"platforms":{(native_update::TARGET):{
+            "url":"https://github.com/solk3lly/focus/releases/download/v0.1.1/focus-linux-x86_64",
+            "signature":"invalid"
+        }}})
+    }
+
+    #[test]
+    fn updater_enforces_target_version_and_signature() {
+        let updater = client("0.1.0");
+        assert!(updater.restore_update(manifest("0.1.0")).unwrap().is_none());
+        assert!(updater.restore_update(manifest("0.0.9")).unwrap().is_none());
+        let mut wrong = manifest("0.1.1");
+        wrong["platforms"] = json!({});
+        assert!(updater.restore_update(wrong).is_err());
+        let update = updater.restore_update(manifest("0.1.1")).unwrap().unwrap();
+        assert!(update.verify(b"invalid").is_err());
+    }
+
+    #[test]
+    #[ignore = "requires a staged signed release, independent of PostgreSQL"]
+    fn verify_staged_release() {
+        let dir = PathBuf::from(env::var_os("FOCUS_RELEASE_DIR").expect("FOCUS_RELEASE_DIR"));
+        let mut manifest: Value =
+            serde_json::from_slice(&fs::read(dir.join("latest.json")).unwrap()).unwrap();
+        let version = env!("CARGO_PKG_VERSION");
+        assert_eq!(manifest["version"], version);
+        let updater = client("0.1.0");
+        let update = updater.restore_update(manifest.clone()).unwrap().unwrap();
+        assert!(trusted(&update.download_url));
+        assert_eq!(
+            update.download_url.as_str(),
+            format!(
+                "https://github.com/solk3lly/focus/releases/download/v{version}/focus-linux-x86_64"
+            )
+        );
+        let mut bytes = fs::read(dir.join("focus-linux-x86_64")).unwrap();
+        assert!(native_update::compatible(&bytes));
+        update
+            .verify(&bytes)
+            .expect("Signature must match the configured public key");
+        assert!(client(version)
+            .restore_update(manifest.clone())
+            .unwrap()
+            .is_none());
+        manifest["version"] = json!("999.0.0");
+        assert!(updater
+            .restore_update(manifest)
+            .unwrap()
+            .unwrap()
+            .verify(&bytes)
+            .is_err());
+        bytes[63] ^= 1;
+        assert!(update.verify(&bytes).is_err());
+    }
+
+    #[test]
+    #[ignore = "requires the public GitHub release and local release directory"]
+    fn verify_public_release() {
+        let dir = PathBuf::from(env::var_os("FOCUS_RELEASE_DIR").expect("FOCUS_RELEASE_DIR"));
+        let updater = client("0.1.0");
+        let current = client(env!("CARGO_PKG_VERSION"));
+        tauri::async_runtime::block_on(async {
+            let mut update = updater
+                .check()
+                .await
+                .expect("check public manifest")
+                .expect("newer release for 0.1.0");
+            assert_eq!(update.version, env!("CARGO_PKG_VERSION"));
+            assert!(trusted(&update.download_url));
+            let expected: Value =
+                serde_json::from_slice(&fs::read(dir.join("latest.json")).unwrap()).unwrap();
+            assert_eq!(update.raw_json, expected);
+            update.timeout = Some(Duration::from_secs(180));
+            let mut total = 0;
+            let bytes = update
+                .download(|chunk, _| total += chunk, || {})
+                .await
+                .expect("verified GitHub download");
+            assert_eq!(total, bytes.len());
+            assert!(native_update::compatible(&bytes));
+            assert!(fs::read(dir.join("focus-linux-x86_64")).unwrap() == bytes);
+            update.verify(&bytes).unwrap();
+            native_update::rehearse_update(&dir, &update, &bytes);
+            assert!(current.check().await.unwrap().is_none());
+        });
+    }
+}

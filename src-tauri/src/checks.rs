@@ -1,0 +1,179 @@
+use crate::{
+    backend::{Backend, Reply, Request},
+    database::Database,
+};
+use rand_core::{OsRng, RngCore};
+use serde_json::{json, Value};
+
+fn call(app: &mut Backend, method: &str, path: &str, body: Value, status: u16) -> Reply {
+    let r = app
+        .handle(Request {
+            method: method.into(),
+            path: path.into(),
+            session: app.session.clone(),
+            body,
+            ..Default::default()
+        })
+        .unwrap_or_else(|e| e);
+    assert_eq!(r.status, status, "{method} {path}");
+    r
+}
+
+#[test]
+#[ignore = "requires local focus_web_check"]
+fn desktop_account_flow() {
+    let db = Database::local("focus_web_check".into()).unwrap();
+    db.migrate().unwrap();
+    let mut app = Backend::new(db);
+    let app = &mut app;
+    let credentials = json!({"email":format!("{}@example.invalid",OsRng.next_u64()),"password":format!("{:016x}{:016x}",OsRng.next_u64(),OsRng.next_u64())});
+    call(app, "GET", "/api/catalog", json!({}), 401);
+    let signup = call(app, "POST", "/api/account/signup", credentials.clone(), 200);
+    let first = signup.body["sessionId"].clone();
+    let uid = signup.body["user"]["id"].clone();
+    call(app, "POST", "/api/account/signup", credentials.clone(), 409);
+    let session = call(
+        app,
+        "POST",
+        "/auth/session",
+        json!({"sessionId":first}),
+        200,
+    );
+    assert_eq!(session.body["seen"], false);
+    call(app, "POST", "/desktop/seen", json!({}), 204);
+    call(app, "GET", "/api/data/auth.users", json!({}), 400);
+    call(
+        app,
+        "POST",
+        "/api/data/subjects",
+        json!({"user_id":"elsewhere"}),
+        403,
+    );
+    call(
+        app,
+        "POST",
+        "/api/data/subjects",
+        json!({"id":"math","name":"Math","color":"biru","archived":false,"pinned":false,"sort_order":1}),
+        204,
+    );
+    call(
+        app,
+        "PATCH",
+        "/api/data/subjects?id=eq.math",
+        json!({"pinned":true}),
+        204,
+    );
+    let subjects = call(app, "GET", "/api/data/subjects", json!({}), 200);
+    assert_eq!(subjects.range.as_deref(), Some("0-0/1"));
+    assert_eq!(subjects.body[0]["pinned"], true);
+    call(
+        app,
+        "POST",
+        "/api/data/rpc/focus_order_subjects",
+        json!({"p_ids":["math"]}),
+        200,
+    );
+    call(
+        app,
+        "POST",
+        "/api/data/rpc/focus_workspace",
+        json!({"p_request":{"view":"timer","day":"2026-12-15"}}),
+        200,
+    );
+    call(
+        app,
+        "POST",
+        "/api/data/rpc/focus_topic_seconds",
+        json!({}),
+        200,
+    );
+    call(
+        app,
+        "POST",
+        "/api/data/rpc/save_user_client_state",
+        json!({"p_patch":{"locale":"en-GB"}}),
+        200,
+    );
+    for stamp in [100, 200] {
+        let result=app.handle(Request{
+            method:"POST".into(), path:"/api/data/active_timer".into(), session:app.session.clone(),
+            prefer:Some("resolution=merge-duplicates".into()),
+            body:json!({"user_id":uid,"draft":{"updatedAt":stamp},"updated_at":"2026-12-15T00:00:00Z"}),
+            ..Default::default()
+        }).unwrap();
+        assert_eq!(result.status, 204);
+    }
+    let draft = call(app, "GET", "/api/data/active_timer", json!({}), 200);
+    assert_eq!(draft.body[0]["draft"]["updatedAt"], 200);
+    let interval = json!({"p_row":{"id":"session","subject_id":"math","kind":"timer","segments":[[10000,70000]]},"p_edit":false,"p_break":false});
+    call(
+        app,
+        "POST",
+        "/api/data/rpc/focus_save_interval",
+        interval.clone(),
+        200,
+    );
+    call(
+        app,
+        "POST",
+        "/api/data/rpc/focus_save_interval",
+        interval,
+        200,
+    );
+    let history = call(app, "GET", "/api/data/study_sessions", json!({}), 200);
+    assert_eq!(history.body.as_array().unwrap().len(), 1);
+    let reading = json!({"p_position":{"materialId":"sets","contentVersion":"v1","pageId":"p1","anchorId":"","offset":0.5,"clientUpdatedAt":1},"p_expected_revision":0,"p_expected_user_id":uid});
+    call(
+        app,
+        "POST",
+        "/api/data/rpc/save_reading_position",
+        reading.clone(),
+        200,
+    );
+    call(
+        app,
+        "POST",
+        "/api/data/rpc/save_reading_position",
+        reading,
+        409,
+    );
+    call(
+        app,
+        "GET",
+        "/api/data/reading_positions?material_id=eq.sets",
+        json!({}),
+        200,
+    );
+    let data = json!({"version":1,"ownerId":uid,"updatedAt":1,"subjects":[],"topics":[],"collections":[],"mastery":[],"roadmaps":[],"tryouts":[],"resources":[],"notes":[],"legacy":{"importFingerprint":null,"snapshot":null,"stageRecords":[],"tryoutIds":[],"timerDecision":null}});
+    let save = json!({"p_data":data,"p_expected_revision":0,"p_expected_user_id":uid});
+    call(
+        app,
+        "POST",
+        "/api/data/rpc/save_odd_library",
+        save.clone(),
+        200,
+    );
+    call(app, "POST", "/api/data/rpc/save_odd_library", save, 409);
+    call(
+        app,
+        "POST",
+        "/api/data/rpc/create_user_backup",
+        json!({"p_kind":"full","p_label":"Desktop test"}),
+        200,
+    );
+    call(app, "GET", "/api/catalog?id=roadmap-math", json!({}), 200);
+    call(app, "DELETE", "/auth/session", json!({}), 204);
+    call(app, "GET", "/api/data/subjects", json!({}), 401);
+    call(app, "POST", "/api/account/login", credentials, 200);
+    call(
+        app,
+        "POST",
+        "/auth/session",
+        json!({"sessionId":first}),
+        401,
+    );
+    let session = call(app, "GET", "/auth/session", json!({}), 200);
+    assert_eq!(session.body["seen"], true);
+    assert_eq!(session.body["state"]["locale"], "en-GB");
+    call(app, "DELETE", "/auth/session", json!({}), 204);
+}

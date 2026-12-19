@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Focus tracks study time by subject, logs sessions on a calendar, and monitors study progress.">
+  <meta name="theme-color" content="#f5f4ee" data-theme-color>
+  <title>Focus, Timer</title>
+  <link rel="icon" type="image/svg+xml" sizes="any" href="/favicon.svg?v=3">
+  <link rel="preload" href="/fonts/figtree-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="modulepreload" href="/app.mjs">
+  <link rel="modulepreload" href="/shared/data.mjs">
+  <link rel="modulepreload" href="/shared/model.mjs">
+  <link rel="modulepreload" href="/core/data-client.mjs">
+  <link rel="modulepreload" href="/core/preferences.mjs">
+  <link rel="modulepreload" href="/core/storage.mjs">
+  <link rel="modulepreload" href="/core/timer.mjs">
+  <link rel="modulepreload" href="/core/timer-session.mjs">
+  <link rel="modulepreload" href="/views/views.mjs">
+  <script src="/theme-boot.js"></script>
+  <script src="/session.js"></script>
+  <link rel="stylesheet" href="/styles/tokens.css">
+  <link rel="stylesheet" href="/styles/focus.css">
+  <link rel="stylesheet" href="/styles/project-switcher.css">
+  <script type="module" src="/views/project-switcher.mjs"></script>
+</head>
+<body>
+  <a class="skip-link" href="#content" data-action="skip">Skip to content</a>
+  <div class="workspace">
+    <aside class="sidebar" aria-label="Workspace navigation">
+      <project-switcher class="brand" project="focus"></project-switcher>
+      <nav class="navigation" aria-label="Primary">
+        <a href="#timer" data-view="timer" data-shortcut-key="1" aria-keyshortcuts="1"><svg class="icon" aria-hidden="true" focusable="false"><use href="/icons.svg#timer"></use></svg><span>Timer</span><kbd aria-hidden="true">1</kbd></a>
+        <a href="#calendar" data-view="calendar" data-shortcut-key="2" aria-keyshortcuts="2"><svg class="icon" aria-hidden="true" focusable="false"><use href="/icons.svg#calendar"></use></svg><span>Calendar</span><kbd aria-hidden="true">2</kbd></a>
+        <a href="#stats" data-view="stats" data-shortcut-key="3" aria-keyshortcuts="3"><svg class="icon" aria-hidden="true" focusable="false"><use href="/icons.svg#chart-no-axes-column"></use></svg><span>Stats</span><kbd aria-hidden="true">3</kbd></a>
+        <a href="#progress" data-view="progress" data-shortcut-key="4" aria-keyshortcuts="4"><svg class="icon" aria-hidden="true" focusable="false"><use href="/icons.svg#trending-up"></use></svg><span>Progress</span><kbd aria-hidden="true">4</kbd></a>
+      </nav>
+      <div class="sidebar-bottom">
+        <button class="help-link" type="button" data-action="practice-add" aria-haspopup="dialog">
+          <svg class="icon" aria-hidden="true" focusable="false"><use href="/icons.svg#plus"></use></svg>
+          <span>Add result</span>
+        </button>
+      </div>
+    </aside>
+    <div class="work-area">
+      <header class="topbar">
+        <div class="topbar-title">
+          <project-switcher class="mobile-brand" project="focus"></project-switcher>
+          <span class="sr-only" id="topbar-section">Timer</span>
+        </div>
+        <span id="data-source" class="source-badge">Loading study data</span>
+        <div class="topbar-actions">
+          <button class="button button-light button-sm" type="button" data-action="owner" hidden>Owner access</button>
+          <button class="icon-button" type="button" data-action="theme" aria-label="Appearance and metrics" data-tooltip="Appearance and metrics" aria-haspopup="dialog">
+            <svg class="icon" aria-hidden="true" focusable="false"><use href="/icons.svg#sliders"></use></svg>
+          </button>
+          <button class="icon-button" type="button" data-action="shortcuts-open" aria-label="Keyboard shortcuts" data-tooltip="Keyboard shortcuts" data-shortcut-key="?" aria-keyshortcuts="?" aria-haspopup="dialog">
+            <svg class="icon" aria-hidden="true" focusable="false"><use href="/icons.svg#keyboard"></use></svg>
+          </button>
+          <button class="icon-button" type="button" data-action="refresh" aria-label="Refresh data" data-tooltip="Refresh data">
+            <svg class="icon" aria-hidden="true" focusable="false"><use href="/icons.svg#refresh-cw"></use></svg>
+          </button>
+        </div>
+      </header>
+      <div class="shell-toast">
+        <p class="notice" id="notice" role="status" aria-live="polite"></p>
+        <button type="button" data-action="dismiss-notice" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="/icons.svg#x"></use></svg></button>
+      </div>
+      <main id="content" class="content" tabindex="-1"></main>
+      <p id="announcement" class="sr-only" aria-live="polite"></p>
+    </div>
+  </div>
+  <dialog id="detail" class="dialog" aria-labelledby="detail-title">
+    <div class="dialog-header">
+      <h2 id="detail-title">Details</h2>
+      <button class="icon-button" type="button" data-action="close" aria-label="Close dialog">
+        <svg class="icon" aria-hidden="true" focusable="false"><use href="/icons.svg#x"></use></svg>
+      </button>
+    </div>
+    <div id="detail-body"></div>
+  </dialog>
+  <dialog id="shortcuts-dialog" class="dialog" aria-labelledby="shortcuts-title">
+    <div class="dialog-header">
+      <h2 id="shortcuts-title">Keyboard shortcuts</h2>
+      <button class="icon-button" type="button" data-action="close" aria-label="Close keyboard shortcuts">
+        <svg class="icon" aria-hidden="true" focusable="false"><use href="/icons.svg#x"></use></svg>
+      </button>
+    </div>
+    <div class="editor-form">
+      <label class="switch">
+        <input class="switch__input" type="checkbox" data-control="shortcuts-enabled" data-shortcuts-enabled checked>
+        <span class="switch__track" aria-hidden="true"></span>
+        <span>Enable single-key shortcuts</span>
+      </label>
+      <div class="shortcut-list" data-shortcut-list data-disabled="false">
+        <div class="shortcut-row"><span>Start or pause study timer</span><kbd class="keycap">S</kbd></div>
+        <div class="shortcut-row"><span>Start or end break</span><kbd class="keycap">B</kbd></div>
+        <div class="shortcut-row"><span>Open Timer</span><kbd class="keycap">1</kbd></div>
+        <div class="shortcut-row"><span>Open Calendar</span><kbd class="keycap">2</kbd></div>
+        <div class="shortcut-row"><span>Open Stats</span><kbd class="keycap">3</kbd></div>
+        <div class="shortcut-row"><span>Open Progress</span><kbd class="keycap">4</kbd></div>
+        <div class="shortcut-row"><span>Open or close keyboard shortcuts</span><kbd class="keycap">?</kbd></div>
+        <div class="shortcut-row" data-always-available="true"><span>Close dialog</span><kbd class="keycap">Esc</kbd></div>
+      </div>
+    </div>
+  </dialog>
+  <div id="control-tooltip" class="control-tooltip" role="tooltip" hidden>
+    <span data-tooltip-text></span>
+    <kbd class="keycap" data-tooltip-key hidden></kbd>
+  </div>
+  <script type="module" src="/app.mjs"></script>
+</body>
+</html>

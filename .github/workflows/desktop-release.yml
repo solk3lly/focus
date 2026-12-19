@@ -1,0 +1,185 @@
+name: Focus Desktop Linux release
+on:
+  push:
+    branches: [desktop]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: focus-stable-linux
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    if: github.repository == 'solk3lly/focus' && github.ref == 'refs/heads/desktop'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    outputs:
+      new: ${{ steps.plan.outputs.new }}
+      version: ${{ steps.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compare Cargo version with Latest
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/github-release.py plan
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22.22.1'
+          package-manager-cache: false
+      - name: Test release rules and desktop bridge
+        run: |
+          python3 tests/desktop-release.py
+          node --test tests/desktop-transport.test.mjs
+      - name: Build and test Linux x86-64
+        if: steps.plan.outputs.new == 'true'
+        env:
+          CARGO_PROFILE_RELEASE_OPT_LEVEL: '1'
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '64'
+          CARGO_PROFILE_RELEASE_STRIP: symbols
+          VERSION: ${{ steps.plan.outputs.version }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libxdo-dev
+          rustup toolchain install 1.99.1 --profile minimal
+          export RUSTUP_TOOLCHAIN=1.99.1 RUSTFLAGS="--remap-path-prefix=$HOME=/build"
+          cargo build --release --locked --manifest-path src-tauri/Cargo.toml
+          node scripts/desktop-release.mjs stage
+          mkdir unsigned
+          cp ".focus/releases/v$VERSION/focus-linux-x86_64" unsigned/
+          cargo test --release --locked --manifest-path src-tauri/Cargo.toml --no-run --message-format=json-render-diagnostics |
+            jq -r 'select(.reason=="compiler-artifact" and .profile.test and .target.name=="focus-desktop" and .executable!=null) | .executable' > test-path
+          test "$(wc -l < test-path)" = 1
+          cp "$(cat test-path)" unsigned/verify
+          unsigned/verify
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.plan.outputs.new == 'true'
+        with:
+          name: unsigned
+          path: unsigned/
+          if-no-files-found: error
+          retention-days: 2
+          overwrite: true
+
+  sign:
+    needs: build
+    if: needs.build.outputs.new == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/release-tools
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '22.22.1'
+          package-manager-cache: false
+      - run: npm ci --prefix scripts/release-tools --ignore-scripts --no-audit --no-fund
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned
+          path: unsigned
+      - name: Bind the signature to this version
+        working-directory: unsigned
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set +x
+          ulimit -c 0
+          test -n "$TAURI_SIGNING_PRIVATE_KEY" && test -n "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD" || exit 1
+          if ! ../scripts/release-tools/node_modules/.bin/tauri signer sign --app-version "$VERSION" focus-linux-x86_64 >/dev/null 2>&1; then
+            echo "::error::Tauri signing failed. Check the encrypted Focus key and password in Actions secrets."
+            exit 1
+          fi
+          test -s focus-linux-x86_64.sig
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: signature
+          path: unsigned/focus-linux-x86_64.sig
+          if-no-files-found: error
+          retention-days: 2
+          overwrite: true
+
+  verify:
+    needs: [build, sign]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '22.22.1'
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: unsigned
+          path: unsigned
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: signature
+          path: unsigned
+      - name: Verify with the application updater and reject tampering
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-0 libayatana-appindicator3-1 libxdo3
+          export FOCUS_RELEASE_DIR="$PWD/.focus/releases/v$VERSION"
+          mkdir -p "$FOCUS_RELEASE_DIR"
+          cp unsigned/focus-linux-x86_64{,.sig} "$FOCUS_RELEASE_DIR/"
+          node scripts/desktop-release.mjs manifest
+          chmod +x unsigned/verify
+          unsigned/verify --ignored --exact updates::release_tests::verify_staged_release | tee verification.log
+          grep -F 'test result: ok. 1 passed' verification.log
+          mv "$FOCUS_RELEASE_DIR" verified
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: verified
+          path: verified/
+          if-no-files-found: error
+          retention-days: 2
+          overwrite: true
+
+  publish:
+    needs: verify
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: verified
+          path: verified
+      - name: Check draft checksums and publish at the build commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/github-release.py publish
+      - name: Check anonymous updater access
+        working-directory: verified
+        run: |
+          base='https://github.com/solk3lly/focus/releases/latest/download'
+          for asset in latest.json focus-linux-x86_64.sig focus-linux-x86_64; do
+            for attempt in {1..6}; do
+              if curl -fsSL --proto '=https' --proto-redir '=https' --max-time 90 "$base/$asset" -o "$RUNNER_TEMP/public" &&
+                  cmp "$asset" "$RUNNER_TEMP/public"; then break; fi
+              if [[ "$attempt" == 6 ]]; then exit 1; fi
+              sleep 10
+            done
+          done

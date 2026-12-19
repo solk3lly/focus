@@ -1,0 +1,12 @@
+node_modules/
+.env
+.env.*
+__pycache__/
+.focus/
+dist/
+src/catalog/library/
+*.key
+*.pem
+*.dump
+*.backup
+*.sql.gz

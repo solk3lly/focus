@@ -1,0 +1,440 @@
+@font-face {
+  font-family: OpenDyslexic;
+  src: url('/study/reader-assets/fonts/OpenDyslexic-400.woff') format('woff');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: OpenDyslexic;
+  src: url('/study/reader-assets/fonts/OpenDyslexic-700.woff') format('woff');
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+}
+@font-face {
+  font-family: ReaderLiterata;
+  src: url('/study/reader-assets/fonts/Literata-400.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: ReaderLiterata;
+  src: url('/study/reader-assets/fonts/Literata-700.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+}
+@font-face {
+  font-family: ReaderOldStandard;
+  src: url('/study/reader-assets/fonts/OldStandard-400.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: ReaderOldStandard;
+  src: url('/study/reader-assets/fonts/OldStandard-700.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+}
+.odd-reader-shell {
+  height: 100dvh;
+  padding-block: clamp(8px, 2dvh, 20px);
+  overflow: hidden;
+}
+.odd-reader-shell > .view-content,
+.reading-view {
+  height: 100%;
+}
+.reading-view {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 12px;
+}
+.reading-toolbar,
+.reading-pagination,
+.reading-citation-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.reading-toolbar {
+  max-height: 50dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--frame-pad);
+  background: var(--header-surface);
+  border-radius: var(--r-frame);
+  border: 1px solid var(--line);
+}
+.reading-material-title {
+  margin: 0 0 12px;
+}
+.reading-pagination {
+  margin: 20px 0 28px;
+  padding-block: 12px;
+  border-block: 1px solid var(--line);
+}
+.reading-pagination form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.reading-pagination input {
+  width: 74px;
+}
+.reading-pagination .btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.reading-layout {
+  display: grid;
+  grid-template-columns: minmax(170px, 230px) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: 36px;
+}
+.reading-view [hidden] {
+  display: none !important;
+}
+.reading-outline,
+.reading-content {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+.reading-outline {
+  align-self: start;
+  max-height: 100%;
+  padding: var(--frame-pad);
+  font-size: .875rem;
+  border-radius: var(--r-frame);
+  background: var(--surface-input);
+}
+.reading-outline summary {
+  font-weight: 600;
+  padding: 8px 0 16px;
+  cursor: pointer;
+}
+.reading-outline ol {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.reading-outline a {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px;
+  padding: 8px;
+  border-radius: var(--r-inner);
+  line-height: 1.45;
+  text-decoration: none;
+}
+.reading-outline a:hover {
+  text-decoration: underline;
+}
+.reading-outline a[aria-current] {
+  font-weight: 750;
+  background: var(--surface-selected);
+}
+.reading-outline .outline-level-3 {
+  padding-left: 12px;
+}
+.reading-outline .outline-level-4 {
+  padding-left: 20px;
+}
+.reading-content {
+  /* Keep absolute pagination labels and proof annotations inside this scroller. */
+  position: relative;
+  min-width: 0;
+  padding: 16px clamp(16px, 3vw, 40px) 24px;
+  background: var(--surface-input);
+  border-radius: var(--r-panel);
+}
+.reading-body {
+  max-width: var(--reading-width, 70ch);
+  margin: 28px auto 44px;
+  color: var(--text-main);
+  font-family: var(--reading-font, var(--ui-font));
+  font-size: var(--reading-size, 18px);
+  line-height: var(--reading-leading, 1.7);
+  font-weight: var(--reading-weight, 400);
+  overflow-wrap: break-word;
+}
+.odd-subject .reading-body
+  :is(p, li, dt, dd, figcaption, th, td, blockquote, h1, h2, h3, h4, h5, h6, a, span, small) {
+  font-family: var(--reading-font, var(--ui-font));
+  letter-spacing: var(--reading-letter-spacing, 0);
+  word-spacing: var(--reading-word-spacing, 0);
+}
+.reading-body p {
+  margin: 0 0 1em;
+}
+.odd-subject .reading-body :is(h1, h2) {
+  margin: 1.7em 0 0.7em;
+  font-size: 1.4em;
+  line-height: 1.3;
+}
+.odd-subject .reading-body :is(h3, h4) {
+  margin: 1.5em 0 0.6em;
+  font-size: 1.15em;
+  line-height: 1.4;
+}
+.reading-body > :first-child {
+  margin-top: 0;
+}
+.reading-body :is(strong, b) {
+  font-weight: 700;
+}
+.reading-body :is(img, svg) {
+  max-width: 100%;
+  height: auto;
+}
+.reading-body figure {
+  margin: 1.5em 0;
+}
+.reading-body figure img {
+  display: block;
+  margin: auto;
+}
+.reading-body figcaption {
+  margin-top: 0.7em;
+  font-size: 0.9em;
+  text-align: left;
+}
+.reading-body img {
+  background: var(--reading-image-paper);
+  color: var(--reading-image-ink);
+}
+.reading-body table {
+  font: inherit;
+  display: block;
+  max-width: 100%;
+  overflow: auto;
+  border-collapse: collapse;
+  margin: 1.4em 0;
+}
+.reading-body :is(th, td) {
+  padding: 0.45em 0.7em;
+  border: 1px solid var(--line);
+  vertical-align: top;
+}
+.reading-body
+  :is(math[display='block'], mjx-container[display='true'], .reading-equation) {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 6px 0;
+  letter-spacing: normal;
+  word-spacing: normal;
+  text-align: center;
+}
+.reading-body math,
+.reading-body mjx-container {
+  letter-spacing: normal;
+  word-spacing: normal;
+  font-weight: normal;
+}
+/* Inline SVGs must scroll at the chosen font size, rather than inherit the
+   responsive image rule's shrinking. Copying the SVG baseline to this box
+   preserves the alignment of short expressions in ordinary paragraphs. */
+.reading-body mjx-container.reading-inline-math:not([display='true']) {
+  display: inline-block;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  line-height: 0;
+  vertical-align: var(--reading-math-baseline, 0);
+  text-align: left;
+}
+.reading-body mjx-container.reading-inline-math:not([display='true']) > svg {
+  max-width: none;
+  vertical-align: 0 !important;
+}
+/* MathJax writes an intrinsic min-width inline for long display equations.
+   Allow the existing horizontal scroller to contain that intrinsic width. */
+.reading-body mjx-container[display='true'] {
+  min-width: 0 !important;
+  justify-content: safe center !important;
+}
+.reading-body mjx-container[display='true'] > svg {
+  max-width: none;
+}
+.reading-body [id] {
+  scroll-margin-top: 16px;
+}
+.reading-body [data-extraction-gap] {
+  border: 1px dashed currentColor;
+  min-height: 48px;
+}
+.reading-status {
+  padding: 12px 0;
+  max-width: 75ch;
+  color: var(--text-subtle);
+}
+.reading-bibliography {
+  margin-top: 36px;
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
+}
+.reading-citation-row {
+  align-items: start;
+  flex-wrap: nowrap;
+}
+.reading-citation-row p {
+  margin: 0;
+  font-size: var(--ui-type-label);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.reading-citation-row button {
+  flex-shrink: 0;
+}
+.reading-preferences-disclosure[open] {
+  flex-basis: 100%;
+  min-width: 0;
+}
+.reading-preferences-disclosure > summary {
+  cursor: pointer;
+  min-height: 44px;
+  padding: 10px 12px;
+  border-radius: var(--ui-radius);
+}
+.reading-preferences-disclosure > summary:hover {
+  background: var(--surface-raised-strong);
+}
+.reading-preferences {
+  max-width: 920px;
+}
+.reading-preferences.compact {
+  padding: 16px;
+  margin-inline: auto;
+}
+.reading-preference-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 20px 24px;
+}
+.reading-preference-grid .field:has(output) { grid-template-columns:1fr auto; }
+.reading-preference-grid input { grid-column:1/-1; }
+.reading-preference-grid .field {
+  min-width: 0;
+}
+.reading-preference-grid input[type='range'] {
+  width: 100%;
+  min-height: 44px;
+  padding: 0;
+  accent-color: var(--accent-main);
+}
+.reading-preference-grid select {
+  max-width: 100%;
+  width: 100%;
+}
+.reading-size > .button-row {
+  gap: 12px;
+  margin: 8px 0;
+}
+.reading-size button {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.reading-size .icon {
+  width: 1em;
+  height: 1em;
+}
+.reading-size > .field {
+  margin-top: 4px;
+}
+.odd-subject .reading-library > h2 {
+  margin-bottom: 14px;
+}
+.odd-subject .reading-library > .button-row {
+  margin-bottom: 12px;
+}
+.reading-library input {
+  width: min(100%, 580px);
+}
+.reading-library-list > article {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 24px;
+  padding: 22px 0;
+  border-bottom: 1px solid var(--line);
+}
+.odd-subject .reading-library-list h3 {
+  margin: 0 0 6px;
+  font-size: var(--ui-type-section);
+  font-weight: 750;
+}
+.reading-library-list .small {
+  margin: 0;
+}
+.reading-library-list .button-row {
+  margin: 0;
+}
+@media (max-width: 1100px) {
+  .reading-layout {
+    grid-template-columns: minmax(150px, 190px) minmax(0, 1fr);
+    gap: 24px;
+  }
+}
+@media (max-width: 800px) {
+  .reading-layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    gap: 8px;
+  }
+  .reading-outline { max-height: min(26dvh, 280px); }
+  .reading-outline summary { padding-block: 4px; }
+  .reading-library-list > article {
+    grid-template-columns: minmax(0, 1fr);
+    align-items: start;
+    gap: 12px;
+  }
+}
+@media (max-width: 520px) {
+  .reading-toolbar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px;
+  }
+  .reading-toolbar > a {
+    overflow-wrap: anywhere;
+  }
+  .reading-preferences-disclosure[open] {
+    grid-column: 1 / -1;
+    min-width: 0;
+  }
+  .reading-preference-grid {
+    grid-template-columns: 1fr;
+  }
+  .reading-pagination {
+    gap: 12px;
+  }
+  .reading-pagination > .btn {
+    flex: 1 1 0;
+    min-width: 0;
+    padding-inline: 8px;
+    overflow-wrap: anywhere;
+    font-size: var(--ui-type-small);
+  }
+  .reading-pagination form {
+    order: 3;
+    width: 100%;
+    justify-content: center;
+  }
+  .reading-citation-row {
+    flex-wrap: wrap;
+  }
+  .reading-preferences.compact { padding: 8px; }
+}

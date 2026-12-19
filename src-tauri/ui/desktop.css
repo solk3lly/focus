@@ -1,0 +1,39 @@
+focus-desktop-settings {
+  display: grid;
+  gap: 10px;
+  padding-block: 16px;
+  border-block: 1px solid var(--line);
+  color: var(--ink);
+  font: 500 15px/1.4 var(--font-body);
+}
+focus-desktop-settings div {display:flex; gap:8px; flex-wrap:wrap}
+focus-desktop-settings :is(output, small), .desktop-news small {font-size: 13px; color: var(--muted)}
+focus-desktop-settings button, .desktop-news button {
+  background: var(--panel);
+  border: 1px solid var(--control-line);
+  color: var(--ink);
+  font: 600 14px var(--font-body);
+  padding: 9px 13px;
+  border-radius: var(--r-control);
+  cursor:pointer;
+}
+focus-desktop-settings button:disabled {opacity:.6;cursor:default}
+focus-desktop-settings button[hidden] {display:none}
+focus-desktop-settings button:enabled:hover {background:var(--accent-tint)}
+dialog.desktop-news {
+  width: min(440px, 90vw);
+  max-height: 90dvh;
+  overflow: auto;
+  margin:auto;
+  padding:24px;
+  background:var(--panel);
+  color:var(--ink);
+  border:1px solid var(--line);
+  border-radius:var(--r-panel);
+  font: 500 16px/1.5 var(--font-body);
+}
+.desktop-news::backdrop {background:var(--overlay)}
+.desktop-news h2 {margin:4px 0 16px;font-size:24px}
+.desktop-news ul {padding-inline-start:20px; margin:0 0 22px}
+.desktop-news li + li {margin-top:10px}
+.desktop-news button {background:var(--accent); color:var(--accent-ink); border-color:transparent}

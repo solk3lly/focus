@@ -1,0 +1,455 @@
+{
+  "mathjaxVersion": "4.1.3",
+  "assets": [
+    {
+      "file": "mathjax/input/tex/extensions/cancel.js",
+      "sha256": "9ff91ff84d9776606cdb66da62ffe9bb39cfdfabcf070f214d35e553689ffece",
+      "bytes": 2255,
+      "source": "node_modules\\mathjax\\input\\tex\\extensions\\cancel.js"
+    },
+    {
+      "file": "mathjax/input/tex/extensions/enclose.js",
+      "sha256": "5301d91e2e7d6f86a29c13c1b9726b7476b9de9b1745011886c914372fab4cf3",
+      "bytes": 1731,
+      "source": "node_modules\\mathjax\\input\\tex\\extensions\\enclose.js"
+    },
+    {
+      "file": "mathjax/LICENSE",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "bytes": 11358,
+      "source": "node_modules\\mathjax\\LICENSE"
+    },
+    {
+      "file": "mathjax/tex-mml-svg.js",
+      "sha256": "f2d1b40413f9c631ce5a074d10727716f89e8099b61a0fd083316eadf3abe173",
+      "bytes": 1849738,
+      "source": "node_modules\\mathjax\\tex-mml-svg.js"
+    },
+    {
+      "file": "fonts/mathjax-newcm-font/svg/dynamic/accents-b-i.js",
+      "sha256": "edcf0435504f4facfd7d195538dbe5e018b0758d96ba97f05c830b2d24eaabdf",
+      "bytes": 148254,
+      "source": "node_modules\\@mathjax\\mathjax-newcm-font\\svg\\dynamic\\accents-b-i.js"
+    },
+    {
+      "file": "fonts/mathjax-newcm-font/svg/dynamic/accents.js",
+      "sha256": "bdc6e60916bdcd396fb99410f3f594d069bd85d19c1a6d9cbb27d898851e1c32",
+      "bytes": 68650,
+      "source": "node_modules\\@mathjax\\mathjax-newcm-font\\svg\\dynamic\\accents.js"
+    },
+    {
+      "file": "fonts/mathjax-newcm-font/svg/dynamic/arabic.js",
+      "sha256": "18d6da0cbf09e113cc584362eeeb4bf7dd9394d41fed775281e173a180ccb6e6",
+      "bytes": 88760,
+      "source": "node_modules\\@mathjax\\mathjax-newcm-font\\svg\\dynamic\\arabic.js"
+    },
+    {
+      "file": "fonts/mathjax-newcm-font/svg/dynamic/arrows.js",
+      "sha256": "fc9b7ab69c0eefafc4cff2a3a1607e512f0387d6b4edeb8b94fdb463286f9415",
+      "bytes": 224166,
+      "source": "node_modules\\@mathjax\\mathjax-newcm-font\\svg\\dynamic\\arrows.js"
+    },
+    {
+      "file": "fonts/mathjax-newcm-font/svg/dynamic/braille-d.js",
+      "sha256": "df2019018cb7c60973a513beeb5c122e50125bfa73a9607baf36a453414eb6d2",
+      "bytes": 251204,
+      "source": "node_modules\\@mathjax\\mathjax-newcm-font\\svg\\dynamic\\braille-d.js"
+    },
+    {
+      "file": "fonts/mathjax-newcm-font/svg/dynamic/braille.js",
+      "sha256": "5b921f5a247101cdfa6138edcbc360ba32695300fe28fa9a2a66bbf07638344b",
+      "bytes": 110311,
+      "source": "node_modules\\@mathjax\\mathjax-newcm-font\\svg\\dynamic\\braille.js"
+    },
+    {
+      "file": "fonts/mathjax-newcm-font/svg/dynamic/calligraphic.js",
+      "sha256": "dda4bbba7fb159e31cef5a819e9a96d839ab0fc3bc358d303fbd7897e4a96497",
+      "bytes": 39877,
+      "source": "node_modules\\@mathjax\\mathjax-newcm-font\\svg\\dynamic\\calligraphic.js"
+    },
+    {
+      "file": "fonts/mathjax-newcm-font/svg/dynamic/cherokee.js",
+      "sha256": "b23972979159d90934484870116ee91c0890a2dfcefe16e3cb394c4aa3813373",
+      "bytes": 196349,
+      "source": "node_modules\\@mathjax\\mathjax-newcm-font\\svg\\dynamic\\cherokee.js"
+    },
+    {
+      "file": "fonts/mathjax-newcm-font/svg/dynamic/cyrillic-ss.js",
+      "sha256": "c7ba0a9b414f759a05216ea7e237c9011cb6f25290abfe05fcbc594309ad047e",
+      "bytes": 291883,
+      "source": "node_modules\\@mathjax\\mathjax-newcm-font\\svg\\dynamic\\cyrillic-ss.js"
+    },
+    {
+      "file": "fonts/mathjax-newcm-font/svg/dynamic/cyrillic.js",
+      "sha256": "64d94eb15c4cb90986839d401ea00ba41d126710d7c72d81f5f3107ec3b3c946",
+      "bytes": 697152,
+      "source": "node_modules\\@mathjax\\mathjax-newcm-font\\svg\\dynamic\\cyrillic.js"
+    },
+    {
+      "file": "fonts/mathjax-newcm-font/svg/dynamic/devanagari.js",
+      "sha256": "e41eb2e15b7303f6e1837a24e3bf9dacf63de3c71a7c7f9e75d94ab37023811d",
+      "bytes": 85049,
+      "source": "node_modules\\@mathjax\\mathjax-newcm-font\\svg\\dynamic\\devanagari.js"
+    },
+    {
+      "file": "fonts/mathjax-newcm-font/svg/dynamic/double-struck.js",
+      "sha256": "f102fa970da97f3cfa5adb8cd38ec6db24e3fe8571877bb1a89f512c1a3d788b",
+      "bytes": 41826,
+      "source": "node_modules\\@mathjax\\mathjax-newcm-font\\svg\\dynamic\\double-struck.js"
+    },
+    {
+      "file": "fonts/mathjax-newcm-font/svg/dynamic/fraktur.js",
+      "sha256": "76e39aa8ca3f362c400c4fea40ed417660043dd0b83b72c7d802450058a759d0",
+      "bytes": 76776,
+      "source": "node_modules\\@mathjax\\mathjax-newcm-font\\svg\\dynamic\\fraktur.js"
+    },
+    {
+      "file": "fonts/mathjax-newcm-font/svg/dynamic/greek-ss.js",
+      "sha256": "9b034754209b87d077591d65b4855573dc098046c34514ea7e7c478133b1a7f4",
+      "bytes": 540878,
+      "source": "node_modules\\@mathjax\\mathjax-newcm-font\\svg\\dynamic\\greek-ss.js"
+    },
+    {
+      "file": "fonts/mathjax-newcm-font/svg/dynamic/greek.js",
+      "sha256": "9b5ebeb1e8f5aa25f296d39b012a3f4922f465d446756dee9a516637a42c04a1",
+      "bytes": 1065590,
+      "source": "node_modules\\@mathjax\\mathjax-newcm-font\\svg\\dynamic\\greek.js"
+    },
+    {
+      "file": "fonts/mathjax-newcm-font/svg/dynamic/hebrew.js",
+      "sha256": "52f0df947909f8caabd1e4b1b72cdd9f3e37de27360b10ae4d98884e7cf1c80d",
+      "bytes": 244894,
+      "source": "node_modules\\@mathjax\\mathjax-newcm-font\\svg\\dynamic\\hebrew.js"
+    },
+    {
+      "file": "fonts/mathjax-newcm-font/svg/dynamic/latin-b.js",
+      "sha256": "22c9de18c2fee74ac6ff0adbad0ecf7c780822dcd2603c6bb218bd5f486e32b9",
+      "bytes": 299225,
+      "source": "node_modules\\@mathjax\\mathjax-newcm-font\\svg\\dynamic\\latin-b.js"
+    },
+    {
+      "file": "fonts/mathjax-newcm-font/svg/dynamic/latin-bi.js",
+      "sha256": "4399c3dd787317a667d61fa4c40fe0ee1f702209e4e45ac864c74bbf1d34357b",
+      "bytes": 454548,
+      "source": "node_modules\\@mathjax\\mathjax-newcm-font\\svg\\dynamic\\latin-bi.js"
+    },
+    {
+      "file": "fonts/mathjax-newcm-font/svg/dynamic/latin-i.js",
+      "sha256": "0dcc81b3e1cd9548ae8bb028d5ba8073eb980b5d8681712c8812a060d5cc17c2",
+      "bytes": 489725,
+      "source": "node_modules\\@mathjax\\mathjax-newcm-font\\svg\\dynamic\\latin-i.js"
+    },
+    {
+      "file": "fonts/mathjax-newcm-font/svg/dynamic/latin.js",
+      "sha256": "3fe0a23251c9ca0ad0d49e1de473bca3219d34d6a74e1af99f8dde33ce542d2f",
+      "bytes": 358681,
+      "source": "node_modules\\@mathjax\\mathjax-newcm-font\\svg\\dynamic\\latin.js"
+    },
+    {
+      "file": "fonts/mathjax-newcm-font/svg/dynamic/marrows.js",
+      "sha256": "e92a11db595202c2bce8f1cd5efc300a5de94c79bf9f7b4e496be9328c686b1b",
+      "bytes": 41393,
+      "source": "node_modules\\@mathjax\\mathjax-newcm-font\\svg\\dynamic\\marrows.js"
+    },
+    {
+      "file": "fonts/mathjax-newcm-font/svg/dynamic/math.js",
+      "sha256": "1168f21b95848ea80db254eb32fbc63481c351f9df238915643506d80a6dd8d9",
+      "bytes": 197074,
+      "source": "node_modules\\@mathjax\\mathjax-newcm-font\\svg\\dynamic\\math.js"
+    },
+    {
+      "file": "fonts/mathjax-newcm-font/svg/dynamic/monospace-ex.js",
+      "sha256": "92ec26c77be08704c465a957217687ff2736cf4d8d18a58b2bd010ce649333b7",
+      "bytes": 624523,
+      "source": "node_modules\\@mathjax\\mathjax-newcm-font\\svg\\dynamic\\monospace-ex.js"
+    },
+    {
+      "file": "fonts/mathjax-newcm-font/svg/dynamic/monospace-l.js",
+      "sha256": "3aad85193119ba4d71da7c95df66554e45ead174ed7b25a4b523a854d6359067",
+      "bytes": 388303,
+      "source": "node_modules\\@mathjax\\mathjax-newcm-font\\svg\\dynamic\\monospace-l.js"
+    },
+    {
+      "file": "fonts/mathjax-newcm-font/svg/dynamic/monospace.js",
+      "sha256": "fc22ed39fafbd7d30f8d3e8b7d350ddeb06434c4db1cb29f0bbe50c46fa9dfa4",
+      "bytes": 84041,
+      "source": "node_modules\\@mathjax\\mathjax-newcm-font\\svg\\dynamic\\monospace.js"
+    },
+    {
+      "file": "fonts/mathjax-newcm-font/svg/dynamic/mshapes.js",
+      "sha256": "f8a11c192f301fbecf92d0c5e3b080ef8cb50b15b15cda2d6eeac96f6a4a69b0",
+      "bytes": 44017,
+      "source": "node_modules\\@mathjax\\mathjax-newcm-font\\svg\\dynamic\\mshapes.js"
+    },
+    {
+      "file": "fonts/mathjax-newcm-font/svg/dynamic/phonetics-ss.js",
+      "sha256": "85b1b5288b673d699d07f2e9f846eaa2301fb276523c4ed0aae02b4a32a23872",
+      "bytes": 174026,
+      "source": "node_modules\\@mathjax\\mathjax-newcm-font\\svg\\dynamic\\phonetics-ss.js"
+    },
+    {
+      "file": "fonts/mathjax-newcm-font/svg/dynamic/phonetics.js",
+      "sha256": "e7dd538320c346b5d552a8a5a68d5ffc623c0c29114776ef785d4eca9ecca8e4",
+      "bytes": 247975,
+      "source": "node_modules\\@mathjax\\mathjax-newcm-font\\svg\\dynamic\\phonetics.js"
+    },
+    {
+      "file": "fonts/mathjax-newcm-font/svg/dynamic/PUA.js",
+      "sha256": "3a068af32503b9f9e0338a011cef129d581d8f6d6546ed46e91dd3f01a579875",
+      "bytes": 358853,
+      "source": "node_modules\\@mathjax\\mathjax-newcm-font\\svg\\dynamic\\PUA.js"
+    },
+    {
+      "file": "fonts/mathjax-newcm-font/svg/dynamic/sans-serif-b.js",
+      "sha256": "1bce54cbabef44ca6b1e1bc1dabd11f621fe425a0d975867fd8bf00bd10ba21f",
+      "bytes": 195224,
+      "source": "node_modules\\@mathjax\\mathjax-newcm-font\\svg\\dynamic\\sans-serif-b.js"
+    },
+    {
+      "file": "fonts/mathjax-newcm-font/svg/dynamic/sans-serif-bi.js",
+      "sha256": "d6ac40a6caf7f61592d0a45ff03eb375de30062e2b70f95db598185769030ae4",
+      "bytes": 196878,
+      "source": "node_modules\\@mathjax\\mathjax-newcm-font\\svg\\dynamic\\sans-serif-bi.js"
+    },
+    {
+      "file": "fonts/mathjax-newcm-font/svg/dynamic/sans-serif-ex.js",
+      "sha256": "852ba996c20a36b984018b5641ed5c5895112b77aaa7e0173bb06362077b628f",
+      "bytes": 495167,
+      "source": "node_modules\\@mathjax\\mathjax-newcm-font\\svg\\dynamic\\sans-serif-ex.js"
+    },
+    {
+      "file": "fonts/mathjax-newcm-font/svg/dynamic/sans-serif-i.js",
+      "sha256": "77c481750a0b273d641f7a642c3d89c74a5b625f0aec36584eddf19cb75f6bf8",
+      "bytes": 225083,
+      "source": "node_modules\\@mathjax\\mathjax-newcm-font\\svg\\dynamic\\sans-serif-i.js"
+    },
+    {
+      "file": "fonts/mathjax-newcm-font/svg/dynamic/sans-serif-r.js",
+      "sha256": "fb99cd06b5990b883036e3203f39723c2e50da9762dd4f801169df97d76672e8",
+      "bytes": 204240,
+      "source": "node_modules\\@mathjax\\mathjax-newcm-font\\svg\\dynamic\\sans-serif-r.js"
+    },
+    {
+      "file": "fonts/mathjax-newcm-font/svg/dynamic/sans-serif.js",
+      "sha256": "4c325362331ce14feff7332631a2db37df8dd545e7eb62ef337e3a4be691d5be",
+      "bytes": 213273,
+      "source": "node_modules\\@mathjax\\mathjax-newcm-font\\svg\\dynamic\\sans-serif.js"
+    },
+    {
+      "file": "fonts/mathjax-newcm-font/svg/dynamic/script.js",
+      "sha256": "02c2e421a5309b5200c968d56e8a22053f57a660c0879b54de466ab99316e061",
+      "bytes": 70613,
+      "source": "node_modules\\@mathjax\\mathjax-newcm-font\\svg\\dynamic\\script.js"
+    },
+    {
+      "file": "fonts/mathjax-newcm-font/svg/dynamic/shapes.js",
+      "sha256": "be4a606ac2b8321a87411d6c88e78ac2c46cbe06b42a68cc1d43c2d977e0e493",
+      "bytes": 106873,
+      "source": "node_modules\\@mathjax\\mathjax-newcm-font\\svg\\dynamic\\shapes.js"
+    },
+    {
+      "file": "fonts/mathjax-newcm-font/svg/dynamic/symbols-b-i.js",
+      "sha256": "2656e50ad4b2094edce8f1364b75c7a0b7f8c50e49f354ba5f5e04b3769c62c9",
+      "bytes": 134477,
+      "source": "node_modules\\@mathjax\\mathjax-newcm-font\\svg\\dynamic\\symbols-b-i.js"
+    },
+    {
+      "file": "fonts/mathjax-newcm-font/svg/dynamic/symbols.js",
+      "sha256": "5021d75911173a5bf60b5709598ab89206baca5e1e7d608b7f5325070dfefc1e",
+      "bytes": 175877,
+      "source": "node_modules\\@mathjax\\mathjax-newcm-font\\svg\\dynamic\\symbols.js"
+    },
+    {
+      "file": "fonts/mathjax-newcm-font/svg/dynamic/variants.js",
+      "sha256": "6947cf8203f41afea9bf9ceff25189dd0575b34c94110636763570842a713a9c",
+      "bytes": 16610,
+      "source": "node_modules\\@mathjax\\mathjax-newcm-font\\svg\\dynamic\\variants.js"
+    },
+    {
+      "file": "fonts/mathjax-newcm-font/svg.js",
+      "sha256": "74bd530bfc8944f8acecc14519e4623127b0014060a8544f075f3be31bfc6b0d",
+      "bytes": 976702,
+      "source": "@mathjax/mathjax-newcm-font 4.1.3"
+    },
+    {
+      "file": "fonts/Literata-400.woff2",
+      "sha256": "a60c193b55766b68b922e2327e15c2d8c145532f283a27c3411b9c47a8583d18",
+      "bytes": 20420,
+      "source": "@fontsource/literata"
+    },
+    {
+      "file": "fonts/Literata-700.woff2",
+      "sha256": "1f2985e0fc368aac76f95b847cd05ef6ec4bac2733a648098c62edf990756cf5",
+      "bytes": 22004,
+      "source": "@fontsource/literata"
+    },
+    {
+      "file": "licenses/Literata-OFL.txt",
+      "sha256": "9895ebc015226accf416b758ac1ca02a2fb4f83a89d316791ef697c3dc0852aa",
+      "bytes": 4506,
+      "source": "@fontsource/literata"
+    },
+    {
+      "file": "fonts/OldStandard-400.woff2",
+      "sha256": "52d24e5960257c67b198c2e9098fc9663dbced0e0e2fc3f305987cdfa350caaf",
+      "bytes": 23676,
+      "source": "@fontsource/old-standard-tt"
+    },
+    {
+      "file": "fonts/OldStandard-700.woff2",
+      "sha256": "c2f2e80290b457a7e8039303255528d17e0ef58760f986070cd832b55b00b946",
+      "bytes": 24016,
+      "source": "@fontsource/old-standard-tt"
+    },
+    {
+      "file": "licenses/OldStandard-OFL.txt",
+      "sha256": "ed5dcc0992fb44cf5aa22ee2596890052c374ac2d03f55e5de4775d9af71fade",
+      "bytes": 4558,
+      "source": "@fontsource/old-standard-tt"
+    },
+    {
+      "file": "fonts/OpenDyslexic-400.woff",
+      "sha256": "7465efa8054da355ee52d1c0404bab60cb2fe1eabfc1cfcecfc37679be4ecb58",
+      "bytes": 115096,
+      "source": "https://raw.githubusercontent.com/antijingoist/opendyslexic/master/compiled/OpenDyslexic-Regular.woff"
+    },
+    {
+      "file": "fonts/OpenDyslexic-700.woff",
+      "sha256": "2dc180ab7df58833b64ed4a871c51adbe3c53936ca4ac3200c109b26d731075b",
+      "bytes": 121096,
+      "source": "https://raw.githubusercontent.com/antijingoist/opendyslexic/master/compiled/OpenDyslexic-Bold.woff"
+    },
+    {
+      "file": "licenses/OpenDyslexic-OFL.txt",
+      "sha256": "caafcccfb70fc72458fcbda812ec8f0a06cb300cbabb87eabbb30b946124394b",
+      "bytes": 4453,
+      "source": "https://raw.githubusercontent.com/antijingoist/opendyslexic/master/OFL.txt"
+    },
+    {
+      "file": "fonts/Nunito-cyrillic-ext.woff2",
+      "sha256": "88985ca614d50fbe06bf527b0d67703d01cab729d744e41c1b5b6bf67c3a08e5",
+      "bytes": 28928,
+      "source": "solk3lly/ruangbelajar@96ec763"
+    },
+    {
+      "file": "fonts/Nunito-cyrillic.woff2",
+      "sha256": "63b14e3ef0966785438b8947380dfbcad178cbd3c6a5ed2172672ca0d8b839ac",
+      "bytes": 20776,
+      "source": "solk3lly/ruangbelajar@96ec763"
+    },
+    {
+      "file": "fonts/Nunito-latin-ext.woff2",
+      "sha256": "2c8d792869818ecb253a46bc3c63c7013df7aac2f69291c3c85e5cdc94160960",
+      "bytes": 35588,
+      "source": "solk3lly/ruangbelajar@96ec763"
+    },
+    {
+      "file": "fonts/Nunito-latin.woff2",
+      "sha256": "ba344451eab25b217a165363b1982048a5e5830a0daf36577973955a04cac793",
+      "bytes": 39128,
+      "source": "solk3lly/ruangbelajar@96ec763"
+    },
+    {
+      "file": "mathjax/sre/mathmaps/af.json",
+      "sha256": "b906ca6e91517ac8d6f87c304223839c9998daf2d29ac8d79ce5fa967c23dc77",
+      "bytes": 267392,
+      "source": "node_modules\\mathjax\\sre\\mathmaps\\af.json"
+    },
+    {
+      "file": "mathjax/sre/mathmaps/base.json",
+      "sha256": "72558700556d997a95e9281044e330eba9a472dda43642a9b5cc0483294d875f",
+      "bytes": 217157,
+      "source": "node_modules\\mathjax\\sre\\mathmaps\\base.json"
+    },
+    {
+      "file": "mathjax/sre/mathmaps/ca.json",
+      "sha256": "750a034984f3b5966a2a391eb5ad0c7b50bfa02eb576a82656a0bf43ebe34ee7",
+      "bytes": 247328,
+      "source": "node_modules\\mathjax\\sre\\mathmaps\\ca.json"
+    },
+    {
+      "file": "mathjax/sre/mathmaps/da.json",
+      "sha256": "92b82e15916673ebdcbdd6927aa491a18cf4780432733e534e1071b98b176dae",
+      "bytes": 247368,
+      "source": "node_modules\\mathjax\\sre\\mathmaps\\da.json"
+    },
+    {
+      "file": "mathjax/sre/mathmaps/de.json",
+      "sha256": "2e56ac4f5a4ce6f831a69c34a81b66d4e260bba4a019499518f356888c146fa5",
+      "bytes": 284080,
+      "source": "node_modules\\mathjax\\sre\\mathmaps\\de.json"
+    },
+    {
+      "file": "mathjax/sre/mathmaps/en.json",
+      "sha256": "5e60d1843351966a159cc409eb73e9abc7c7e375a3311c40d35843d70fee79fb",
+      "bytes": 364204,
+      "source": "node_modules\\mathjax\\sre\\mathmaps\\en.json"
+    },
+    {
+      "file": "mathjax/sre/mathmaps/es.json",
+      "sha256": "3f273798257eac1bb39082724ac819a0940588aefd21275c2c43a1178badb61b",
+      "bytes": 250921,
+      "source": "node_modules\\mathjax\\sre\\mathmaps\\es.json"
+    },
+    {
+      "file": "mathjax/sre/mathmaps/euro.json",
+      "sha256": "564c10b1ecae3d161a50fbf13965b9d326d24d8c5e172152a16253f6334375ac",
+      "bytes": 12781,
+      "source": "node_modules\\mathjax\\sre\\mathmaps\\euro.json"
+    },
+    {
+      "file": "mathjax/sre/mathmaps/fr.json",
+      "sha256": "caf60a882b654ac18f5a168960aeeac014c27708c56195dd6d765aff728839df",
+      "bytes": 276403,
+      "source": "node_modules\\mathjax\\sre\\mathmaps\\fr.json"
+    },
+    {
+      "file": "mathjax/sre/mathmaps/hi.json",
+      "sha256": "debdb8fc8b1c56a7f1ac4f96bc566af9456632b58df556b3331debdf0c2c723d",
+      "bytes": 394568,
+      "source": "node_modules\\mathjax\\sre\\mathmaps\\hi.json"
+    },
+    {
+      "file": "mathjax/sre/mathmaps/it.json",
+      "sha256": "b476cbfb4a1e8f6112f69c51e6ebacf86ed4114a9c0b1fbfb419ac2944aa6cfa",
+      "bytes": 282065,
+      "source": "node_modules\\mathjax\\sre\\mathmaps\\it.json"
+    },
+    {
+      "file": "mathjax/sre/mathmaps/ko.json",
+      "sha256": "af7fd90bcf06736f5363b752d505d4cc7782bd725c6db4184edccdf56b24a87e",
+      "bytes": 392014,
+      "source": "node_modules\\mathjax\\sre\\mathmaps\\ko.json"
+    },
+    {
+      "file": "mathjax/sre/mathmaps/nb.json",
+      "sha256": "8d1ad78f81be49b569ce0011056f70501584843b5a5da8b21b4c2d8d38cb3ae3",
+      "bytes": 260745,
+      "source": "node_modules\\mathjax\\sre\\mathmaps\\nb.json"
+    },
+    {
+      "file": "mathjax/sre/mathmaps/nemeth.json",
+      "sha256": "16f30ad5bc7db02bbcce4623b108626f1a73d65660799891f23efd76dcaa333e",
+      "bytes": 227472,
+      "source": "node_modules\\mathjax\\sre\\mathmaps\\nemeth.json"
+    },
+    {
+      "file": "mathjax/sre/mathmaps/nn.json",
+      "sha256": "8481c038bfbf609f53053cb26f86c1de4c6eafebe1a80f909004b3a201b07166",
+      "bytes": 262158,
+      "source": "node_modules\\mathjax\\sre\\mathmaps\\nn.json"
+    },
+    {
+      "file": "mathjax/sre/mathmaps/sv.json",
+      "sha256": "7436531c326be9449bdbb41c74fcae4235fc58ff7c6816999e571ee636fd15f1",
+      "bytes": 271954,
+      "source": "node_modules\\mathjax\\sre\\mathmaps\\sv.json"
+    },
+    {
+      "file": "mathjax/sre/speech-worker.js",
+      "sha256": "80bd663f2d48505291dcc256728a4fe3be1be4b73d3675b905bd51b1c431745b",
+      "bytes": 425256,
+      "source": "node_modules\\mathjax\\sre\\speech-worker.js"
+    }
+  ]
+}

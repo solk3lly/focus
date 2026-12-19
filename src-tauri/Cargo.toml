@@ -1,0 +1,28 @@
+[package]
+name = "focus-desktop"
+version = "0.1.2"
+edition = "2021"
+publish = false
+
+[build-dependencies]
+tauri-build = "2"
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon","custom-protocol"] }
+tauri-plugin-updater = "2"
+tauri-plugin-single-instance = "2"
+ashpd = {version = "0.14", features = ["global_shortcuts"]}
+futures-util = "0.3"
+tokio = {version="1",features=["sync"]}
+postgres = {version = "0.19", features = ["with-serde_json-1"]}
+argon2 = "0.5"
+rand_core = {version = "0.6",features=["getrandom"]}
+sha2 = "0.10"
+serde = {version="1",features=["derive"]}
+serde_json = "1"
+regex = "1"
+unicode-normalization = "0.1"
+url = "2"
+
+[dev-dependencies]
+tauri = { version = "2", features = ["test"] }

@@ -1,0 +1,34 @@
+from pathlib import Path
+import runpy
+import unittest
+
+release = runpy.run_path(str(Path(__file__).parents[1] / "scripts/github-release.py"))
+version = release["version"]
+check = release["check_assets"]
+
+
+class DesktopRelease(unittest.TestCase):
+    def test_stable_versions_only(self):
+        self.assertGreater(version("1.10.0"), version("1.9.99"))
+        for value in ("1.2", "01.0.0", "v1.0.0", "1.2.3-rc.1", "1.0.0\n"):
+            with self.assertRaises(ValueError):
+                version(value)
+
+    def test_partial_draft_can_resume_but_cannot_publish(self):
+        expected = dict.fromkeys(release["ASSETS"], "sha256:abcd")
+        assets = [{"name": name, "state": "uploaded", "digest": digest}
+                  for name, digest in expected.items()]
+        self.assertEqual(check({"assets": assets}, expected), set(expected))
+        partial = {"assets": assets[:1]}
+        self.assertEqual(check(partial, expected, partial=True), {assets[0]["name"]})
+        with self.assertRaises(ValueError):
+            check(partial, expected)
+        for override in ({"digest": "wrong"}, {"state": "starter"}, {"name": "extra"}):
+            with self.assertRaises(ValueError):
+                check({"assets": [assets[0] | override]}, expected, partial=True)
+        with self.assertRaises(ValueError):
+            check({"assets": assets + assets}, expected)
+
+
+if __name__ == "__main__":
+    unittest.main()

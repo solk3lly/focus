@@ -1,0 +1,13 @@
+export const ODD_HOME = "/";
+export const FOCUS_HOME = "/focus/";
+export const oddPaths = [ODD_HOME, "/odd-subject", "/odd-subject/", "/odd-subject/index.html"];
+export const focusPaths = [FOCUS_HOME, "/focus", "/focus/index.html"];
+
+// Older Focus bookmarks use a fragment at the root, visible only to the browser.
+export function projectHome({pathname, searchParams, hash}) {
+  if (focusPaths.includes(pathname)) return FOCUS_HOME;
+  if (!oddPaths.includes(pathname)) return null;
+  if (pathname === ODD_HOME && searchParams.has("focusHandoff")) return FOCUS_HOME;
+  if (!searchParams.has("view") && /^#(timer|calendar|stats|progress)$/i.test(hash)) return FOCUS_HOME;
+  return ODD_HOME;
+}

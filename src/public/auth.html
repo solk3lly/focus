@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Focus · Odd Subject</title>
+  <link rel="icon" type="image/svg+xml" sizes="any" href="/favicon.svg?v=3">
+  <link rel="stylesheet" href="/styles/tokens.css">
+  <link rel="stylesheet" href="/styles/project-switcher.css">
+  <link rel="stylesheet" href="/styles/auth.css">
+  <script src="/theme-boot.js"></script>
+  <script type="module" src="/auth.mjs"></script>
+</head>
+<body>
+  <header hidden>
+    <project-switcher project="odd-subject" sign-in></project-switcher>
+    <select id="language" aria-label="Language">
+      <option value="id">Bahasa Indonesia</option>
+      <option value="en">English</option>
+    </select>
+  </header>
+  <main>
+    <noscript>Aktifkan JavaScript untuk masuk. Enable JavaScript to sign in.</noscript>
+    <p id="pending" role="status" hidden></p>
+    <section hidden>
+      <h1></h1>
+      <form>
+        <div class="field" id="email-label">
+          <label for="email"><span></span></label>
+          <input id="email" type="email" name="email" autocomplete="email" maxlength="254" aria-describedby="email-error" required>
+          <small id="email-error" aria-live="polite"></small>
+        </div>
+        <div class="field" id="password-label">
+          <label for="password"><span></span></label>
+          <div class="password">
+            <input id="password" type="password" name="password" autocomplete="current-password" aria-describedby="password-error" required>
+            <button type="button" id="reveal" aria-controls="password"></button>
+          </div>
+          <small id="password-error" aria-live="polite"></small>
+        </div>
+        <button id="submit"></button>
+      </form>
+      <p id="status" role="status"></p>
+      <nav><span id="account-prompt"></span> <button id="signup"></button></nav>
+    </section>
+  </main>
+</body>
+</html>

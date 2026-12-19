@@ -1,0 +1,79 @@
+project-switcher {
+  --menu-surface: var(--raised);
+  --menu-text: var(--ink);
+  --menu-muted: var(--muted);
+  --menu-hover: color-mix(in srgb, var(--menu-text) 6%, transparent);
+}
+.odd-subject project-switcher {
+  font-family: var(--ui-font);
+  --menu-surface: var(--surface-input);
+  --menu-text: var(--text-main);
+  --menu-muted: var(--text-subtle);
+}
+project-switcher .project-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  min-height: 44px;
+  padding: 4px 8px;
+  margin-inline: -8px;
+  border: 0;
+  border-radius: var(--r-inner);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+project-switcher .project-arrow { color: var(--menu-muted); flex: none; }
+project-switcher:has(:popover-open) .project-trigger,
+project-switcher .project-trigger:hover,
+project-switcher .project-options a:is(:hover, :focus-visible) { background: var(--menu-hover); }
+project-switcher .project-options {
+  position: fixed;
+  inset: auto;
+  width: min(332px, 100vw - 16px);
+  max-height: calc(100dvh - 16px);
+  overflow: auto;
+  margin: 0;
+  padding: var(--frame-pad);
+  border: 1px solid var(--line);
+  border-radius: var(--r-frame);
+  background: var(--menu-surface);
+  color: var(--menu-text);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.09), 0 2px 5px rgb(0 0 0 / 0.04);
+  font: 600 1rem/1.25 var(--font-body, var(--ui-font));
+  letter-spacing: normal;
+  white-space: normal;
+}
+project-switcher .project-options a {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px;
+  border-radius: var(--r-inner);
+  color: inherit;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+project-switcher .project-options svg { flex: none; }
+project-switcher .project-options small {
+  display: block;
+  margin-top: 3px;
+  font-size: 0.9rem;
+  font-weight: 450;
+  line-height: 1.35;
+  color: var(--menu-muted);
+}
+project-switcher .project-options a > span { flex:1; color:inherit; font-weight:560; }
+project-switcher .project-options a[aria-current] { background: var(--menu-hover); }
+project-switcher .project-trigger:focus-visible { outline-color: var(--menu-text); }
+
+.brand-mark { display:block; flex:none; }
+@media (max-width:360px) {
+  project-switcher.mobile-brand .project-name { display:none; }
+  project-switcher.odd-brand .project-trigger { gap:4px; }
+}

@@ -1,0 +1,17 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Focus",
+  "identifier": "io.github.solk3lly.focus",
+  "build": {"frontendDist": "web"},
+  "app": {
+    "withGlobalTauri": true,
+    "enableGTKAppId": true,
+    "windows": [{"label":"main", "create":false, "title":"Focus", "url":"focus/", "width":1160,"height":780,"minWidth":340,"minHeight":480,"focus":false}],
+    "security": {
+      "capabilities": [{"identifier":"desktop","windows":["main"],"permissions":[]}],
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost; worker-src 'self' blob:; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'self'"
+    }
+  },
+  "plugins": {"updater":{"pubkey":"dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDY0MDUxNDdDQzg2NDI5NEYKUldSUEtXVElmQlFGWk5WNXo4bkpsTmFkSngwUThEN1RzVHh6YXNORWRuRUUyMS9Sb0hVQ3BCS2cK","requireSignedVersion":true,"allowDowngrades":false}},
+  "bundle": {"active":false,"icon":["icons/icon.png"]}
+}

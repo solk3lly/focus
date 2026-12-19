@@ -1,0 +1,107 @@
+/* Structural notation for publisher-derived Fitch proofs. These strokes mark
+   assumptions and nested scopes; they are part of the teaching diagram. */
+.reading-body .reading-proof-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.reading-body table.fitch {
+  display: table;
+  width: max-content;
+  min-width: max-content;
+  max-width: none;
+  border-collapse: collapse;
+  line-height: 1.45;
+  letter-spacing: normal;
+  word-spacing: normal;
+}
+.reading-body table.fitch :is(td, th, tr) {
+  padding: 0 !important;
+  border: none !important;
+  vertical-align: baseline;
+}
+.reading-body table.fitch p {
+  margin: 0;
+}
+.reading-body table.fitch .fml-sr-only,
+.reading-body table.fitch .fml-subproof > div {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.reading-body table.fitch .fml-pline {
+  padding-right: 1ex !important;
+  text-align: right;
+  font-weight: normal;
+}
+.reading-body table.fitch .fml-fmla {
+  text-align: left;
+  white-space: nowrap;
+}
+.reading-body table.fitch .reading-tex {
+  display: inline-block;
+  width: max-content;
+  white-space: nowrap;
+}
+.reading-body table.fitch td.fml-just {
+  padding-left: 1em !important;
+  text-align: left;
+  white-space: nowrap;
+}
+.reading-body table.fitch :is(div.fml-fmla, div.fml-as) {
+  display: inline-block;
+  padding-inline: 1ex;
+}
+.reading-body table.fitch div.fml-as {
+  border-bottom: 1pt solid currentColor;
+}
+.reading-body table.fitch :is(div.fml-scope, div.fml-scope-start, div.fml-scope-end) {
+  display: inline;
+  height: 100%;
+  margin-left: 1em;
+  border-right: 1pt solid currentColor;
+}
+.reading-body table.fitch div.fml-scope {
+  padding-top: 2ex;
+}
+.reading-body table.fitch div.fml-scope-start {
+  padding-bottom: 1ex;
+  margin-top: 0.5ex;
+}
+.reading-body table.fitch div.fml-scope-end {
+  padding-block: 0.5ex;
+  margin-bottom: 0.5ex;
+}
+.reading-body .fxblank {
+  display: inline-block;
+  height: 0;
+  overflow: hidden;
+}
+.reading-body .ltx_font_bold {
+  font-weight: 700;
+}
+.reading-body .ltx_font_italic {
+  font-style: italic;
+}
+/* Source labels (B1, G2, therefore, etc.) carry the argument references.
+   Browser-generated bullets or numbers would add a second, false label. */
+.reading-body :is(ol.ltx_enumerate, ul.ltx_itemize) {
+  list-style: none;
+  padding-inline-start: 2.5em;
+}
+.reading-body .ltx_item {
+  margin-block: 0.4em;
+}
+.reading-body .ltx_item > .ltx_tag_item {
+  float: left;
+  min-width: 2em;
+  margin-inline-start: -2.5em;
+  text-align: right;
+}
+.reading-body .ltx_item > .ltx_para:first-of-type,
+.reading-body .ltx_item > .ltx_para:first-of-type > p:first-child {
+  display: inline;
+}

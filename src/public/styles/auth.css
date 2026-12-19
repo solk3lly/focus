@@ -1,0 +1,43 @@
+* { box-sizing: border-box; }
+body { margin: 0; color: var(--ink); background: var(--canvas); font: 1rem/1.5 var(--font-body); }
+header { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; padding:16px var(--gutter); }
+project-switcher { font: 700 1.25rem/1 var(--font-body); letter-spacing:-.04em; }
+:root:not([data-resolved-mode=dark]) body:has([project="odd-subject"]) { --accent:#244866; --accent-hover:#183750; }
+main { display:grid; place-items:center; min-height:calc(100svh - 76px); padding:16px 16px 8svh; }
+section {
+  min-width:0;
+  width:min(100%,400px);
+  padding:clamp(20px,6vw,32px) clamp(20px,6vw,32px) 16px;
+  background:var(--panel);
+  border-radius:var(--r-frame);
+  box-shadow:0 0 0 1px var(--line);
+}
+h1 { margin:0 0 24px; font:700 1.5rem/1.2 var(--font-body); letter-spacing:-.035em; }
+p { color:var(--muted); margin:0 0 20px; font-size:.9375rem; }
+select { font-size:.875rem; background:transparent; border-color:var(--line); }
+.field { display:grid; gap:8px; font-size:.875rem; font-weight:600; margin-bottom:16px; }
+input { font-size:1rem; font-weight:450; width:100%; }
+button { padding:0; border:0; color:var(--accent); background:transparent; font:600 .9375rem var(--font-body); cursor:pointer; }
+#submit { width:100%; color:var(--accent-ink); background:var(--accent); margin:4px 0; }
+#submit:hover { background:var(--accent-hover); }
+#submit:disabled { opacity:.65; cursor:wait; }
+#status { margin-block:8px; color:var(--danger); }
+#status:empty, [hidden] { display:none; }
+nav { text-align:center; margin-top:8px; color:var(--muted); font-size:.9rem; }
+.password { position:relative; }
+.password input { padding-inline-end:74px; }
+#reveal { position:absolute; inset:0 0 0 auto; min-width:64px; font-size:.85rem; }
+.field small { color:var(--danger); font-weight:500; font-size:.85rem; }
+.field small:empty { display:none; }
+.field input[aria-invalid=true] { border-color:var(--danger); }
+@media(max-width:540px) {
+  section { padding:12px 4px; box-shadow:none; background:transparent; }
+  main { padding-inline:clamp(16px,6vw,28px); }
+}
+nav button { min-height:44px; }
+nav button:hover { text-decoration:underline; }
+@media (max-width:360px) {
+  header { padding:12px; }
+  project-switcher { font-size:1rem; }
+  select { max-width:48%; padding-inline:4px; font-size:.8125rem; }
+}

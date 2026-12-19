@@ -1,0 +1,155 @@
+/* Shared controls, with a separate palette and horizontal navigation for the library. */
+*, *::before, *::after { box-sizing:border-box; }
+.odd-shell { display:flex; flex-direction:column; height:100dvh; overflow:hidden; }
+#catalog-main {
+  flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain;
+  scroll-padding-block:16px var(--nav-clearance, 16px);
+}
+.odd-subject {
+  --accent:var(--accent-main);
+  --control-line:var(--control-border);
+  --raised:var(--surface-input);
+  --pad:clamp(16px,4vw,48px);
+  margin:0;
+  font:400 1rem/1.5 var(--ui-font);
+  color:var(--text-main);
+  background:var(--paper);
+  accent-color:var(--accent-main);
+}
+.odd-subject[data-resolved-mode=dark] { color-scheme:dark; }
+button, input, select, textarea { color:inherit; font:inherit; }
+button, summary, select { cursor:pointer; }
+button { background:none; border:none; padding:0; }
+:disabled { opacity:.55; cursor:not-allowed; }
+a { color:var(--accent-main); text-underline-offset:3px; }
+:where(.odd-shell,.odd-standalone,dialog) :is(h1,h2,h3,p) { margin:0; overflow-wrap:anywhere; }
+:where(.odd-shell,.odd-standalone,dialog) :is(h1,h2,h3) { font-weight:650; line-height:1.2; }
+.odd-content h1 { font:700 clamp(1.8rem,3vw,2.35rem)/1.14 Georgia, "Times New Roman", serif; letter-spacing:-.04em; }
+.odd-content:has(#library-results,.mastery-overview) { --page-width:1024px; }
+.odd-content:has(.mastery-overview) { --page-width:780px; }
+h2 { font-size:1.25rem; letter-spacing:-.02em; }
+h3 { font-size:1rem; }
+:where(.odd-content,dialog) :is(label,small,.muted,p), .small { color:var(--text-subtle); font-size:.875rem; }
+:where(.odd-content,dialog) :is(input,select) { color:var(--text-main); font-size:1rem; }
+input::placeholder { color:var(--text-subtle); }
+.icon { flex:none; }
+.sr-only, .skip:not(:focus) { position:absolute; height:1px; width:1px; padding:0; overflow:hidden; clip-path:inset(50%); }
+.skip:focus { position:absolute; z-index:10; padding:12px; background:var(--surface-input); }
+#catalog-main:focus { outline:none; }
+.btn { font:600 .875rem/1.3 var(--ui-font); padding:8px 16px; border:1px solid var(--line); color:var(--text-main); background:var(--surface-input); }
+.btn:hover:enabled, a.btn:hover { background:var(--surface-raised); border-color:var(--control-border); }
+.btn:is(.strong,.primary) { color:var(--button-strong-text); background:var(--accent-main); border-color:transparent; }
+.btn:is(.strong,.primary):hover:not(:disabled) { background:var(--accent-hover); }
+.text-button, .roadmap-steps button { color:var(--accent-main); min-height:44px; text-align:left; font-weight:600; overflow-wrap:anywhere; }
+.text-button:hover, .roadmap-steps button:hover { text-decoration:underline; text-underline-offset:3px; }
+
+.odd-header {
+  position:sticky; top:0; z-index:8;
+  flex-shrink:0; min-height:var(--topbar-height);
+  display:grid;
+  grid-template-columns:1fr auto 1fr;
+  align-items:center;
+  column-gap:24px;
+  padding:8px max(var(--pad), (100% - 1176px)/2);
+  border-bottom:1px solid var(--line);
+  background:var(--header-surface);
+}
+.odd-brand { font-size:1.25rem; font-weight:700; letter-spacing:-.03em; }
+.odd-tabs, .odd-tabs a, .odd-controls { display:flex; align-items:center; gap:8px; }
+.odd-controls { justify-content:end; }
+.odd-controls .btn { width:44px; padding:0; background:transparent; border-color:transparent; }
+.language-picker span { display:none; }
+.odd-controls select { max-width:172px; font-size:.875rem; border-color:var(--line); }
+.odd-tabs a {
+  justify-content:center;
+  text-align:center; min-width:0;
+  padding:8px 12px;
+  min-height:44px;
+  text-decoration:none;
+  font-size:.875rem;
+  color:var(--text-subtle);
+  font-weight:600;
+  border-radius:var(--r-control);
+}
+.odd-tabs a:hover { background:var(--surface-raised); }
+.odd-tabs a[aria-current] { color:var(--accent-main); background:var(--surface-selected); }
+.odd-tabs .icon { width:18px; height:18px; }
+.odd-content { scrollbar-gutter:stable; padding:32px max(var(--pad), (100% - var(--page-width, 1176px))/2) 64px; }
+.odd-reader-shell, .odd-standalone { max-width:calc(1176px + 2 * var(--pad)); margin:auto; padding:32px var(--pad) 64px; }
+.odd-page-intro, .catalog-heading, .odd-section-heading, .odd-pagination, .review-actions, .dialog-actions {
+  display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px;
+}
+.odd-page-intro, .catalog-heading { margin-bottom:24px; }
+.odd-section-heading { margin:32px 0 12px; }
+.odd-section-heading a { font-size:.875rem; padding-block:10px; }
+.odd-search {
+  position:relative;
+  display:flex;
+  flex:0 1 480px; min-width:0;
+  padding:4px;
+  border-radius:26px;
+  background:var(--surface-input);
+  box-shadow:inset 0 0 0 1px var(--line);
+}
+.odd-search > .icon { position:absolute; left:18px; top:16px; pointer-events:none; color:var(--text-subtle); }
+.odd-search input { flex:1; min-width:0; border-radius:22px; padding-left:44px; border-color:transparent; background:transparent; }
+.kind-filter { display:flex; align-items:center; justify-content:center; gap:6px; min-width:44px; max-width:45%; padding-inline:10px; position:relative; background:var(--surface-raised); border-radius:22px; }
+.kind-filter span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.kind-filter span:empty { display:none; }
+.kind-filter select { position:absolute; inset:0; width:100%; opacity:0; }
+.kind-filter:focus-within { outline:2px solid var(--accent-main); }
+.odd-pagination { margin-top:24px; font-size:.875rem; font-variant-numeric:tabular-nums; }
+.odd-empty, .empty-shelf, .odd-standalone { display:grid; justify-items:center; text-align:center; gap:16px; grid-column:1/-1; padding-block:40px; color:var(--text-subtle); }
+.empty-shelf svg { width:144px; color:var(--accent-main); }
+.odd-recovery-dialog {
+  width:min(460px,calc(100% - 32px));
+  color:var(--text-main); background:var(--surface-input);
+  border:none; padding:20px; border-radius:var(--r-panel);
+}
+.odd-recovery-dialog::backdrop { background:rgb(10 22 35 / .55); }
+.odd-recovery-dialog form, .odd-recovery-dialog label, .field { display:grid; gap:8px; }
+.odd-recovery-dialog form { gap:16px; }
+.odd-recovery-dialog ul { margin:0; }
+.button-row { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+@media(min-width:960px) and (max-width:1180px) {
+  .odd-header { grid-template-columns:auto 1fr auto; column-gap:12px; padding-inline:var(--gutter); }
+  .odd-tabs { gap:0; justify-content:center; }
+  .odd-tabs a { padding-inline:8px; }
+}
+@media(max-width:959.98px) {
+  .odd-header { grid-template-columns:1fr auto; column-gap:4px; }
+  .odd-tabs { display:grid; align-items:stretch; grid-template-columns:repeat(4,minmax(0,1fr)); gap:2px; background:var(--surface-input); }
+  .odd-content { scrollbar-gutter:auto; padding-block:24px calc(var(--nav-clearance) + 16px); }
+  .odd-search { flex:1 1 400px; }
+}
+@media(max-width:600px), (min-width:960px) and (max-width:1180px) {
+  .language-picker { position:relative; }
+  .language-picker span { display:grid; place-items:center; width:44px; height:44px; border:1px solid var(--line); border-radius:var(--r-control); font-size:.875rem; font-weight:600; }
+  .language-picker select { position:absolute; inset:0; width:100%; opacity:0; }
+  .language-picker:focus-within { outline:2px solid var(--accent); border-radius:var(--r-control); }
+}
+@media(max-width:600px) {
+  .odd-brand { font-size:1rem; }
+  .odd-controls { gap:0; }
+  .odd-page-intro, .catalog-heading { margin-bottom:16px; }
+  .odd-pagination .btn { padding-inline:8px; }
+  .odd-search input { padding-right:0; }
+  .odd-search { flex-basis:100%; }
+  .odd-search { min-width:0; }
+  .odd-controls .btn { flex-shrink:0; }
+}
+@media(max-width:720px) {
+  .odd-page-intro, .catalog-heading { justify-content:center; text-align:center; gap:20px; }
+  .odd-content h1 { font-size:1.75rem; }
+}
+@media(max-width:360px) {
+  .odd-brand .project-name { display:none; }
+  .kind-filter span { display:none; }
+  .kind-filter:has(option:checked:not([value=all])) { background:var(--surface-selected); color:var(--accent-main); }
+}
+
+@media (prefers-reduced-motion:no-preference) {
+  .odd-tabs a, .shelf-item { transition:background-color var(--m-out), box-shadow var(--m-out); }
+  .odd-recovery-dialog[open] { animation:open-dialog var(--m-panel) var(--ease-settle); }
+  @keyframes open-dialog { from { opacity:0; transform:translateY(8px); } }
+}
