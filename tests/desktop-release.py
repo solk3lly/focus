@@ -52,5 +52,26 @@ class DesktopRelease(unittest.TestCase):
             check({"assets": assets + assets}, expected)
 
 
+    def test_release_body_uses_changelog_when_available(self):
+        body_fn = release["release_body"]
+        with tempfile.TemporaryDirectory() as temp:
+            changelog = Path(temp) / "CHANGELOG.md"
+            changelog.write_text(
+                "## Focus Desktop\n\n"
+                "### v0.1.6 — 2026-12-20 00:00:00 UTC\n\n"
+                "**Headline.**\n\n#### Fixed\n- Item one.\n\n"
+                "### v0.1.5 — 2026-12-19 17:06:58 UTC\n\nOlder notes.\n"
+            )
+            body = body_fn("0.1.6", "Updater compat note.", "deadbeef", changelog)
+            self.assertIn("**Headline.**", body)
+            self.assertIn("Item one.", body)
+            self.assertNotIn("Older notes.", body)
+            self.assertIn("Updater compat note.", body)
+            self.assertIn("deadbeef", body)
+            fallback = body_fn("0.1.7", "Updater compat note.", "deadbeef", changelog)
+            self.assertTrue(fallback.startswith("Updater compat note."))
+            self.assertIn("deadbeef", fallback)
+
+
 if __name__ == "__main__":
     unittest.main()

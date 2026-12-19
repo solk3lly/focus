@@ -46,6 +46,30 @@ def check_assets(release, expected, partial=False):
     return names
 
 
+def changelog_notes(number, changelog=Path("CHANGELOG.md")):
+    if not changelog.exists():
+        return None
+    text = changelog.read_text()
+    pattern = re.compile(rf"^### v{re.escape(number)}(?:\s|$).*$", re.MULTILINE)
+    match = pattern.search(text)
+    if not match:
+        return None
+    start = match.end()
+    next_heading = re.search(r"^#{2,3} ", text[start:], re.MULTILINE)
+    body = text[start:start + next_heading.start()] if next_heading else text[start:]
+    body = body.strip()
+    return body or None
+
+
+def release_body(number, manifest_notes, sha256_hex, changelog=Path("CHANGELOG.md")):
+    editorial = changelog_notes(number, changelog)
+    footer = (f"Update for existing Focus and Odd Subject Linux x86-64 installations. "
+              f"Requires local PostgreSQL.\n\n`{ASSETS[0]}` SHA-256: `{sha256_hex}`")
+    if editorial:
+        return f"{editorial}\n\n---\n\n{manifest_notes}\n\n{footer}"
+    return f"{manifest_notes}\n\n{footer}"
+
+
 def publish(number, commit):
     tag = "v" + number
     title = f"Focus Desktop {tag} · Linux x86-64"
@@ -58,8 +82,7 @@ def publish(number, commit):
         raise ValueError("Inconsistent update manifest")
     matches = [r for r in api("releases?per_page=100") if r["tag_name"] == tag]
     if not matches:
-        notes = (manifest["notes"] + "\n\nUpdate for existing Focus and Odd Subject installations. "
-                 "Requires local PostgreSQL.\n\nSHA-256: `" + expected[ASSETS[0]][7:] + "`")
+        notes = release_body(number, manifest["notes"], expected[ASSETS[0]][7:])
         draft = api("releases", "-X", "POST", "-f", "tag_name=" + tag, "-f",
                     "target_commitish=" + commit, "-f", "name=" + title,
                     "-f", "body=" + notes, "-F", "draft=true")
