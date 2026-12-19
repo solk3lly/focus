@@ -1,6 +1,6 @@
 import {ODD_HOME} from "../core/project-routes.mjs";
 import {
-  COMMON_TIMEZONES, clockText, dateLabel, duration, formatTimeOffset, getActiveTimeZone, timeZoneLabel,
+  COMMON_TIMEZONES, clockText, dateLabel, duration, studyDuration, formatTimeOffset, getActiveTimeZone, timeZoneLabel,
 } from "../../shared/data.mjs";
 import {
   dayStart, displaySubject, findSubject, formatDday, formatResultSummary, indexStudyData,
@@ -103,7 +103,7 @@ export function timerControls(timer, available) {
       </details>`;
 }
 
-export function sessionFeedback({pending = [], pendingErrors = {}, pendingMessage, storageWarning, syncing, lastSavedStudyDay, lastSavedTopicId, locale}) {
+export function sessionFeedback({lastSession, pending = [], pendingErrors = {}, pendingMessage, storageWarning, syncing, lastSavedStudyDay, lastSavedTopicId, locale}) {
   const storageAlert = storageWarning
     ? `<div class="pending-notice storage-warning" role="alert"><span>${html(storageWarning)}</span></div>`
     : "";
@@ -120,12 +120,14 @@ export function sessionFeedback({pending = [], pendingErrors = {}, pendingMessag
     </div>`;
   }).join("");
   const waiting = pending.length
-    ? `<div class="pending-notice"><span role="status">${html(pendingMessage || `${plural(pending.length, "record", "records")} waiting to sync.`)}</span>
-      ${button("Retry sync", "sync-pending", syncing ? "disabled" : "")}</div>`
+    ? `<div class="pending-notice"><span role="status">${syncing ? "Saving…" : html(pendingMessage || `${plural(pending.length, "record", "records")} waiting to sync.`)}</span>
+      ${syncing ? "" : button("Retry sync", "sync-pending")}</div>`
     : "";
-  const saved = lastSavedStudyDay
+  const saved = !pending.length && lastSavedStudyDay
     ? `<div class="pending-notice saved-notice"><span role="status">${icon("check")} Session saved</span>
-      <div class="calendar-controls">${lastSavedTopicId ? `<a class="button button-primary" href="${ODD_HOME}?view=library&amp;topic=${encodeURIComponent(lastSavedTopicId)}">${locale === "id" ? "Kembali ke topik" : "Return to topic"} ${icon("arrow-up")}</a>` : ""}${button("Open in Calendar", "calendar-day", `data-day="${html(lastSavedStudyDay)}"`)}</div></div>`
+      <div class="calendar-controls">${lastSavedTopicId ? `<a class="button button-primary" href="${ODD_HOME}?view=library&amp;topic=${encodeURIComponent(lastSavedTopicId)}">${locale === "id" ? "Kembali ke topik" : "Return to topic"} ${icon("arrow-up")}</a>` : ""}${lastSavedTopicId ? `<a class="button button-light" href="/?view=mastery#review-${encodeURIComponent(lastSavedTopicId)}">Schedule review</a>` : ""}
+        ${lastSession ? button("Reflect","reflect")+button("Add result","practice-add") : ""}
+        ${button("Open in Calendar", "calendar-day", `data-day="${html(lastSavedStudyDay)}"`)}</div></div>`
     : "";
   return storageAlert + waiting + blockedRows + saved;
 }
@@ -164,7 +166,14 @@ function todayPlan(data, today, index = null) {
       const statusIcon = Object.hasOwn(taskIcons, task.status) ? taskIcons[task.status] : taskIcons.todo;
       const statusLabel = Object.hasOwn(taskLabels, task.status) ? taskLabels[task.status] : taskLabels.todo;
       return `<li data-status="${html(task.status)}">
-      ${icon(statusIcon)}<span class="sr-only">${html(statusLabel)}</span><span>${html(task.title)}</span>
+      ${icon(statusIcon)}<span class="sr-only">${html(statusLabel)}</span><div class="plan-entry"><strong>${html(task.title)}</strong>
+        <small>${studyDuration(data.viewMeta?.taskSeconds?.[task.id])} studied${task.estimateMinutes ? ` · ${Number(task.estimateMinutes)} min planned` : ""}</small>
+        <div class="calendar-controls">
+          ${task.status==="done" ? "" : button("Start","task-play",`data-id="${html(task.id)}"`,"text-button")+
+            button("Done","task-toggle",`data-id="${html(task.id)}" data-status="done"`,"text-button")+
+            button("Tomorrow","task-reschedule",`data-id="${html(task.id)}" data-day="${today}"`,"text-button")}
+          ${button("Edit","task-edit",`data-id="${html(task.id)}"`,"text-button")}
+        </div></div>
     </li>`;
     }).join("")}</ul>`
     : `<p class="today-plan-empty">No tasks planned for today.</p>`;
@@ -172,6 +181,10 @@ function todayPlan(data, today, index = null) {
     <div class="panel-heading"><h2 id="plan-heading">Study plan</h2></div>
     ${tasks.length ? `<p class="plan-count">${done.length} of ${tasks.length} complete</p>` : ""}
     ${plan}
+    <div class="calendar-controls">${button("Add task","task-create",`data-day="${today}"`,"text-button")}
+      <a href="/?view=mastery#reviews">Review topics${data.viewMeta?.dueCount ? " · "+Number(data.viewMeta.dueCount)+" due" : ""}</a>
+      ${!tasks.length && data.subjects.some(s=>!s.archived) ? button("Start a 5-minute warm-up","spark-start","","text-button") : ""}
+    </div>
     ${button(`${icon("calendar")} View plan`, "calendar-day", `data-day="${html(today)}" data-calendar-section="plan"`, "text-button")}
     <div class="today-target">${dday
       ? button(`<span>${html(dday.title)}</span><strong>${formatDday(dday.date, today)}</strong>`, "dday-create", `data-id="${html(dday.id)}" aria-haspopup="dialog"`, "target-button")
@@ -239,10 +252,19 @@ export function renderTimer(data, state, pulseMarkup = "", index = null) {
   </section>` : "";
   return `${heading("Study timer", `<time datetime="${state.today}">${dateLabel(state.today, {weekday: "long", month: "long", day: "numeric"})}</time>`)}
     ${sessionFeedback(state)}${focusHandoff}
+    ${state.draftFailed ? `<p class="pending-notice" role="alert">Timer changes unsaved. Keep this window open. ${button("Retry","retry-timer")}</p>`:""}
     <div class="timer-grid" data-session="${locked ? "active" : "idle"}">
       <section class="timer-panel" aria-label="Study timer">
         <div class="timer-stage">
+          <div class="timer-views">
+            ${!locked && available ? button("Session setup","session-setup","","button button-ghost-dark") : ""}
+            ${globalThis.focusDesktop ? button("Compact","timer-view",'data-mode="compact"',"button button-ghost-dark") : ""}
+            ${button("Fullscreen","timer-view",'data-mode="fullscreen"',"button button-ghost-dark")}
+            ${button("Exit","timer-view",'data-mode="normal"',"button button-ghost-dark")}
+          </div>
           ${subjectSelect}
+          ${timer.active?.intention || state.intention ? `<p class="timer-intention">${html(timer.active?.intention || state.intention)}</p>` : ""}
+          ${timer.active?.interruptions ? `<p class="timer-intention">${Number(timer.active.interruptions)} pauses</p>` : ""}
           <div class="timer-display" data-timer-state="${faceState}">${phase}</div>
           <details class="mode-picker"${locked || needsSubject ? " hidden" : ""}>
             <summary><span data-timer-status>${timerStatus(timer, reading)}</span> ${icon("chevron-right")}</summary>
@@ -290,6 +312,7 @@ function lastSessionMarkup(data, index = null) {
     <p><strong>${html(subject)}</strong> <time datetime="${html(day)}">${dateLabel(day, {month: "short", day: "numeric", year: "numeric"})}</time></p></div>
     <div class="timer-last-session-actions">
       <strong class="tabular">${clockText(Math.floor(sessionSeconds(session)))}</strong>
+      ${button("Repeat","repeat-session",`data-id="${html(session.id)}"`,"button button-light button-sm")}
       ${button("Edit session", "session-edit", `data-id="${html(session.id)}" aria-haspopup="dialog"`, "button button-light button-sm")}
     </div>
   </section>`;
@@ -649,11 +672,15 @@ export function pendingSessionForm(data, command, date) {
     </div></form>`;
 }
 
-export function taskForm(data, subjectId, date, task) {
+export function taskForm(data, subjectId, date, task, topics = []) {
   const states = [["todo", "To do"], ["half", "In progress"], ["done", "Done"]];
   return `<form data-form="task" data-id="${html(task?.id)}" class="editor-form">
     <label>Task title<input name="title" maxlength="160" value="${html(task?.title)}" placeholder="Complete 20 practice problems" required></label>
     <label>Subject<select name="subjectId">${option("", "General", task?.subjectId ?? subjectId ?? "")}${subjectOptions(data, task?.subjectId ?? subjectId)}</select></label>
+    <label>Estimated minutes<input type="number" name="estimateMinutes" min="1" max="1440" value="${html(task?.estimateMinutes)}"></label>
+    ${topics.length || task?.topicId ? `<label>Odd Subject topic<select name="topicId">${option("","No topic",task?.topicId || "")}
+      ${task?.topicId && !topics.some(row=>row.id===task.topicId) ? option(task.topicId,"Current topic",task.topicId) : ""}
+      ${topics.map(row=>option(row.id,row.subjectTitle+" · "+row.title,task?.topicId)).join("")}</select></label>` : ""}
     <label>Date<input type="date" name="date" value="${html(task?.date ?? date)}" required></label>
     <label>Status<select name="status">${states.map(([k, v]) => option(k, v, task?.status ?? "todo")).join("")}</select></label>
     <p class="form-error" role="alert"></p>
@@ -720,7 +747,7 @@ export function themeForm(preferences) {
     <div class="calendar-controls" role="radiogroup" aria-label="Appearance mode">${modeButtons}</div>
     <span class="editor-label">Accent color</span>
     <div class="accent-swatches" role="radiogroup" aria-label="Accent color">${accentButtons}</div>
-    ${globalThis.focusDesktop ? "<focus-desktop-settings></focus-desktop-settings>" : ""}
+    ${globalThis.focusDesktop ? "<focus-preferences></focus-preferences><focus-desktop-settings></focus-desktop-settings>" : ""}
     <span class="editor-label">Session safeguards</span>
     <label class="switch">
       <input class="switch__input" type="checkbox" name="warnOnClose" data-control="warn-on-close"${preferences.warnOnClose ? " checked" : ""}>
@@ -733,7 +760,7 @@ export function themeForm(preferences) {
       ${button(icon("arrow-down"), "card-down", `data-id="${html(id)}" aria-label="Move ${html(cards[id])} down" ${index === order.length - 1 ? "disabled" : ""}`, "icon-button")}</div></li>`).join("")}</ol>
     <p class="form-error" role="alert"></p>
     <div class="calendar-controls"><button class="button button-primary" type="submit">Save appearance</button>
-    ${button("Backup to database", "backup-db")}${button("Reset defaults", "theme-reset")}${button("Cancel", "close")}</div></form>`;
+    ${button("Backup to database", "backup-db")}${button("Restore backup","restore-backup")}${button("Reset defaults", "theme-reset")}${button("Cancel", "close")}</div></form>`;
 }
 
 function passwordInput(name, labelText, {autocomplete = "current-password", placeholder = "", minLength = null} = {}) {

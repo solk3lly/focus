@@ -5,6 +5,9 @@ use serde_json::{json, Value};
 fn rpc(tx: &mut Transaction, name: &str, body: &Value) -> Outcome {
     // Derive every SQL identifier, argument and cast from this allowlist.
     let fields = match name {
+        "save_reflection" => "p_id p_reflection",
+        "topic_history" => "p_topic_id",
+        "restore_study_backup" => "p_id p_checksum",
         "focus_workspace" => "p_request",
         "focus_topic_seconds" => "",
         "focus_order_subjects" => "p_ids",
@@ -30,7 +33,9 @@ fn rpc(tx: &mut Transaction, name: &str, body: &Value) -> Outcome {
         let text = format!("($1::jsonb->>'{key}')");
         args.push(match key {
             "p_ids" => "array(select jsonb_array_elements_text($1::jsonb->'p_ids'))".into(),
-            "p_id" | "p_name" | "p_nonce" | "p_kind" | "p_label" => text,
+            "p_topic_id" | "p_checksum" | "p_id" | "p_name" | "p_nonce" | "p_kind" | "p_label" => {
+                text
+            }
             "p_edit" | "p_break" => format!("{text}::boolean"),
             "p_expected_revision" => format!("{text}::bigint"),
             "p_expected_user_id" => format!("{text}::uuid"),
@@ -134,7 +139,7 @@ fn read(tx: &mut Transaction, t: &str, q: &Params, req: &Request) -> Outcome {
 fn insert(tx: &mut Transaction, t: &str, req: &Request) -> Outcome {
     let fields = match t {
         "subjects" => "id name color archived pinned sort_order",
-        "tasks" => "id subject_id subject_name title date status",
+        "tasks" => "id subject_id subject_name title date status estimate_minutes topic_id",
         "ddays" => "id title date",
         "day_offs" => "date",
         "syllabus_nodes" => {
@@ -143,7 +148,7 @@ fn insert(tx: &mut Transaction, t: &str, req: &Request) -> Outcome {
         "user_settings" => "daily_goal_minutes streak_min_minutes time_zone updated_at",
         "active_timer" => "draft updated_at",
         "study_sessions" => {
-            "id subject_id topic_id subject_name kind date start_time duration_seconds segments"
+            "id subject_id topic_id subject_name kind date start_time duration_seconds segments context"
         }
         "breaks" => "id kind segments",
         "focus_arcs" => "id name start_date end_date active",

@@ -129,8 +129,10 @@ export function writeDraftRecord(scope, record, {storage, heartbeatOnly = false}
   if (!scope) return true;
   if (!storage) {
     const claims = normalizeClaims(record.completedClaims);
-    if (!heartbeatOnly) {
-      void patchClientState({timer_claims: claims, timer_pending: record.pending});
+    const saved = getClientState();
+    if (!heartbeatOnly && (JSON.stringify(saved.timer_claims) !== JSON.stringify(claims) ||
+      JSON.stringify(saved.timer_pending) !== JSON.stringify(record.pending))) {
+      void patchClientState({timer_claims: claims, timer_pending: record.pending, timer_removed:record.removed || []}, {immediate:true});
     }
     return saveTimerDraft(scope, {
       timer: record.timer,
@@ -363,6 +365,7 @@ export function transitionStartOrToggle(currentTimer, {subjectId, now, randomId}
     return {timer, lastTickAt: timer.active.started, idleGap: null, startedNew: false};
   }
   pause(timer, now);
+  timer.active.interruptions = (timer.active.interruptions || 0) + 1;
   return {timer, lastTickAt: null, idleGap: null, startedNew: false};
 }
 
@@ -378,9 +381,9 @@ export function transitionStartSpark5(currentTimer, {subjectId, now, randomId}) 
   return {timer, lastTickAt: now, idleGap: null, sparkIgnitedId: null};
 }
 
-export function transitionCheckIdleGap(currentTimer, {lastTickAt, idleGap, now}) {
+export function transitionCheckIdleGap(currentTimer, {lastTickAt, idleGap, now, preserveDraft=false}) {
   if (idleGap && idleGap.timerId === currentTimer.active?.id) {
-    if (now - idleGap.lastTickAt >= AFK_EXPIRE_MS) {
+    if (!preserveDraft && now - idleGap.lastTickAt >= AFK_EXPIRE_MS) {
       const timer = structuredClone(currentTimer);
       const expiredId = timer.active.id;
       timer.active = null;
@@ -396,7 +399,7 @@ export function transitionCheckIdleGap(currentTimer, {lastTickAt, idleGap, now})
   if (!gap) {
     return {triggered: false, expired: false, pendingDialog: false, timer: currentTimer, lastTickAt: now, idleGap: null};
   }
-  if (gap.gapMs >= AFK_EXPIRE_MS) {
+  if (!preserveDraft && gap.gapMs >= AFK_EXPIRE_MS) {
     const timer = structuredClone(currentTimer);
     const expiredId = timer.active.id;
     timer.active = null;
@@ -441,7 +444,7 @@ export function transitionFinishStudy(currentTimer, pending, {now, autoFinished}
   const expectedDeadline = autoFinished ? deadline(currentTimer) : Infinity;
   const timer = structuredClone(currentTimer);
   pause(timer, now);
-  const {id, subjectId, topicId} = timer.active;
+  const {id, subjectId, topicId, taskId, intention, interruptions} = timer.active;
   const preTrimMs = elapsed(timer.active);
   const {segments, capped: trimmed} = trimSegmentsToCap(timer.active.segments, MAX_STUDY_SESSION_MS);
   const isOpenPreset = timer.preset === "stopwatch" || timer.preset === "spark5";
@@ -450,7 +453,10 @@ export function transitionFinishStudy(currentTimer, pending, {now, autoFinished}
   const totalMs = elapsed(timer.active);
   Object.assign(timer, nextRecovery(timer, totalMs), {active: null});
   const shouldSave = totalMs >= 1000 && segments.length > 0;
-  const command = shouldSave ? {action: "session-save", id, subjectId, ...(topicId ? {topicId} : {}), segments, kind: "timer"} : null;
+  const command = shouldSave ? {action: "session-save", id, subjectId, ...(topicId ? {topicId} : {}),
+    ...(taskId ? {taskId} : {}), ...(intention ? {intention} : {}), ...(interruptions ? {interruptions} : {}),
+    preset:timer.preset, customWork:timer.customWork, customRest:timer.customRest,
+    segments, kind: "timer"} : null;
   const nextPending = command ? [...pending, command] : pending;
   return {timer, pending: nextPending, command, shouldSave, capped, id, expectedDeadline};
 }

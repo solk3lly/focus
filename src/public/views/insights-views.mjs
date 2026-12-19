@@ -67,7 +67,7 @@ function syllabusRow(node, isChild, collapseControl = "", locale = "en") {
       ${icon(stageIcon)}<small>${html(stageLabel)}</small>
     </button>
     <span class="mastery-title">${collapseControl}${html(node.title)}</span>
-    <div class="task-actions">${node.oddTopicId ? `<a class="linked-mastery" href="${ODD_HOME}?view=mastery&amp;topic=${encodeURIComponent(node.oddTopicId)}">${locale === "id" ? "Tertaut ke Odd Subject" : "Linked to Odd Subject"}</a>` : ""}${subBtn}${button(locale === "id" ? "Edit" : "Edit", "syllabus-edit", id, "button button-light button-sm")}${button(icon("x"), "syllabus-delete", `${id} aria-label="Delete ${html(node.title)}"`, "icon-button button-danger-subtle")}</div>
+    <div class="task-actions">${node.oddTopicId ? `<a class="linked-mastery" href="${ODD_HOME}?view=mastery#review-${encodeURIComponent(node.oddTopicId)}">${locale === "id" ? "Tertaut ke Odd Subject" : "Linked to Odd Subject"}</a>` : ""}${subBtn}${button(locale === "id" ? "Edit" : "Edit", "syllabus-edit", id, "button button-light button-sm")}${button(icon("x"), "syllabus-delete", `${id} aria-label="Delete ${html(node.title)}"`, "icon-button button-danger-subtle")}</div>
   </li>`;
 }
 

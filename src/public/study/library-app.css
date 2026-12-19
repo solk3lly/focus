@@ -153,3 +153,17 @@ input::placeholder { color:var(--text-subtle); }
   .odd-recovery-dialog[open] { animation:open-dialog var(--m-panel) var(--ease-settle); }
   @keyframes open-dialog { from { opacity:0; transform:translateY(8px); } }
 }
+
+.shelf > .result-heading { grid-column:1/-1; margin-block:12px 0; }
+.review-queue { margin:24px 0; display:grid; gap:10px; }
+.review-queue details { border-bottom:1px solid var(--line); padding-block:10px; }
+.review-queue summary { font-weight:600; }
+.review-row { display:grid; gap:10px; padding-block:14px; border-bottom:1px solid var(--line); }
+.review-row > div, .review-row label { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+.review-row .library-row { padding-block:0; width:100%; }
+.review-row :is(select,input) { min-height:40px; background:var(--surface-input); padding:6px 10px; border:1px solid var(--control-border); border-radius:8px; }
+.review-row:target { background:var(--surface-selected); padding:14px; border-radius:12px; }
+.personal-topic .row-list .history-entry { flex-basis:100%; font-variant-numeric:tabular-nums; }
+.personal-topic .row-list p { line-height:1.7; }
+.roadmap-next .btn { margin-inline-start:8px; }
+.odd-card .roadmap-form { margin-block:12px; }

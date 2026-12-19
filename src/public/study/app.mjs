@@ -1,6 +1,10 @@
+import { studyDuration } from "../../shared/data.mjs";
+import { gradeReview, scheduleReview, todayLocal } from './reviews.mjs';
+import { openRecovery } from '../core/recovery.mjs';
+import { studyRequest, flushClientState } from '../core/client-state.mjs';
 import { oddLocaleText } from './odd-locales.mjs';
 import { collect, catalogTopics, personalRoadmap } from './collections.mjs';
-import { archiveView, catalogTitle, subjectCover, levelSelect, libraryResults, localizedLibraryTitles, masteryView, roadmapOutline, roadmapView, translate as t } from './library-views.mjs';
+import { archiveView, catalogTitle, subjectCover, libraryResults, localizedLibraryTitles, masteryView, roadmapOutline, roadmapView, translate as t } from './library-views.mjs';
 import { validateState } from './core.mjs';
 import cloud from './cloud.mjs';
 import { captureCatalogPage, restoreCatalogPage, workspaceHref } from './navigation.mjs';
@@ -339,6 +343,7 @@ function getTab() {
 function path(tabName) {
   return workspaceHref('/' + encodeURIComponent(tabName));
 }
+let hasBooks = false;
 function apiUrl() {
   return '/api/catalog?q=' + encodeURIComponent(query) + '&kind=' + encodeURIComponent(kind) + '&offset=' + offset;
 }
@@ -360,11 +365,12 @@ async function loadCatalog() {
   };
   repaint();
   try {
-    const response = await fetch(apiUrl());
+    const response = await fetch(apiUrl(),{signal:globalThis.focusSession?.signal});
     if (!response.ok) throw Error(response.status === 429 ? t('Coba lagi dalam ', 'Retry in ') + Number(response.headers.get('Retry-After')) + t(' detik.', ' seconds.') : text('error'));
     const result = await response.json();
     if (version !== generation) return;
     items = result.items;
+    hasBooks = result.hasBooks || items.some(item=>item.kind==='book');
     total = result.total;
     for (const item of items) catalogById.set(item.id, item);
   } catch (e) {
@@ -411,6 +417,12 @@ async function loadRoadmaps() {
   }
 }
 let writing = false;
+if (globalThis.focusDesktop) globalThis.focusDesktop.librarySaving = () => writing;
+window.addEventListener('beforeunload',event=>{
+  if (!writing) return;
+  event.preventDefault();
+  event.returnValue='';
+});
 async function update(mutator) {
   if (writing) throw Error(t('Tunggu hingga penyimpanan selesai.', 'Wait for the current save to finish.'));
   const next = structuredClone(data);
@@ -473,6 +485,7 @@ function topicCountLabel(count) {
 function itemCard(x) {
   const topicCount = x.topics?.length || 0;
   const title = esc(catalogTitle(x));
+  const subjectLabel = x.kind==='topic' ? catalogTitle({title:x.subject,titleEn:x.subjectEn}) : '';
   const kindLabel = {topic:'topic', roadmap:'roadmapSingular', book:'bookSingular', resource:'url'}[x.kind] || 'subject';
   return `<article class="shelf-item">
     ${subjectCover(x)}
@@ -480,16 +493,28 @@ function itemCard(x) {
       <h2><button data-action="detail" data-id="${esc(x.id)}" aria-label="${text('open')} ${title}">${title}</button></h2>
       ${icon('arrow-right')}
       <div class="odd-card-meta">
-        ${text(kindLabel)}${topicCount ? `<span>${topicCount} ${topicCountLabel(topicCount)}</span>` : ''}
+        ${text(kindLabel)}${subjectLabel ? `<span>${esc(subjectLabel)}</span>` : ""}${topicCount ? `<span>${topicCount} ${topicCountLabel(topicCount)}</span>` : ''}
         ${saved(x) ? `<span class="saved-mark">${icon('check')} ${text('saved')}</span>` : ''}
       </div>
       ${x.description ? `<p>${esc(x.description)}</p>` : ''}
     </div>
   </article>`;
 }
+function searchResults() {
+  const needle = query.trim().toLowerCase();
+  const personal = needle && !offset && ['all','topic','subject'].includes(kind) ?
+    data.topics.filter(topic=>{
+      const sub = data.subjects.find(s=>s.id===topic.subjectId);
+      return !topic.archived && !topic.sourceTopicId && [kind!=='subject' && topic.title,sub?.title].some(v=>v && v.toLowerCase().includes(needle));
+    }) : [];
+  const group = (label,rows) => rows.length ? `<h2 class="result-heading">${label}</h2>${rows.join('')}` : '';
+  return group(text('library'),personal.map(row=>`<button class="library-row" data-action="topic-detail" data-topic="${esc(row.id)}">${esc(row.title)}</button>`))+
+    [['subject','subjects'],['topic','topics'],['roadmap','roadmaps'],['book','books'],['resource','url']].map(([key,label])=>
+      group(text(label),items.filter(row=>row.kind===key).map(itemCard))).join('');
+}
 function explore() {
   return `<section class="catalog-heading"><h1>${text('explore')}</h1>
-    <div class="odd-search">${icon('search')}<label class="sr-only" for="catalog-search">${text('search')}</label><input id="catalog-search" type="search" placeholder="${text('searchHint')}" value="${esc(query)}"><label class="kind-filter">${icon('sliders')}<span>${kind === 'all' ? '' : text(({subject:'subjects',topic:'topics',roadmap:'roadmapsKind',book:'books'})[kind])}</span><select id="catalog-kind" aria-label="${t('Jenis materi','Material type')}">${[['all', text('all')], ['subject', text('subjects')], ['topic', text('topics')], ['roadmap', text('roadmapsKind')], ['book', text('books')]].map(([v, l]) => `<option value="${v}" ${kind === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div></section>${error ? `<div class="odd-empty" role="alert">${error}<button class="btn quiet" data-action="retry">${text('retry')}</button></div>` : busy ? `<p role="status">${text('loading')}</p>` : `<div class="shelf">${items.map(itemCard).join('') || `<div class="empty-shelf">
+    <div class="odd-search">${icon('search')}<label class="sr-only" for="catalog-search">${text('search')}</label><input id="catalog-search" type="search" placeholder="${text('searchHint')}" value="${esc(query)}"><label class="kind-filter">${icon('sliders')}<span>${kind === 'all' ? '' : text(({subject:'subjects',topic:'topics',roadmap:'roadmapsKind',book:'books'})[kind])}</span><select id="catalog-kind" aria-label="${t('Jenis materi','Material type')}">${[['all', text('all')], ['subject', text('subjects')], ['topic', text('topics')], ['roadmap', text('roadmapsKind')], ['book', text('books')]].filter(([key])=>key!=='book'||hasBooks).map(([v, l]) => `<option value="${v}" ${kind === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div></section>${error ? `<div class="odd-empty" role="alert">${error}<button class="btn quiet" data-action="retry">${text('retry')}</button></div>` : busy ? `<p role="status">${text('loading')}</p>` : `<div class="shelf">${searchResults() || `<div class="empty-shelf">
  <svg viewBox="0 0 144 90" aria-hidden="true">
    <g stroke="currentColor" stroke-width="2" stroke-linejoin="round" fill="var(--surface-selected)">
     <rect x="14" y="23" width="15" height="58" rx="3"/><rect x="30" y="12" width="23" height="69" rx="3"/>
@@ -537,8 +562,8 @@ function mastery() {
 }
 function personalTopicDetail(topic, roadmap = null) {
   const titles = localizedLibraryTitles(catalogById);
-  const roadmapTopic = roadmap?.topics.find(row => row.id === topic.id);
-  const titleEn = roadmapTopic?.titleEn || titles.topicMeta(topic.sourceTopicId)?.titleEn;
+  const roadmapTopic = roadmap?.topics?.find(row => row.id === topic.id);
+  const titleEn = topic.titleEn || roadmapTopic?.titleEn || titles.topicMeta(topic.sourceTopicId)?.titleEn;
   const subjectRow = data.subjects.find(s => s.id === topic.subjectId);
   const subjectTitleDisplay = subjectRow ? titles.resolveSubject(subjectRow) : text('private');
   return {...topic, titleEn, subjectTitleDisplay, personalTopic: true};
@@ -577,6 +602,37 @@ function showRoadmap(entry = selectedRoadmap || officialRoadmaps?.[0]) {
 }
 wideRoadmaps.addEventListener('change', () => showRoadmap());
 
+customElements.define('topic-history',class extends HTMLElement {
+  async connectedCallback() {
+    this.textContent = text('loading');
+    try {
+      const result = await studyRequest('topic_history',{p_topic_id:this.dataset.id});
+      this.innerHTML = `<h2>${t('Sesi terakhir','Recent sessions')}</h2>
+        <p>${Number(result.count)} ${t('sesi',result.count===1 ? 'session' : 'sessions')} · ${studyDuration(result.totalSeconds)}</p>
+        ${result.sessions.map(s=>`<p class="history-entry">${esc(new Date(s.endedAt).toLocaleDateString())} · ${studyDuration(s.seconds)}</p>`).join('')}`;
+    } catch { this.textContent = t('Riwayat tidak tersedia.','Session history unavailable.'); }
+  }
+});
+
+function topicWorkspace(topic) {
+  const level = data.mastery.find(m=>m.topicId===topic.id)?.level || 'unlearned';
+  const review = data.reviews?.find(r=>r.topicId===topic.id);
+  const route = [...catalogById.values()].find(e=>e.topics?.some(row=>row.id===topic.id));
+  const meta = route?.topics.find(row=>row.id===topic.id) || catalogById.get(topic.id);
+  const link = id => {
+    const row = data.topics.find(r=>r.id===id) || route?.topics.find(r=>r.id===id)
+      || meta?.requiredTopics?.find(r=>r.id===id) || (next?.id===id ? next : null);
+    return `<button class="text-button" data-action="${data.topics.some(r=>r.id===id)?'topic-detail':'detail'}" data-id="${esc(id)}" data-topic="${esc(id)}">${esc(row ? catalogTitle(row):id)}</button>`;
+  };
+  const next = route?.topics.find(r=>r.prerequisites?.includes(topic.id)) || route?.topics[route.topics.indexOf(meta)+1] || meta?.nextTopic;
+  const related = data.topics.filter(r=>r.subjectId===topic.subjectId && !r.archived && r.id!==topic.id && r.id!==next?.id).slice(0,4);
+  return `<p>${text('level')} · ${text(({unlearned:'notStarted',reviewing:'review',practicing:'practice'})[level] || level)}</p>
+    <a href="/?view=mastery#review-${encodeURIComponent(topic.id)}">${review ? t('Ulasan berikutnya','Next review')+' · '+esc(review.due) : t('Jadwalkan ulasan','Schedule a review')} ${icon('chevron-right')}</a>
+    ${meta?.prerequisites?.length ? `<p>${text('prerequisites')} ${meta.prerequisites.map(link).join('')}</p>` : ''}
+    ${next ? `<p>${t('Berikutnya','Up next')} ${link(next.id)}</p>`:''}
+    ${related.length ? `<p>${t('Topik terkait','Related topics')} ${related.map(r=>link(r.id)).join('')}</p>`:''}
+    <topic-history data-id="${esc(topic.id)}"></topic-history>`;
+}
 function detailView() {
   const x = detail;
   if (!x) return '';
@@ -587,15 +643,28 @@ function detailView() {
       <h1>${esc(catalogTitle(x))}</h1>
       <button class="btn strong study-cta" data-action="study" data-topic="${esc(x.id)}">${text('study')} ${icon('arrow-up')}</button>
       <div class="row-list">
-        <label>${text('level')} ${levelSelect(x.id, data, text)}</label>
-        <a href="${FOCUS_HOME}#progress">${focusSummary(x.id)} ${text('progress')} ${icon('chevron-right')}</a>
+        ${topicWorkspace(x)}
+        <a href="${FOCUS_HOME}#progress">${text('progress')} ${icon('chevron-right')}</a>
       </div>
     </section>`;
   }
   if (x.kind === 'roadmap') return roadmapDetail(x);
+  if (x.kind === 'topic') {
+    const owned = data.topics.find(row=>row.sourceTopicId===x.id);
+    if (owned) { detail = personalTopicDetail(owned); return detailView(); }
+    return `<section class="odd-detail personal-topic">
+      <button class="text-button" data-action="close-detail">${icon('chevron-left')} ${text('back')}</button>
+      <p class="subject-context">${esc(catalogTitle({title:x.subject,titleEn:x.subjectEn}))}</p>
+      <h1>${esc(catalogTitle(x))}</h1>
+      <div class="odd-card-actions"><button class="btn strong" data-action="study-catalog-topic" data-topic="${esc(x.id)}" data-title="${esc(catalogTitle(x))}" data-subject-title="${esc(catalogTitle({title:x.subject,titleEn:x.subjectEn}))}">${t('Simpan dan belajar di Focus','Save and study in Focus')}</button>
+        <button class="btn quiet" data-action="save-item" data-id="${esc(x.id)}">${text('save')}</button>
+        <button class="btn quiet" data-action="wishlist" data-id="${esc(x.id)}">${text('track')}</button></div>
+      ${x.roadmapId ? `<button class="text-button" data-action="detail" data-id="${esc(x.roadmapId)}">${text('roadmaps')} ${icon('chevron-right')}</button>`:''}
+    </section>`;
+  }
   const topics = catalogTopics(x);
   const isSaved = saved(x);
-  return `<section class="odd-detail"><button class="btn quiet" data-action="close-detail">${icon('chevron-left')} ${text('back')}</button><p class="subject-context">${esc(x.subject || (x.kind === 'resource' ? text('url') : x.kind) || text('detail'))}</p><h1>${esc(catalogTitle(x))}</h1><p>${esc(x.description || '')}</p>${topics.length ? `<h2>${text('topics')}</h2><ol>${topics.map(topic => `<li><strong>${topic.week ? esc(topic.week) + ' · ' : ''}${esc(topic.title)}</strong>${topic.prerequisites?.length ? `<small>${text('prerequisites')}: ${esc(topic.prerequisites.join(', '))}</small>` : ''}<div>${focusSummary(topic.id)}</div><button class="btn quiet study-cta" data-action="study-catalog-topic" data-topic="${esc(topic.id)}" data-title="${esc(topic.title)}" data-subject-title="${esc(catalogTitle(x))}">${isSaved ? text('study') : t('Simpan dan belajar di Focus','Save and study in Focus')} ${icon('arrow-up')}</button></li>`).join('')}</ol>` : ''}${x.url ? `<a class="btn quiet" href="${esc(x.url)}" rel="noreferrer">${text('url')}</a>` : ''}${x.kind === 'book' ? `<a class="btn strong" href="${ODD_HOME}?view=materi/baca/${encodeURIComponent(x.materialId || x.id)}">${t('Baca buku', 'Read book')}</a>` : ''}<div class="odd-card-actions">${isSaved ? `<span class="saved-mark">${text('saved')}</span>` : `<button class="btn strong" data-action="save-item" data-id="${esc(x.id)}">${text('save')}</button>`}<button class="btn quiet" data-action="wishlist" data-id="${esc(x.id)}">${text('track')}</button></div></section>`;
+  return `<section class="odd-detail"><button class="btn quiet" data-action="close-detail">${icon('chevron-left')} ${text('back')}</button><p class="subject-context">${esc(x.subject || (x.kind === 'resource' ? text('url') : x.kind) || text('detail'))}</p><h1>${esc(catalogTitle(x))}</h1><p>${esc(x.description || '')}</p>${topics.length ? `<h2>${text('topics')}</h2><ol>${topics.map(topic => `<li><strong>${topic.week ? esc(topic.week) + ' · ' : ''}${esc(catalogTitle(topic))}</strong>${topic.prerequisites?.length ? `<small>${text('prerequisites')}: ${esc(topic.prerequisites.join(', '))}</small>` : ''}<div>${focusSummary(topic.id)}</div><button class="btn quiet study-cta" data-action="study-catalog-topic" data-topic="${esc(topic.id)}" data-title="${esc(catalogTitle(topic))}" data-subject-title="${esc(x.kind==='topic' ? catalogTitle({title:x.subject,titleEn:x.subjectEn}) : catalogTitle(x))}">${isSaved ? text('study') : t('Simpan dan belajar di Focus','Save and study in Focus')} ${icon('arrow-up')}</button></li>`).join('')}</ol>` : ''}${x.url ? `<a class="btn quiet" href="${esc(x.url)}" rel="noreferrer">${text('url')}</a>` : ''}${x.kind === 'book' ? `<a class="btn strong" href="${ODD_HOME}?view=materi/baca/${encodeURIComponent(x.materialId || x.id)}">${t('Baca buku', 'Read book')}</a>` : ''}<div class="odd-card-actions">${isSaved ? `<span class="saved-mark">${text('saved')}</span>` : `<button class="btn strong" data-action="save-item" data-id="${esc(x.id)}">${text('save')}</button>`}<button class="btn quiet" data-action="wishlist" data-id="${esc(x.id)}">${text('track')}</button></div></section>`;
 }
 function openDetail(item, trigger) {
   const key = trigger.dataset.topic ? 'topic' : 'id';
@@ -673,6 +742,7 @@ function render(previous = captureCatalogPage(app.querySelector('#catalog-main')
         <button class="btn quiet" data-action="settings" aria-label="${text('account')}" title="${text('account')}" aria-haspopup="dialog">${icon('settings')}</button>
       </div>
     </header>
+    ${globalThis.focusDesktop ? '<odd-timer></odd-timer>' : ''}
     <main id="catalog-main" tabindex="-1" class="odd-content">${page}</main>
   </div>`;
   if (tab === 'roadmaps' && !detail) showRoadmap();
@@ -705,7 +775,37 @@ document.addEventListener('click', async e => {
       await reader.action(el);
       return;
     }
-    if (a === 'clear-library') {
+    if (a==='save-topic') {
+      const roadmap = el.closest('.roadmap-preview') ? selectedRoadmap : detail;
+      const topic = roadmap?.topics?.find(row=>row.id===el.dataset.topic);
+      if (!topic) return;
+      const entry = {...topic,kind:'topic',subjectEn:roadmap.titleEn};
+      catalogById.set(entry.id,entry);
+      await saveCollection(entry);
+      notice(text('saved'));
+    } else if (a === 'grade') {
+      await update(s=>gradeReview(s,el.dataset.topic,el.dataset.grade));
+      notice(text('review')+' · '+data.reviews.find(r=>r.topicId===el.dataset.topic).due);
+    } else if (a === 'schedule-now') {
+      await update(s=>scheduleReview(s,el.dataset.topic,todayLocal()));
+      document.querySelector('#reviews')?.scrollIntoView();
+    } else if (a === 'duplicate-plan' || a === 'move-up') {
+      await update(s=>{
+        const plan = s.roadmaps.find(r=>r.id===el.dataset.id);
+        if (a==='duplicate-plan') {
+          s.roadmaps.push({...structuredClone(plan),id:crypto.randomUUID(),title:plan.title.slice(0,150)+' (2)'});
+          return;
+        }
+        const i = plan.topicIds.indexOf(el.dataset.topic);
+        if (i<1) return;
+        const chained = plan.prerequisites.length===plan.topicIds.length-1 && plan.topicIds.slice(1).every((topicId,j)=>
+          plan.prerequisites.some(p=>p.topicId===topicId && p.requiresTopicId===plan.topicIds[j]));
+        plan.topicIds.splice(i-1,0,...plan.topicIds.splice(i,1));
+        if (chained) plan.prerequisites = personalRoadmap(plan.title,plan.topicIds,true).prerequisites;
+      });
+    } else if (a==='restore-backup') {
+      await openRecovery(()=>writing);
+    } else if (a === 'clear-library') {
       libraryQuery = '';
       const input = document.querySelector('#library-search');
       input.value = '';
@@ -774,21 +874,27 @@ document.addEventListener('click', async e => {
         rememberTopic(topic.id, null, ownerId());
         const nonce = await handoffToFocusAsync({
           topicId: topic.id,
-          topicTitle: topic.title,
-          subjectTitle: data.subjects.find(s => s.id === topic.subjectId)?.title || ''
+          topicTitle: catalogTitle(topic),
+          subjectTitle: catalogTitle(data.subjects.find(s => s.id === topic.subjectId) || {}) || ''
         });
+        if (!await flushClientState()) throw Error(t('Coba simpan lagi.','Retry saving first.'));
         location.href = focusHref(nonce);
       }
     } else if (a === 'study-catalog-topic') {
-      if (!saved(detail)) {
-        await saveCollection(detail);
+      if (!data.topics.some(row=>row.id===el.dataset.topic)) {
+        const topic = catalogTopics(detail).find(row=>row.id===el.dataset.topic);
+        if (!topic) throw Error(text('error'));
+        const entry = {...topic,kind:'topic',subjectEn:detail.kind==='topic' ? detail.subjectEn : detail.titleEn};
+        catalogById.set(topic.id,entry);
+        await saveCollection(entry);
       }
       const nonce = await handoffToFocusAsync({
         topicId: el.dataset.topic,
         topicTitle: el.dataset.title,
         subjectTitle: el.dataset.subjectTitle
       });
-      location.href = focusHref(nonce);
+      if (!await flushClientState()) throw Error(t('Coba simpan lagi.','Retry saving first.'));
+        location.href = focusHref(nonce);
     } else if (a === 'theme') {
       const next = document.body.dataset.resolvedMode === 'dark' ? 'light' : 'dark';
       await patchClientState({ appearance: next }, { immediate: true });
@@ -802,8 +908,9 @@ document.addEventListener('click', async e => {
       modal.innerHTML = `<form method="dialog"><h2>${text('account')}</h2>
         <p>${esc(cloud.enabled ? createAccountAuth().getUserEmail() : t('Pengembangan lokal', 'Local development'))}</p>
         <label>${text('theme')} <select id="modal-theme"><option value="auto">${t('Otomatis', 'Auto')}</option><option value="light">${text('light')}</option><option value="dark">${text('dark')}</option></select></label>
-        ${globalThis.focusDesktop ? "<focus-desktop-settings></focus-desktop-settings>" : ""}
+        ${globalThis.focusDesktop ? "<focus-preferences></focus-preferences><focus-desktop-settings></focus-desktop-settings>" : ""}
         <div class="dialog-actions">
+          <button type="button" class="btn quiet" data-action="restore-backup">${t('Pulihkan cadangan','Restore backup')}</button>
           <button type="button" class="btn quiet" data-action="backup-db">${t('Cadangkan ke database', 'Backup to database')}</button>
           <button type="button" class="btn quiet" data-action="signout">${text('signout')}</button>
           <button class="btn strong">OK</button>
@@ -817,6 +924,7 @@ document.addEventListener('click', async e => {
         render();
       };
     } else if (a === 'signout') {
+      if (writing || !await flushClientState()) throw Error(t("Simpan perubahan terlebih dahulu.","Save pending changes before signing out."));
       await cloud.signOut();
     }
   } catch (err) {
@@ -845,6 +953,7 @@ document.addEventListener('change', async e => {
       void loadCatalog();
       return;
     }
+    if (el.dataset.action === 'schedule') await update(s=>scheduleReview(s,el.dataset.topic,el.value));
     if (el.dataset.action === 'mastery') {
       const levelMap = {
         notStarted: 'unlearned',
@@ -877,6 +986,7 @@ document.addEventListener('input', e => {
     libraryQuery = e.target.value;
     document.querySelector('#library-results').innerHTML = personalRows();
   } else if (e.target.id === 'catalog-search') {
+    generation++;
     query = e.target.value;
     offset = 0;
     clearTimeout(catalogSearchTimer);
@@ -910,10 +1020,13 @@ document.addEventListener('submit', async e => {
       app.querySelector(`[data-subject="${CSS.escape(expandedSubject)}"] input`)?.focus();
       expandedSubject = '';
     }
+    if (f.dataset.form === 'edit-plan') {
+      await update(s=>Object.assign(s.roadmaps.find(r=>r.id===f.dataset.id),{title:fd.get('title'),target:fd.get('target')}));
+    }
     if (f.dataset.form === 'roadmap') {
       const ids = Array.from(f.querySelectorAll('input[name=topicIds]:checked')).sort((a, b) => Number(a.dataset.order) - Number(b.dataset.order)).map(row => row.value);
       if (!ids.length) throw Error(t('Pilih minimal satu topik.', 'Select at least one topic.'));
-      await update(s => s.roadmaps.push(personalRoadmap(fd.get('title'), ids, fd.has('requires'))));
+      await update(s => s.roadmaps.push({...personalRoadmap(fd.get('title'), ids, fd.has('requires')),target:fd.get('target')}));
     }
     f.reset();
   } catch (err) {
@@ -950,7 +1063,7 @@ if (!view.startsWith('materi/baca/') && tab !== 'explore' && tab !== 'roadmaps')
     for (const item of (await response.json()).items) catalogById.set(item.id, item);
   }
   const topic = data.topics.find(row => row.id === new URLSearchParams(location.search).get('topic'));
-  if (topic && !topic.archived) {
+  if (topic && !topic.archived && tab!=='mastery') {
     expandedSubject = topic.subjectId;
     rememberTopic(topic.id, null, ownerId());
     detail = personalTopicDetail(topic);
@@ -959,5 +1072,7 @@ if (!view.startsWith('materi/baca/') && tab !== 'explore' && tab !== 'roadmaps')
 render();
 if (tab === 'explore' && !view.startsWith('materi/baca/')) void loadCatalog();
 if (tab === 'roadmaps') void loadRoadmaps();
+if (tab==='mastery' && !location.hash) document.getElementById('review-'+new URLSearchParams(location.search).get('topic'))?.scrollIntoView();
+if (location.hash.startsWith('#review')) document.getElementById(location.hash.slice(1))?.scrollIntoView();
 if (location.hash === '#new-subject') app.querySelector('#new-subject')?.focus();
 if (['pengaturan', 'akun'].includes(view)) app.querySelector('[data-action=settings]')?.click();

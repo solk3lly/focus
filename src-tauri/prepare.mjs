@@ -20,7 +20,8 @@ output("migrations.json",["../ops/local/auth.sql",...files].map(file => {
 }));
 
 const books = Object.create(null), pages = Object.create(null);
-const published = [...officialRoadmaps,...approved];
+import {expandCatalogue} from "../src/catalog/expand.mjs";
+const published = expandCatalogue([...officialRoadmaps,...approved]);
 // A desktop checkout with no published books needs no private library index.
 const {reviewedBook} = published.some(entry => entry.materialId)
   ? await import("../src/server/member-catalog.mjs") : {};

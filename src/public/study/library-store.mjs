@@ -33,7 +33,7 @@ export function newLibraryState() {
   return {
     version: LIBRARY_VERSION,
     ownerId: null,
-    subjects: [], topics: [], collections: [], mastery: [], roadmaps: [], tryouts: [],
+    subjects: [], topics: [], collections: [], mastery: [], reviews: [], roadmaps: [], tryouts: [],
     // Required by the v1 library schema. Preserve private entries in older backups.
     resources: [], notes: [], legacy: { importFingerprint: null, snapshot: null, stageRecords: [], tryoutIds: [], timerDecision: null },
     updatedAt: Date.now(),
@@ -60,13 +60,13 @@ export function validateLibraryState(value, expectedOwner = undefined) {
   unique(value.collections);
   for (const x of value.subjects) {
     if (!text(x.title, 160, { empty: false }) || !Number.isSafeInteger(x.createdAt) || x.createdAt < 0 || typeof x.archived !== 'boolean') fail();
-    out.subjects.push({ id: x.id, title: x.title.trim(), createdAt: x.createdAt, archived: x.archived });
+    out.subjects.push({ id: x.id, title: x.title.trim(), ...(text(x.titleEn,160,{empty:false}) && {titleEn:x.titleEn}), createdAt: x.createdAt, archived: x.archived });
   }
   for (const x of value.topics) {
     if (!subjects.has(x.subjectId) || !text(x.title, 160, { empty: false }) ||
         !Number.isSafeInteger(x.createdAt) || x.createdAt < 0 || typeof x.archived !== 'boolean' ||
         (x.sourceTopicId != null && !idOk(x.sourceTopicId))) fail();
-    out.topics.push({ id: x.id, subjectId: x.subjectId, title: x.title.trim(), createdAt: x.createdAt,
+    out.topics.push({ id: x.id, subjectId: x.subjectId, title: x.title.trim(), ...(text(x.titleEn,160,{empty:false}) && {titleEn:x.titleEn}), createdAt: x.createdAt,
       archived: x.archived, ...(x.sourceTopicId ? { sourceTopicId: x.sourceTopicId } : {}) });
   }
   const kinds = new Set(['catalog', 'personal']);
@@ -86,6 +86,14 @@ export function validateLibraryState(value, expectedOwner = undefined) {
         !Number.isSafeInteger(x.updatedAt) || x.updatedAt < 0) fail();
     masteryIds.add(x.topicId); out.mastery.push({ topicId: x.topicId, level: x.level, updatedAt: x.updatedAt });
   }
+  const reviews = value.reviews ?? [];
+  if (!Array.isArray(reviews) || reviews.length > 10000) fail();
+  unique(reviews,'topicId');
+  for (const {topicId,due,interval,last,grade} of reviews) {
+    if (!topics.has(topicId) || !validCivilDate(due) || !Number.isInteger(interval) || interval < 0 || interval > 365 ||
+        (last != null && (!validCivilDate(last) || !['again','hard','good','easy'].includes(grade)))) fail();
+    out.reviews.push({topicId,due,interval,...(last ? {last,grade} : {})});
+  }
   unique(value.roadmaps);
   for (const x of value.roadmaps) {
     const catalog = x.kind === 'catalog';
@@ -94,7 +102,8 @@ export function validateLibraryState(value, expectedOwner = undefined) {
         (!catalog &&
         x.topicIds.some((id) => !topics.has(id)) || !Array.isArray(x.prerequisites) ||
         x.prerequisites.some((p) => !p || !topics.has(p.topicId) || !topics.has(p.requiresTopicId)))) fail();
-    out.roadmaps.push({ id: x.id, title: x.title.trim(), topicIds: [...x.topicIds], prerequisites: clone(x.prerequisites ?? []),
+    if (x.target && !validCivilDate(x.target)) fail();
+    out.roadmaps.push({ id: x.id, ...(x.target && {target:x.target}), title: x.title.trim(), topicIds: [...x.topicIds], prerequisites: clone(x.prerequisites ?? []),
       ...(catalog ? { kind: 'catalog', catalogId: x.catalogId } : { kind: 'personal' }) });
   }
   // Keep existing v1 scores intact on unrelated saves. New recoveries retain the original snapshot only.

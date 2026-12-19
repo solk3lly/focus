@@ -1,10 +1,14 @@
-use crate::{catalog::Catalog, database::Database, workspace};
+use crate::{
+    catalog::Catalog,
+    database::Database,
+    session_store::{SessionStore, Token, Unavailable},
+    workspace,
+};
 use argon2::{password_hash::SaltString, Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
 use postgres::Transaction;
-use rand_core::{OsRng, RngCore};
+use rand_core::OsRng;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     time::{Duration, Instant},
@@ -85,7 +89,19 @@ impl From<postgres::Error> for Reply {
             }
             eprintln!("Database error {code}");
         }
-        Self::error(503, "Local database unavailable.")
+        Self::error(
+            503,
+            "Local database unavailable. Check the focus-web-postgres user service and retry.",
+        )
+    }
+}
+impl From<Unavailable> for Reply {
+    fn from(_: Unavailable) -> Self {
+        Self {
+            status: 503,
+            body: json!({"error_code":"keyring_unavailable"}),
+            range: None,
+        }
     }
 }
 fn role(tx: &mut Transaction, user: &str, session: &str) -> Result<(), Reply> {
@@ -99,6 +115,7 @@ fn role(tx: &mut Transaction, user: &str, session: &str) -> Result<(), Reply> {
 
 pub struct Backend {
     db: Database,
+    store: SessionStore,
     digest: Option<Vec<u8>>,
     attempts: u32,
     reset: Instant,
@@ -107,8 +124,13 @@ pub struct Backend {
 }
 impl Backend {
     pub fn new(db: Database) -> Self {
+        let store = SessionStore::new(db.name());
+        Self::with_store(db, store)
+    }
+    pub(crate) fn with_store(db: Database, store: SessionStore) -> Self {
         Self {
             db,
+            store,
             digest: None,
             attempts: 0,
             reset: Instant::now(),
@@ -169,19 +191,30 @@ impl Backend {
                 .map_err(|_| credentials())?;
             row.get(0)
         };
-        let mut token = [0u8; 32];
-        OsRng.fill_bytes(&mut token);
-        let digest = Sha256::digest(token).to_vec();
-        tx.execute(
-            "delete from auth.sessions where token_hash=$1 or not_after<=now()",
-            &[&self.digest],
-        )?;
-        let id:String=tx.query_one("insert into auth.sessions(user_id,token_hash) values($1::text::uuid,$2) returning id::text",&[&user,&digest])?.get(0);
+        let previous = self.store.load()?;
+        if let Some(token) = &previous {
+            tx.execute(
+                "delete from auth.sessions where token_hash=$1",
+                &[&token.digest()],
+            )?;
+        }
+        let token = Token::new();
+        let digest = token.digest();
+        // Only desktop sessions opt out of the seven-day web default.
+        let id: String = tx.query_one(
+            "insert into auth.sessions(user_id,token_hash,not_after) values($1::text::uuid,$2,'infinity'::timestamptz) returning id::text",
+            &[&user, &digest],
+        )?.get(0);
         if signup {
             role(&mut tx, &user, &id)?;
             tx.execute("insert into public.user_client_state(user_id) values ($1::text::uuid) on conflict do nothing",&[&user])?;
         }
-        tx.commit()?;
+        // A failed keyring write rolls back the session and any signup.
+        self.store.save(Some(&token))?;
+        if let Err(error) = tx.commit() {
+            self.store.save(previous.as_ref())?;
+            return Err(error.into());
+        }
         self.digest = Some(digest);
         self.session = Some(id.clone());
         Ok(Reply::ok(
@@ -201,14 +234,18 @@ impl Backend {
         if account && method == "POST" {
             return self.login(path.ends_with("/signup"), &req.body);
         }
+        let session = path == "/auth/session";
+        if session && method == "GET" && self.digest.is_none() {
+            self.digest = self.store.load()?.map(|token| token.digest());
+        }
         let digest = self.digest.as_ref().ok_or_else(unauthorized)?;
         let mut client = self.db.client()?;
         let mut tx = client.transaction()?;
         let Some(row)=tx.query_opt("select s.id::text,s.user_id::text,u.email from auth.sessions s join auth.users u on u.id=s.user_id where s.token_hash=$1 and s.not_after>now()",&[digest])? else{
-            self.digest=None;self.session=None;return Err(unauthorized())
+            self.forget();
+            return Err(unauthorized())
         };
         let (id, user, email): (String, String, String) = (row.get(0), row.get(1), row.get(2));
-        let session = path == "/auth/session";
         let expected = match (session, method) {
             (true, "GET") => Some(id.as_str()),
             (true, "POST") => req.body["sessionId"].as_str(),
@@ -220,8 +257,7 @@ impl Backend {
         if session && method == "DELETE" {
             tx.execute("delete from auth.sessions where token_hash=$1", &[digest])?;
             tx.commit()?;
-            self.digest = None;
-            self.session = None;
+            self.forget();
             return Ok(Reply::empty());
         }
         role(&mut tx, &user, &id)?;
@@ -253,6 +289,17 @@ impl Backend {
             return Err(invalid());
         };
         tx.commit()?;
+        self.session = Some(id);
         Ok(reply)
+    }
+
+    fn forget(&mut self) {
+        self.session = None;
+        self.digest = None;
+        // The database has already revoked the token. A locked keyring cannot
+        // restore access and the stale entry will be removed on the next boot.
+        if self.store.save(None).is_err() {
+            eprintln!("Could not remove the revoked desktop token from the keyring.");
+        }
     }
 }

@@ -1,7 +1,7 @@
 import {detectBrowserTimeZone, getActiveTimeZone, setActiveTimeZone} from "../shared/data.mjs";
 import {productLanguage} from "../shared/product-locale.mjs";
 import {datesInPeriod, emptyState, findSubject, indexStudyData, studyDay} from "../shared/model.mjs";
-import {AFK_EXPIRE_MS, activeElapsedMs, initialTimer, timerReading} from "./core/timer.mjs";
+import {presets, AFK_EXPIRE_MS, activeElapsedMs, initialTimer, timerReading} from "./core/timer.mjs";
 import {arcDateSpan, detectIdleGap} from "./core/insights.mjs";
 import {
   installAppearance, readPreferences, readTimerSubject, saveTimerSubject, settings,
@@ -16,7 +16,7 @@ import {
   transitionStartOrToggle, transitionStartSpark5, writeDraftRecord, writePreferencesChecked,
 } from "./core/timer-session.mjs";
 import {createDataClient} from "./core/data-client.mjs";
-import {createUserBackup, onClientStateChange} from "./core/client-state.mjs";
+import {getClientState, patchClientState, flushClientState, clientStateDirty, studyRequest, onClientStateChange} from "./core/client-state.mjs";
 import {consumeFocusHandoff, consumeFocusHandoffAsync, loadOwnedOddTopics, readFocusSubjectMapping, rememberTopic} from "./core/odd-bridge.mjs";
 import {
   PAGES, buildDeleteCommand, escapeAttr, formatTabTitle, resolveRoute, validDate,
@@ -144,9 +144,9 @@ export function createFocusApp(deps = {}) {
   state.focusHandoff = storage
     ? consumeFocusHandoff({search: loc?.search ?? "", storage, now: nowFn})
     : null;
-  const pendingServerHandoff = !storage && new URLSearchParams(loc?.search ?? "").has("focusHandoff")
-    ? consumeFocusHandoffAsync({search: loc?.search ?? "", fetch: fetchFn})
-    : Promise.resolve(null);
+  let pendingServerHandoff = !storage && new URLSearchParams(loc?.search ?? "").has("focusHandoff")
+    ? consumeFocusHandoffAsync({search: loc?.search ?? "", fetch: fetchFn}).catch(() => null)
+    : null;
   const dataClient = (deps.createClient ?? createDataClient)({
     fetch: fetchFn,
     storage,
@@ -168,6 +168,10 @@ export function createFocusApp(deps = {}) {
       const span = arc && arcDateSpan(arc,state.today);
       const dates = span ? null : datesInPeriod(day,state.period,state.statsOffset);
       return {view, day, zone, start:span?.start ?? dates[0], end:span?.end ?? dates.at(-1)};
+    }
+    if (view==="timer") {
+      const now=new Date(nowFn());
+      return {view,day,zone,today:new Date(now.getTime()-now.getTimezoneOffset()*60000).toISOString().slice(0,10)};
     }
     return {view, day, zone};
   }
@@ -222,6 +226,10 @@ export function createFocusApp(deps = {}) {
           activeTimerDirty = true;
         }
       }
+      if (!disposed && Boolean(state.draftFailed) !== !lastOk) {
+        state.draftFailed = !lastOk;
+        render();
+      }
       return lastOk;
     });
     activePushPromise = next.catch(() => false);
@@ -230,6 +238,9 @@ export function createFocusApp(deps = {}) {
 
   function pushActiveTimer({keepalive = false, updatedAt = state.draftUpdatedAt || nowFn()} = {}) {
     if (disposed || dataClient.mode !== "postgres" || !isWorkspaceReady()) return Promise.resolve(false);
+    // A completion is retired by the same database transaction as the interval.
+    // Never send an empty draft ahead of that acknowledgement, including on pagehide.
+    if (state.pending.length && !state.timer.active && !state.timer.rest) return Promise.resolve(false);
     const seq = ++latestPushSeq;
     const draft = serializeRemoteDraft({
       timer: state.timer,
@@ -296,6 +307,7 @@ export function createFocusApp(deps = {}) {
   }
 
   function setDraft(timer, pending = state.pending, overrides = {}) {
+    const removed = state.pending.filter(item=>!pending.some(row=>row.id===item.id)).map(item=>item.id);
     const nextTickAt = Object.hasOwn(overrides, "lastTickAt") ? overrides.lastTickAt : state.lastTickAt;
     const nextIdleGap = Object.hasOwn(overrides, "idleGap") ? overrides.idleGap : state.idleGap;
     const nextSparkId = Object.hasOwn(overrides, "sparkIgnitedId") ? overrides.sparkIgnitedId : state.sparkIgnitedId;
@@ -311,7 +323,7 @@ export function createFocusApp(deps = {}) {
     syncTickSchedule();
     syncCheckpointSchedule();
     const ok = writeDraftRecord(state.scope, {
-      timer, pending, lastTickAt: nextTickAt, idleGap: nextIdleGap,
+      timer, pending, removed, lastTickAt: nextTickAt, idleGap: nextIdleGap,
       sparkIgnitedId: nextSparkId, completedClaims: nextClaims, draftUpdatedAt: nextUpdatedAt,
     }, {storage, heartbeatOnly: Boolean(overrides.heartbeatOnly && !state.storageWarning)});
     if (ok) { persistedTickAt = nextTickAt; state.storageWarning = ""; }
@@ -334,7 +346,7 @@ export function createFocusApp(deps = {}) {
 
   function shouldWarnOnClose() {
     return Boolean(
-      state.storageWarning
+      state.storageWarning || state.draftFailed || (!storage && (activeTimerDirty || clientStateDirty()))
       || state.pending.length > 0
       || (state.preferences?.warnOnClose && (state.timer.active || state.timer.rest)),
     );
@@ -461,6 +473,7 @@ export function createFocusApp(deps = {}) {
     if (disposed) return;
     if (isWorkspaceReady()) win.focusDesktop?.syncTimer(state.timer, state.idleGap);
     const current = page();
+    if (current !== "timer" && doc.body?.dataset?.timerView) void timerView("normal");
     const samePage = renderedPage === current;
     const savedScrollY = samePage && typeof win?.scrollY === "number" ? win.scrollY : null;
     const savedContentScroll = samePage && typeof ui.content?.scrollTop === "number" ? ui.content.scrollTop : null;
@@ -604,7 +617,7 @@ export function createFocusApp(deps = {}) {
     }
     const scopeChanged = state.scope !== payload.scope;
     if (scopeChanged) {
-      Object.assign(state, {scope: payload.scope, pendingErrors: {}, pendingMessage: "", lastSavedStudyDay: null, lastSavedTopicId: null});
+      Object.assign(state, {scope: payload.scope, pendingErrors: {}, pendingMessage: "", lastSession:null, intention:"", lastSavedStudyDay: null, lastSavedTopicId: null});
       state.subjectId = readTimerSubject(state.scope, {storage});
       restoreDraft();
     }
@@ -612,9 +625,17 @@ export function createFocusApp(deps = {}) {
     state.snapshot = payload.snapshot;
     if (state.focusHandoff && !state.focusHandoff.verified) {
       void verifyFocusHandoff(payload.snapshot);
-    } else if (!state.focusHandoff) {
-      void pendingServerHandoff.then(handoff => {
-        if (!handoff || state.focusHandoff || disposed) return;
+    } else if (!state.focusHandoff && pendingServerHandoff) {
+      const incoming = pendingServerHandoff;
+      pendingServerHandoff = null;
+      if (loc?.href && hist?.replaceState) {
+        const clean = new URL(loc.href);
+        clean.searchParams.delete("focusHandoff");
+        hist.replaceState(hist.state,"",clean.href);
+      }
+      void incoming.then(handoff => {
+        if (state.focusHandoff || disposed || state.scope!==payload.scope || state.authRequired) return;
+        if (!handoff) { notify("This study link expired or could not be opened. Reopen the topic in Odd Subject.", true); return; }
         state.focusHandoff = handoff;
         void verifyFocusHandoff(state.snapshot);
       });
@@ -664,13 +685,13 @@ export function createFocusApp(deps = {}) {
       if (adoptedFreshRemote && !state.idleGap && isOpenRunning(state.timer)) {
         const remoteCheckpoint = Number.isFinite(state.lastTickAt) ? state.lastTickAt : state.timer.active.started;
         const remoteGap = now - remoteCheckpoint;
-        if (remoteGap >= AFK_EXPIRE_MS) {
+        if (storage && remoteGap >= AFK_EXPIRE_MS) {
           const expiredTimer = structuredClone(state.timer);
           expiredTimer.active = null;
           setDraft(expiredTimer, state.pending, {lastTickAt: null, idleGap: null, sparkIgnitedId: null, syncRemote: true});
           notify("Previous open session expired after 24 hours of inactivity and was discarded.", true);
         } else if (remoteGap >= CHECKPOINT_MAX_MS) {
-          const loadIdle = transitionCheckIdleGap(state.timer, {lastTickAt: remoteCheckpoint, idleGap: null, now});
+          const loadIdle = transitionCheckIdleGap(state.timer, {preserveDraft:!storage, lastTickAt: remoteCheckpoint, idleGap: null, now});
           if (loadIdle.triggered) {
             setDraft(loadIdle.timer, state.pending, {lastTickAt: null, idleGap: loadIdle.idleGap, syncRemote: true});
             reopenIdleDialogIfPending();
@@ -679,7 +700,7 @@ export function createFocusApp(deps = {}) {
           setDraft(state.timer, state.pending, {lastTickAt: now, heartbeatOnly: true});
         }
       } else {
-        const loadIdle = transitionCheckIdleGap(state.timer, {lastTickAt: state.lastTickAt, idleGap: state.idleGap, now});
+        const loadIdle = transitionCheckIdleGap(state.timer, {preserveDraft:!storage, lastTickAt: state.lastTickAt, idleGap: state.idleGap, now});
         if (loadIdle.expired) {
           setDraft(loadIdle.timer, state.pending, {lastTickAt: null, idleGap: null, sparkIgnitedId: null, syncRemote: true});
           notify("Previous open session expired after 24 hours of inactivity and was discarded.", true);
@@ -692,6 +713,10 @@ export function createFocusApp(deps = {}) {
       }
     }
     syncSelections();
+    if (scopeChanged && !state.timer.active && !state.timer.rest) {
+      const config=getClientState().study_options["preset:"+state.subjectId];
+      if (Object.hasOwn(presets,config?.preset)) Object.assign(state.timer,timerSettings(config));
+    }
     syncCheckpointSchedule();
     if (ui.badge) {
       const emailSuffix = state.userEmail ? ` as ${state.userEmail}` : "";
@@ -838,6 +863,7 @@ export function createFocusApp(deps = {}) {
 
   async function signOut() {
     if (dataClient.mode !== "postgres") return;
+    if (!storage && (!await prepareQuit() || !await flushClientState())) throw Error("Retry pending saves before signing out.");
     state.revision += 1;
     latestPushSeq += 1;
     pendingPush = null;
@@ -860,7 +886,7 @@ export function createFocusApp(deps = {}) {
       masteryFilter: "all", collapsedChapters: new Set(), filter: "all", arcId: "all", statsOffset: 0,
       timer: initialTimer(state.preferences.customWork, state.preferences.customRest),
       idleGap: null, lastTickAt: null, sparkIgnitedId: null, completedClaims: [], draftUpdatedAt: 0,
-      pending: [], pendingErrors: {}, pendingMessage: "", lastSavedStudyDay: null, lastSavedTopicId: null,
+      pending: [], pendingErrors: {}, pendingMessage: "", lastSession:null, intention:"", lastSavedStudyDay: null, lastSavedTopicId: null,
     });
     syncTickSchedule();
     render();
@@ -884,7 +910,7 @@ export function createFocusApp(deps = {}) {
       }
       if (dataClient.mode === "http") {
         loadedKey = result.snapshot.viewMeta ? JSON.stringify(view) : null;
-      } else if (result.snapshot.viewMeta && /^(session-|break-|goal-|task-(save|delete|reschedule)|practice-|season-)/.test(command.action)) {
+      } else if (result.snapshot.viewMeta && /^(session-|break-|syllabus-|goal-|task-(save|delete|reschedule)|practice-|season-)/.test(command.action)) {
         // Preserve the write acknowledgement even if refreshing derived rows later fails.
         loadedKey = "";
         failedKey = null;
@@ -915,9 +941,18 @@ export function createFocusApp(deps = {}) {
         }
         delete state.pendingErrors[command.id];
         setDraft(state.timer, removePendingEntry(state.pending, command.id));
+        if (!state.pending.length && !state.timer.active && !state.timer.rest) {
+          // Older servers without workspace RPCs need an explicit post-commit clear.
+          if (dataClient.mode === "postgres" && !state.snapshot.viewMeta) await pushActiveTimer();
+          else { activeTimerDirty = false; state.draftFailed = false; }
+          if (!storage) void flushClientState();
+        }
         if (command.action === "session-save") {
           state.lastSavedStudyDay = studyDay(command.segments.at(-1)[1] - 1);
           state.lastSavedTopicId = command.topicId ?? null;
+          state.lastSession = command;
+          if (getClientState().study_options.autoBreak && !state.pending.length && state.timer.nextRest &&
+              nowFn()-command.segments.at(-1)[1] < 60000) startRest(false);
           if (command.topicId) rememberTopic(command.topicId, storage);
         }
       }
@@ -936,11 +971,20 @@ export function createFocusApp(deps = {}) {
   function selectTimerSubject(id) {
     const subject = findSubject(state.snapshot, id);
     if (!subject || subject.archived) return;
+    if (!state.timer.active && !state.timer.rest && id !== state.subjectId) {
+      const config = getClientState().study_options["preset:"+id];
+      if (Object.hasOwn(presets,config?.preset)) Object.assign(state.timer,timerSettings(config));
+    }
     state.subjectId = id;
     if (state.scope && !saveTimerSubject(state.scope, id, {storage})) notify(STORAGE_PREF_ERROR, true);
   }
 
-  function startOrToggleSubject(targetSubjectId = state.subjectId) {
+  function timerSettings(config) {
+    return {preset:config.preset,customWork:Number(config.customWork)||45,customRest:Number(config.customRest ?? 10)};
+  }
+
+  function startOrToggleSubject(targetSubjectId = state.subjectId, context = {}) {
+    if (!state.timer.active && state.pending.length && !storage) return notify("Sync the previous session before starting another.",true);
     if (!isWorkspaceReady()) return;
     if (state.focusHandoff && !state.timer.active && (!state.focusHandoff.verified || !state.focusSubjectConfirmed || targetSubjectId !== state.subjectId)) {
       notify(state.locale === "id"
@@ -948,10 +992,19 @@ export function createFocusApp(deps = {}) {
         : "Choose a Focus subject and confirm the topic mapping before starting.", true);
       return;
     }
+    if (!state.timer.active && !state.timer.rest) {
+      const subject = findSubject(state.snapshot,targetSubjectId);
+      if (!subject || subject.archived) return notify("Choose an active subject first.",true);
+      selectTimerSubject(targetSubjectId);
+      if (Object.hasOwn(presets,context.preset)) Object.assign(state.timer,timerSettings(context));
+    }
     const next = transitionStartOrToggle(state.timer, {subjectId: targetSubjectId, now: nowFn(), randomId});
     if (!next) return;
     if (next.startedNew) {
-      selectTimerSubject(targetSubjectId);
+      if (context.taskId) next.timer.active.taskId = context.taskId;
+      if (context.topicId) next.timer.active.topicId = context.topicId;
+      if (context.intention || state.intention) next.timer.active.intention = context.intention || state.intention;
+      state.intention = "";
       if (state.focusHandoff) {
         next.timer.active.topicId = state.focusHandoff.topicId;
         state.focusHandoff = null;
@@ -968,6 +1021,7 @@ export function createFocusApp(deps = {}) {
   }
 
   function startSpark5() {
+    if (state.pending.length && !storage) return notify("Sync the previous session first.",true);
     if (!isWorkspaceReady()) return;
     if (state.focusHandoff && (!state.focusHandoff.verified || !state.focusSubjectConfirmed)) {
       notify(state.locale === "id" ? "Konfirmasikan subjek terlebih dahulu." : "Confirm the subject first.", true);
@@ -976,6 +1030,8 @@ export function createFocusApp(deps = {}) {
     const next = transitionStartSpark5(state.timer, {subjectId: state.subjectId, now: nowFn(), randomId});
     if (!next) return;
     selectTimerSubject(state.subjectId);
+    if (state.intention) next.timer.active.intention = state.intention;
+    state.intention = "";
     if (state.focusHandoff) {
       next.timer.active.topicId = state.focusHandoff.topicId;
       state.focusHandoff = null;
@@ -989,7 +1045,7 @@ export function createFocusApp(deps = {}) {
   }
 
   function checkOpenEndedIdle(now) {
-    const result = transitionCheckIdleGap(state.timer, {lastTickAt: state.lastTickAt, idleGap: state.idleGap, now});
+    const result = transitionCheckIdleGap(state.timer, {preserveDraft:!storage, lastTickAt: state.lastTickAt, idleGap: state.idleGap, now});
     if (result.expired) {
       setDraft(result.timer, state.pending, {lastTickAt: null, idleGap: null, sparkIgnitedId: null, syncRemote: true});
       if (ui.dialog?.open) ui.dialog.close?.();
@@ -1027,8 +1083,8 @@ export function createFocusApp(deps = {}) {
     });
     if (!result.shouldSave) notify("Sessions under 1 second are not saved.");
     else if (result.capped) notify("Session saved at the 12-hour single-session limit.", true);
-    render();
     if (result.shouldSave) void syncPending();
+    render();
   }
 
   function discardTimerDraft() {
@@ -1047,6 +1103,7 @@ export function createFocusApp(deps = {}) {
   }
 
   function startRest(manual = false, customMs = null) {
+    if (state.pending.length && !storage) return notify("Sync the previous session first.",true);
     if (!isWorkspaceReady() || state.timer.active || state.timer.rest) return;
     const timer = structuredClone(state.timer);
     const now = nowFn();
@@ -1065,9 +1122,10 @@ export function createFocusApp(deps = {}) {
     const claim = claimCompletion({scope: state.scope, kind: "rest", id: rest.id, storage, localClaims: completedClaimsLocal, currentClaims: state.completedClaims});
     if (!claim.claimed) { if (claim.stored) { restoreDraft(); render(); } return; }
     const result = transitionEndRest(state.timer, state.pending, {now, autoFinished});
+    if (autoFinished) win.focusDesktop?.syncTimer(result.timer,null,rest.id,"break");
     setDraft(result.timer, result.pending, {lastTickAt: null, idleGap: null, completedClaims: claim.nextClaims, syncRemote: true});
-    render();
     if (result.command) void syncPending();
+    render();
   }
 
   function resolveIdleGap(mode) {
@@ -1170,6 +1228,53 @@ export function createFocusApp(deps = {}) {
     finishTimer, discardTimer, discardTimerDraft, startRest, endRest, resolveIdleGap,
   });
 
+  async function timerView(mode) {
+    if (win.focusDesktop) await win.focusDesktop.view(mode);
+    else if (mode==="fullscreen") await doc.documentElement.requestFullscreen?.();
+    else if (doc.fullscreenElement) await doc.exitFullscreen();
+    if (mode==="normal") delete doc.body.dataset.timerView;
+    else doc.body.dataset.timerView = mode;
+  }
+  const setupForm = content => `<form class="editor-form" data-form="session-setup">${content}
+    <p class="form-error" role="alert"></p><button class="button button-primary">Save</button></form>`;
+  function startLinked(subjectId,context) {
+    if (state.timer.active || state.timer.rest || state.focusHandoff) throw Error("Finish the current timer or topic first.");
+    startOrToggleSubject(subjectId || state.subjectId,context);
+  }
+  Object.assign(handlers.actions,{
+    "timer-view": el=>timerView(el.dataset.mode),
+    "retry-timer": ()=>pushActiveTimer(),
+    "plan-subject": el=>handlers.actions["task-create"]({dataset:{day:state.today,subjectId:el.dataset.id}}),
+    "task-play": el=>{
+      const task = state.snapshot.tasks.find(r=>r.id===el.dataset.id);
+      if (task) startLinked(task.subjectId,{taskId:task.id,topicId:task.topicId,intention:task.title});
+    },
+    "repeat-session": el=>{
+      const row = state.snapshot.sessions.find(r=>r.id===el.dataset.id);
+      if (row) startLinked(row.subjectId,{...row.context,topicId:row.topicId});
+    },
+    "session-setup": ()=>{
+      const options = getClientState().study_options;
+      showDialog("Session setup",setupForm(`<label>Intention for this session<input name="intention" maxlength="160" value="${html(state.intention)}"></label>
+        <label><input type="checkbox" name="remember" ${options["preset:"+state.subjectId] ? "checked":""}> Use this timer mode and durations for ${html(findSubject(state.snapshot,state.subjectId)?.name)}</label>
+        <label><input type="checkbox" name="autoBreak" ${options.autoBreak ? "checked":""}> Start the suggested break after saving</label>`));
+    },
+    reflect:()=>showDialog("Session reflection",`<form class="editor-form" data-form="reflect" data-id="${html(state.lastSession.id)}">
+      <label>Difficulty<select name="difficulty"><option>Easy</option><option selected>Moderate</option><option>Hard</option></select></label>
+      <label>Understanding<select name="understanding"><option>Needs review</option><option>Getting there</option><option>Confident</option></select></label>
+      <label>Next step<input name="next" maxlength="160"></label><p class="form-error" role="alert"></p>
+      <button class="button button-primary">Save reflection</button></form>`),
+  });
+  handlers.formActions["session-setup"] = async (_,fields)=>{
+    const patch = {autoBreak:!!fields.autoBreak,["preset:"+state.subjectId]:fields.remember ? timerSettings(state.timer) : null};
+    if (!await patchClientState({study_options:patch},{immediate:true})) throw Error("Could not save preferences. Retry.");
+    state.intention = fields.intention.trim();
+  };
+  handlers.formActions.reflect = async (form,fields)=>{
+    await studyRequest("save_reflection",{p_id:form.dataset.id,p_reflection:fields});
+    await refresh();
+  };
+
   const onClick = async event => {
     const el = event.target?.closest?.("[data-action]");
     if (!el || el.disabled) return;
@@ -1198,6 +1303,10 @@ export function createFocusApp(deps = {}) {
     } finally { if (submit) submit.disabled = false; }
   };
 
+  const exitTimerView = event=>{
+    if (!doc.body?.dataset?.timerView) return;
+    if (event.key==="Escape" || (event.type==="fullscreenchange" && !doc.fullscreenElement)) void timerView("normal");
+  };
   const onChange = event => { const c = event.target?.dataset?.control; if (c && Object.hasOwn(handlers.controlHandlers, c)) handlers.controlHandlers[c](event.target); };
   const onDialogClose = () => {
     handlers.releaseDialog();
@@ -1263,6 +1372,11 @@ export function createFocusApp(deps = {}) {
   const disposeStateSync = !storage
     ? onClientStateChange((next, source) => {
       if (source !== "broadcast" && source !== "remote") return;
+      if (state.scope && !state.timer.active && !state.timer.rest && !state.pending.length && next.timer_pending.length &&
+          next.timer_pending.some(item=>!state.completedClaims.includes((item.action==="break-save"?"rest:":"study:")+item.id))) {
+        state.pending=structuredClone(next.timer_pending);
+        render();
+      }
       if (next.appearance !== state.preferences.appearance || next.accent !== state.preferences.accent) {
         appearance.commit?.({appearance: next.appearance, accent: next.accent});
       }
@@ -1272,7 +1386,7 @@ export function createFocusApp(deps = {}) {
     })
     : () => {};
 
-  const docEvents = [
+  const docEvents = [["keydown",exitTimerView],["fullscreenchange",exitTimerView],
     ["click", onClick], ["submit", onSubmit], ["change", onChange],
     ["visibilitychange", onVisibilityChange],
   ];
@@ -1288,6 +1402,13 @@ export function createFocusApp(deps = {}) {
   syncTickSchedule();
   render();
   if (deps.autoLoad !== false) void refresh();
+
+  async function prepareQuit() {
+    await latestChange;
+    if (state.pending.length) await syncPending();
+    if (activeTimerDirty || state.timer.active || state.timer.rest) await pushActiveTimer();
+    return !state.pending.length && !state.syncing && !activeTimerDirty && !state.storageWarning;
+  }
 
   function dispose() {
     if (disposed) return;
@@ -1313,6 +1434,7 @@ export function createFocusApp(deps = {}) {
     finishTimer, discardTimer, discardTimerDraft, startRest, endRest,
     signIn, signUp, setAuthMode, signOut,
     shouldWarnOnClose, pushActiveTimer,
+    prepareQuit,
     restartBlock() {
       if (state.timer.active || state.timer.rest) return "timer";
       if (shouldWarnOnClose() || state.syncing || activeTimerDirty) return "saving";
@@ -1329,6 +1451,7 @@ if (typeof document !== "undefined" && document.querySelector?.("#content")) {
   } else {
     const app = createFocusApp();
     if (globalThis.focusDesktop) {
+      globalThis.focusDesktop.app = app;
       globalThis.focusDesktop.tick = app.tick;
       globalThis.focusDesktop.restartBlock = app.restartBlock;
       globalThis.focusDesktop.toggle = () => {

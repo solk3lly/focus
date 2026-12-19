@@ -21,6 +21,7 @@ export function defaultClientState() {
     last_subject_id: null,
     card_order: [...DEFAULT_CARD_ORDER],
     reading_preferences: {},
+    study_options: {},
     recent_topics: [],
     topic_subject_map: {},
     timer_claims: [],
@@ -47,6 +48,7 @@ export function normalizeClientState(raw) {
   if (VALID_PRESETS.has(raw.timer_preset)) base.timer_preset = raw.timer_preset;
   if (typeof raw.last_subject_id === "string" && raw.last_subject_id.trim()) base.last_subject_id = raw.last_subject_id.trim().slice(0, 120);
   if (Array.isArray(raw.card_order)) base.card_order = raw.card_order.filter(v => typeof v === "string").slice(0, 16);
+  if (isObject(raw.study_options)) base.study_options = structuredClone(raw.study_options);
   if (isObject(raw.reading_preferences)) base.reading_preferences = structuredClone(raw.reading_preferences);
   if (Array.isArray(raw.recent_topics)) {
     base.recent_topics = raw.recent_topics
@@ -73,6 +75,10 @@ let currentState = normalizeClientState(globalThis.focusClientState ?? null);
 let queuedPatch = null;
 let flushTimer = null;
 let activeFlush = Promise.resolve(true);
+let epoch = 0, waiters = [], flushing = false, queuedOptions = {};
+let failed = false;
+export function clientStateDirty() { return Boolean(flushing || queuedPatch); }
+export function clientStateFailed() { return failed; }
 
 export async function clientStateSaved() {
   const saving = activeFlush;
@@ -93,8 +99,8 @@ function signalFor() {
 function applyMerge(base, patch) {
   const next = {...base};
   for (const [key, value] of Object.entries(patch)) {
-    if (key === "topic_subject_map" && isObject(value)) {
-      next.topic_subject_map = {...next.topic_subject_map, ...value};
+    if (["topic_subject_map","study_options"].includes(key) && isObject(value)) {
+      next[key] = {...next[key], ...value};
     } else if (value !== undefined) {
       next[key] = value;
     }
@@ -110,7 +116,7 @@ function notify(source = "local") {
 }
 
 channel?.addEventListener("message", event => {
-  if (!isObject(event.data?.state)) return;
+  if (!isObject(event.data?.state) || !event.data.owner || event.data.owner !== globalThis.focusSession?.user?.id || clientStateDirty()) return;
   currentState = normalizeClientState(event.data.state);
   notify("broadcast");
 });
@@ -120,6 +126,11 @@ export function getClientState() {
 }
 
 export function resetClientState(raw = null) {
+  epoch++;
+  for (const resolve of waiters) resolve(false);
+  waiters = [];
+  failed = flushing = false;
+  activeFlush = Promise.resolve(true);
   queuedPatch = null;
   if (flushTimer !== null) {
     clearTimeout(flushTimer);
@@ -148,49 +159,84 @@ async function sendPatch(patch, {fetchFn = globalThis.fetch?.bind(globalThis), s
     });
     if (!response.ok) return false;
     const saved = await response.json();
-    if (isObject(saved)) {
-      currentState = queuedPatch ? applyMerge(normalizeClientState(saved), queuedPatch) : normalizeClientState(saved);
-      notify("remote");
-      channel?.postMessage({state: currentState});
-    }
-    return true;
+    return isObject(saved) ? saved : false;
   } catch {
     return false;
   }
+}
+
+function combine(left, right) {
+  const out = {...left,...right};
+  if (left?.timer_removed || right?.timer_removed) out.timer_removed = [...new Set([...(left?.timer_removed || []),...(right?.timer_removed || [])])];
+  for (const key of ["topic_subject_map","study_options"]) {
+    if (left?.[key] && right?.[key]) out[key] = {...left[key], ...right[key]};
+  }
+  return out;
+}
+
+export function flushClientState(options = {}) {
+  clearTimeout(flushTimer);
+  flushTimer = null;
+  if (flushing || !queuedPatch) return activeFlush;
+  const generation = epoch;
+  flushing = true;
+  activeFlush = (async () => {
+    while (queuedPatch && generation === epoch) {
+      const batch = queuedPatch, callbacks = waiters;
+      const request = {...queuedOptions,...options};
+      waiters = [];
+      queuedPatch = null;
+      const saved = await sendPatch(batch,request);
+      const ok = Boolean(saved && generation === epoch);
+      for (const done of callbacks) done(ok);
+      if (generation !== epoch) return false;
+      failed = !ok;
+      if (!ok) {
+        queuedPatch = combine(batch,queuedPatch);
+        for (const done of waiters) done(false);
+        waiters = [];
+        flushing = false;
+        notify("failed");
+        return false;
+      }
+      currentState = applyMerge(normalizeClientState(saved),queuedPatch ?? {});
+      notify("remote");
+      channel?.postMessage({owner:globalThis.focusSession?.user?.id,state:saved});
+    }
+    flushing = false;
+    return true;
+  })();
+  return activeFlush;
 }
 
 export function patchClientState(patch, options = {}) {
   if (!isObject(patch) || !Object.keys(patch).length) return Promise.resolve(true);
   currentState = applyMerge(currentState, patch);
   notify("local");
-  channel?.postMessage({state: currentState});
   if (options.persist === false) return Promise.resolve(true);
-  queuedPatch = queuedPatch ? {...queuedPatch, ...patch,
-    ...(isObject(patch.topic_subject_map) && isObject(queuedPatch.topic_subject_map)
-      ? {topic_subject_map: {...queuedPatch.topic_subject_map, ...patch.topic_subject_map}}
-      : {})} : {...patch};
-  if (options.immediate || options.keepalive) {
-    if (flushTimer !== null) {
-      clearTimeout(flushTimer);
-      flushTimer = null;
-    }
-    const batch = queuedPatch;
-    queuedPatch = null;
-    const run = activeFlush.then(() => sendPatch(batch, options));
-    activeFlush = run.catch(() => false);
-    return run;
-  }
-  return new Promise(resolve => {
-    if (flushTimer !== null) clearTimeout(flushTimer);
-    flushTimer = setTimeout(() => {
-      flushTimer = null;
-      const batch = queuedPatch;
-      queuedPatch = null;
-      if (!batch) { resolve(true); return; }
-      const run = activeFlush.then(() => sendPatch(batch, options));
-      activeFlush = run.catch(() => false);
-      run.then(resolve);
-    }, options.delayMs ?? 120);
+  queuedPatch = combine(queuedPatch, structuredClone(patch));
+  queuedOptions = {...options,sessionId:options.sessionId || globalThis.focusSession?.sessionId || globalThis.focusSessionId};
+  const result = new Promise(resolve => waiters.push(resolve));
+  clearTimeout(flushTimer);
+  if (options.immediate || options.keepalive) void flushClientState();
+  else if (!flushing) flushTimer = setTimeout(flushClientState, options.delayMs ?? 120);
+  return result;
+}
+
+if (typeof window !== "undefined") {
+  window.addEventListener?.("online", () => { if (failed) void flushClientState(); });
+  window.addEventListener?.("pagehide", () => { if (queuedPatch) void flushClientState({keepalive:true}); });
+  onClientStateChange((_,source) => {
+    if (!globalThis.focusSession || !document.body?.append) return;
+    const previous = document.getElementById?.("save-retry");
+    if (source === "remote" || source === "reset") previous?.remove();
+    if (source !== "failed" || previous) return;
+    const retry = document.createElement("button");
+    retry.id = "save-retry";
+    retry.className = "button button-primary btn strong";
+    retry.textContent = document.documentElement.lang.startsWith("id") ? "Perubahan belum tersimpan · Coba lagi" : "Changes unsaved · Retry";
+    retry.onclick = () => void flushClientState();
+    document.body.append(retry);
   });
 }
 
@@ -204,7 +250,7 @@ export async function refreshClientState({fetchFn = globalThis.fetch?.bind(globa
   });
   if (!response.ok) return currentState;
   const rows = await response.json();
-  if (Array.isArray(rows) && rows[0]) {
+  if (!clientStateDirty() && Array.isArray(rows) && rows[0]) {
     currentState = normalizeClientState(rows[0]);
     notify("remote");
   }
@@ -236,6 +282,15 @@ export async function consumeOddFocusHandoffApi(nonce, {fetchFn = globalThis.fet
   if (!response.ok || response.status === 204) return null;
   const text = await response.text();
   return text ? JSON.parse(text) : null;
+}
+
+export async function studyRequest(name, body) {
+  const response = await fetch("/api/data/rpc/"+name, {
+    method:"POST", headers:{"Content-Type":"application/json", ...sessionHeader()},
+    body:JSON.stringify(body), signal:signalFor(),
+  });
+  if (!response.ok) throw Error("Could not load or save study data.");
+  return response.json();
 }
 
 export async function createUserBackup(kind = "full", label = "", {fetchFn = globalThis.fetch?.bind(globalThis), sessionId} = {}) {

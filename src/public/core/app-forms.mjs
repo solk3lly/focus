@@ -104,7 +104,7 @@ export function buildOwnerCommand(formType, form, fields, randomId) {
     case "subject":
       return {action: form.dataset.id ? "subject-update" : "subject-create", id, name: fields.name, color: fields.color};
     case "task":
-      return {action: "task-save", id, title: fields.title, subjectId: fields.subjectId || null, date: fields.date, status: fields.status};
+      return {action: "task-save", id, ...(fields.estimateMinutes && {estimateMinutes:Number(fields.estimateMinutes)}), ...(fields.topicId && {topicId:fields.topicId}), title: fields.title, subjectId: fields.subjectId || null, date: fields.date, status: fields.status};
     case "syllabus":
       return {action: "syllabus-save", id, subjectId: form.dataset.subjectId, parentId: fields.parentId || null, title: fields.title, stage: fields.stage, oddTopicId: fields.oddTopicId || null};
     case "arc":

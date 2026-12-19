@@ -75,7 +75,7 @@ impl Catalog {
                     && (!q.contains_key("ids")
                         || param("ids").split(',').take(20).any(|v| e["id"] == v))
                     && (term.is_empty()
-                        || ["title", "titleEn", "description", "subject"]
+                        || ["title", "titleEn", "description", "subject", "subjectEn"]
                             .iter()
                             .any(|k| matches(&e[*k]))
                         || (e["kind"] == "roadmap"
@@ -86,7 +86,7 @@ impl Catalog {
             })
             .collect();
         Ok(Reply::ok(
-            json!({"total":entries.len(),"items":entries.iter().skip(offset).take(20).collect::<Vec<_>>()}),
+            json!({"hasBooks":self.data["books"].as_object().is_some_and(|books| !books.is_empty()),"total":entries.len(),"items":entries.iter().skip(offset).take(20).collect::<Vec<_>>()}),
         ))
     }
 }

@@ -141,7 +141,15 @@ async function attempt(callback) {
   submit.disabled = $("#signup").disabled = true;
   try { await callback(); }
   catch (error) {
-    if (!auth || !error.status || error.status >= 500) render("retry");
+    if (!auth || !error.status || error.status >= 500) {
+      render("retry");
+      if (error.code==="keyring_unavailable") status.textContent = lang==="id"
+        ? "Buka kunci keyring desktop dan pastikan Secret Service aktif. Coba masuk lagi."
+        : "Unlock your desktop keyring and check that Secret Service is running, then sign in again.";
+      else if (globalThis.__TAURI__ && error.status===503) status.textContent = lang==="id"
+        ? "Periksa layanan PostgreSQL lokal focus-web-postgres lalu coba lagi."
+        : "Check the local focus-web-postgres service, then retry.";
+    }
     else {
       const text = strings[lang];
       const nextMode = viewMode(mode);

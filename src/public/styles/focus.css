@@ -207,30 +207,18 @@ select, .records-panel input[type="month"] {
 .subject-panel { grid-area: subjects; }
 .timer-console .empty-state { display:block; padding:0; }
 .timer-stage {
-  padding:clamp(20px,3vw,40px) clamp(12px,2vw,24px) 20px;
-  border-radius:var(--r-panel);
-  background:var(--stage);
+  padding:clamp(20px,3vw,40px) clamp(12px,2vw,24px) 20px; border-radius:var(--r-panel); background:var(--stage);
   color:var(--stage-ink);
 }
 .timer-stage :focus-visible { outline-color:var(--stage-key); }
 .timer-options {
-  display:grid;
-  grid-template-columns:repeat(5,minmax(0,1fr));
-  gap:4px;
-  padding:var(--segment-pad);
-  border-radius:var(--r-segment);
-  background:var(--stage-lift);
+  display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:4px;
+  padding:var(--segment-pad); border-radius:var(--r-segment); background:var(--stage-lift);
 }
 .timer-option {
-  min-width: 0;
-  min-height: 44px;
-  padding: 6px 8px;
-  border: 1px solid transparent;
-  border-radius: var(--r-control);
-  background: transparent;
-  color: var(--stage-muted);
-  font-size: 0.82rem;
-  font-weight: 600;
+  min-width: 0; min-height: 44px; padding: 6px 8px;
+  border: 1px solid transparent; border-radius: var(--r-control); background: transparent;
+  color: var(--stage-muted); font-size: 0.82rem; font-weight: 600;
   line-height: 1.25;
 }
 .timer-option:disabled { opacity:.75; }
@@ -238,38 +226,24 @@ select, .records-panel input[type="month"] {
 .timer-option[aria-pressed="true"], .timer-option[aria-pressed="true"]:hover { background: var(--stage-ink); color: var(--stage); opacity: 1; }
 
 .timer-display {
-  --display-height: clamp(148px, 13vw, 204px);
-  display: grid;
-  min-height: var(--display-height);
-  padding: 16px 4px 8px;
-  overflow: clip;
+  --display-height: clamp(148px, 13vw, 204px); display: grid; min-height: var(--display-height);
+  padding: 16px 4px 8px; overflow: clip;
 }
 .timer-face { position: relative; isolation: isolate; display: grid; align-content: center; justify-items: center; gap: 10px; min-width: 0; text-align: center; }
 /* Preserve the timer's live progress binding without drawing over the digits. */
 .timer-orbit {
-  order:1;
-  width:min(76%,320px);
-  height:4px;
-  margin-top:12px;
-  border-radius:var(--r-pill);
-  background:var(--stage-edge);
+  order:1; width:min(76%,320px); height:4px;
+  margin-top:12px; border-radius:var(--r-pill); background:var(--stage-edge);
 }
 .timer-orbit[data-has-progress="false"] { display:none; }
 .timer-orbit::after {
-  content:"";
-  display:block;
-  width:calc(var(--orbit-progress,0) * 100%);
-  height:100%;
-  border-radius:inherit;
-  background:var(--orbit-color,var(--stage-key));
+  content:""; display:block; width:calc(var(--orbit-progress,0) * 100%);
+  height:100%; border-radius:inherit; background:var(--orbit-color,var(--stage-key));
 }
 .timer-display[data-timer-state="break"] .timer-orbit { --orbit-color: var(--stage-warm); }
 .timer-face > strong, .metric > strong {
-  font-family: var(--font-display);
-  font-weight: 560;
-  font-variant-numeric: tabular-nums;
-  letter-spacing: -0.025em;
-  line-height: 1.04;
+  font-family: var(--font-display); font-weight: 560; font-variant-numeric: tabular-nums;
+  letter-spacing: -0.025em; line-height: 1.04;
 }
 .timer-face > strong { font-size: clamp(3rem, 7.4vw, 6.25rem); white-space: nowrap; }
 .timer-phase { display: inline-flex; align-items: center; justify-content: center; gap: 8px; color: var(--stage-muted); font-size: 0.86rem; }
@@ -1037,3 +1011,30 @@ tbody tr:last-child > * { border-bottom: 0; }
 .focus-handoff{display:flex;align-items:center;justify-content:space-between;gap:1rem;margin:0 0 1rem;padding:1rem 1.2rem;border:1px solid var(--line);border-radius:var(--r-panel);background:var(--panel)}
 .focus-handoff p{margin:.25rem 0}.focus-handoff small{color:var(--muted)}.focus-handoff-actions{display:flex;gap:.5rem;flex-wrap:wrap}
 @media(max-width:640px){.focus-handoff{align-items:flex-start;flex-direction:column}}
+
+/* Study actions and isolated timer windows */
+.timer-views, .plan-entry .calendar-controls { display:flex; gap:8px; flex-wrap:wrap; }
+.timer-views { justify-content:center; margin-bottom:12px; }
+.timer-views .button { font-size:.8rem; min-height:34px; padding:5px 10px; }
+.timer-intention { color:var(--stage-ink); text-align:center; overflow-wrap:anywhere; margin:8px auto; }
+.plan-entry { min-width:0; display:grid; gap:4px; }
+.plan-entry small, .study-advice p:last-child { color:var(--muted); }
+.plan-entry .calendar-controls { gap:6px 12px; }
+.study-advice { display:grid; gap:12px; padding:clamp(16px,2vw,28px); }
+.study-advice p { margin:0; line-height:1.55; }
+.timer-last-session-actions { flex-wrap:wrap; }
+body:not([data-timer-view]) .timer-views [data-mode="normal"],
+body[data-timer-view] .timer-views :not([data-mode="normal"]),
+body[data-timer-view] :is(.sidebar,.topbar,.timer-overview,.subject-panel,.page-heading,.timer-last-session,.timer-tools),
+body[data-timer-view] #content > :not(.timer-grid,.pending-notice) { display:none; }
+body[data-timer-view] { background:var(--stage); }
+body[data-timer-view] :is(.workspace,.work-area,#content,.timer-grid,.timer-panel) {
+  display:block; padding:0; margin:0; max-width:none; width:100%; height:auto; background:var(--stage); border:none; box-shadow:none;
+}
+body[data-timer-view] .timer-grid .timer-stage {
+  display:flex; flex-direction:column; align-items:center; justify-content:center;
+  min-height:100dvh; border-radius:0; padding:18px; gap:10px;
+}
+body[data-timer-view] .timer-stage > .timer-subject { margin:0; }
+body[data-timer-view] .timer-display { width:100%; }
+body[data-timer-view="fullscreen"] .timer-face > strong { font-size:clamp(3.2rem,14vw,15rem); }

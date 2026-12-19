@@ -137,11 +137,12 @@ export async function loadOwnedOddTopics({
   const cloud = createLibraryCloud(storage, fetchFn);
   const {data, context} = await cloud.loadLibrary();
   if (context?.userId !== ownerId || data?.ownerId !== ownerId || !Array.isArray(data.topics) || !Array.isArray(data.subjects)) return [];
+  const label = row => getClientState().locale?.startsWith("en") && row.titleEn || row.title;
   const subjects = new Map(data.subjects.filter(row => row && typeof row.id === "string").map(row => [row.id, row]));
   return data.topics.flatMap(topic => {
     const subject = subjects.get(topic?.subjectId);
     if (typeof topic?.id !== "string" || !topic.id || typeof topic.title !== "string" || !subject || typeof subject.title !== "string") return [];
-    return [{id: topic.id, title: safeText(topic.title) || "", subjectId: subject.id, subjectTitle: safeText(subject.title) || ""}];
+    return [{id: topic.id, title: safeText(label(topic)) || "", subjectId: subject.id, subjectTitle: safeText(label(subject)) || ""}];
   }).filter(row => row.title && row.subjectTitle);
 }
 
@@ -160,8 +161,7 @@ export function readFocusSubjectMapping(ownerId, topicId, storage = null) {
 export function saveFocusSubjectMapping(ownerId, topicId, subjectId, storage = null) {
   if (!ownerId || !topicId || !subjectId) return false;
   if (!storage) {
-    void patchClientState({topic_subject_map: {[topicId]: subjectId}});
-    return true;
+    return patchClientState({topic_subject_map: {[topicId]: subjectId}},{immediate:true});
   }
   try {
     storage.setItem?.(`focus:odd-subject-map:${ownerId}:${topicId}`, JSON.stringify({ownerId, topicId, subjectId}));

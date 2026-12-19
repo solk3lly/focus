@@ -24,13 +24,22 @@ fn call(app: &mut Backend, method: &str, path: &str, body: Value, status: u16) -
 fn desktop_account_flow() {
     let db = Database::local("focus_web_check".into()).unwrap();
     db.migrate().unwrap();
-    let mut app = Backend::new(db);
-    let app = &mut app;
+    let profile = OsRng.next_u64();
+    let open = || {
+        Backend::with_store(
+            db.clone(),
+            crate::session_store::SessionStore::isolated(db.name(), profile),
+        )
+    };
+    let app = &mut open();
     let credentials = json!({"email":format!("{}@example.invalid",OsRng.next_u64()),"password":format!("{:016x}{:016x}",OsRng.next_u64(),OsRng.next_u64())});
     call(app, "GET", "/api/catalog", json!({}), 401);
     let signup = call(app, "POST", "/api/account/signup", credentials.clone(), 200);
     let first = signup.body["sessionId"].clone();
     let uid = signup.body["user"]["id"].clone();
+    *app = open();
+    let restored = call(app, "GET", "/auth/session", json!({}), 200);
+    assert!(restored.body["sessionId"] == first);
     call(app, "POST", "/api/account/signup", credentials.clone(), 409);
     let session = call(
         app,
@@ -105,7 +114,17 @@ fn desktop_account_flow() {
     }
     let draft = call(app, "GET", "/api/data/active_timer", json!({}), 200);
     assert_eq!(draft.body[0]["draft"]["updatedAt"], 200);
-    let interval = json!({"p_row":{"id":"session","subject_id":"math","kind":"timer","segments":[[10000,70000]]},"p_edit":false,"p_break":false});
+    let data = json!({"version":1,"ownerId":uid,"updatedAt":1,"subjects":[{"id":"math","title":"Math"}],"topics":[{"id":"sets","subjectId":"math","title":"Sets"}],"collections":[],"mastery":[],"roadmaps":[],"tryouts":[],"resources":[],"notes":[],"legacy":{"importFingerprint":null,"snapshot":null,"stageRecords":[],"tryoutIds":[],"timerDecision":null}});
+    let save = json!({"p_data":data,"p_expected_revision":0,"p_expected_user_id":uid});
+    call(
+        app,
+        "POST",
+        "/api/data/rpc/save_odd_library",
+        save.clone(),
+        200,
+    );
+    call(app, "POST", "/api/data/rpc/save_odd_library", save, 409);
+    let interval = json!({"p_row":{"id":"session","subject_id":"math","topic_id":"sets","kind":"timer","segments":[[10000,70000]]},"p_edit":false,"p_break":false});
     call(
         app,
         "POST",
@@ -144,21 +163,33 @@ fn desktop_account_flow() {
         json!({}),
         200,
     );
-    let data = json!({"version":1,"ownerId":uid,"updatedAt":1,"subjects":[],"topics":[],"collections":[],"mastery":[],"roadmaps":[],"tryouts":[],"resources":[],"notes":[],"legacy":{"importFingerprint":null,"snapshot":null,"stageRecords":[],"tryoutIds":[],"timerDecision":null}});
-    let save = json!({"p_data":data,"p_expected_revision":0,"p_expected_user_id":uid});
     call(
         app,
         "POST",
-        "/api/data/rpc/save_odd_library",
-        save.clone(),
+        "/api/data/rpc/save_reflection",
+        json!({"p_id":"session","p_reflection":{"next":"Practice"}}),
         200,
     );
-    call(app, "POST", "/api/data/rpc/save_odd_library", save, 409);
-    call(
+    let history = call(
+        app,
+        "POST",
+        "/api/data/rpc/topic_history",
+        json!({"p_topic_id":"sets"}),
+        200,
+    );
+    assert_eq!(history.body["totalSeconds"].as_f64(), Some(60.0));
+    let backup = call(
         app,
         "POST",
         "/api/data/rpc/create_user_backup",
         json!({"p_kind":"full","p_label":"Desktop test"}),
+        200,
+    );
+    call(
+        app,
+        "POST",
+        "/api/data/rpc/restore_study_backup",
+        json!({"p_id":backup.body["id"],"p_checksum":backup.body["checksum"]}),
         200,
     );
     call(app, "GET", "/api/catalog?id=roadmap-math", json!({}), 200);

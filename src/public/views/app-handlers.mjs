@@ -16,7 +16,8 @@ import {
 } from "./views.mjs";
 import {sessionDetailMarkup} from "./planner-views.mjs";
 import {arcForm, renderArcsDialog, renderFocusCapsule, syllabusForm} from "./insights-views.mjs";
-import {createUserBackup} from "../core/client-state.mjs";
+import {openRecovery} from "../core/recovery.mjs";
+import {flushClientState,createUserBackup} from "../core/client-state.mjs";
 import {loadOwnedOddTopics, saveFocusSubjectMapping} from "../core/odd-bridge.mjs";
 
 export function createAppHandlers(ctx) {
@@ -175,21 +176,22 @@ export function createAppHandlers(ctx) {
       if (cmd) showDialog("Edit pending session", pendingSessionForm(state.snapshot, cmd, state.today));
     },
     "pending-discard": el => {
+      if (win.confirm && !win.confirm("Discard this unsaved record permanently?")) return;
       delete state.pendingErrors[el.dataset.id];
       const nextPending = removePendingEntry(state.pending, el.dataset.id);
       if (!nextPending.length) state.pendingMessage = "";
-      setDraft(state.timer, nextPending);
+      setDraft(state.timer, nextPending, {syncRemote: !nextPending.length});
       if (ui.dialog?.open) ui.dialog.close?.();
       notify("Pending record discarded.");
       render();
     },
     "timer-toggle": () => startOrToggleSubject(), "spark-start": startSpark5,
-    "focus-topic-confirm": () => {
+    "focus-topic-confirm": async () => {
       const selected = findSubject(state.snapshot, state.subjectId);
       if (!selected || selected.archived || state.timer.active) return;
       const session = storage ? (() => { try { return JSON.parse(storage.getItem?.("focus:session") ?? "null"); } catch { return null; } })() : null;
       const ownerId = globalThis.focusSession?.user?.id ?? session?.user?.id ?? null;
-      if (!ownerId || !saveFocusSubjectMapping(ownerId, state.focusHandoff?.topicId, selected.id, storage)) {
+      if (!ownerId || !await saveFocusSubjectMapping(ownerId, state.focusHandoff?.topicId, selected.id, storage)) {
         throw new Error(state.locale === "id" ? "Pemetaan subjek tidak dapat disimpan." : "Could not save this subject mapping.");
       }
       state.focusSubjectConfirmed = true;
@@ -217,7 +219,12 @@ export function createAppHandlers(ctx) {
     },
   };
 
+  async function editTask(el,task) {
+    const topics = globalThis.focusSession ? await loadOwnedOddTopics({storage,fetch:win?.fetch?.bind(win)}).catch(()=>[]) : [];
+    showDialog(task ? "Edit task" : "Add study task",taskForm(state.snapshot,el?.dataset?.subjectId || state.subjectId,el?.dataset?.day || state.calendarDay,task,topics));
+  }
   const catalogAndPlannerActions = {
+    "restore-backup": () => openRecovery(()=>state.pending.length || state.timer.active || state.timer.rest || state.syncing),
     "subject-create": () => showDialog("Add subject", subjectForm()),
     "subject-manage": el => { const s = findSubject(state.snapshot, el.dataset.id); if (s) showDialog(s.name, subjectManagementMarkup(state.snapshot, state, s)); },
     "subject-pin": async el => {
@@ -276,8 +283,8 @@ export function createAppHandlers(ctx) {
     "session-detail": el => { const m = sessionDetailMarkup(state.snapshot, state.calendarDay, el.dataset.id, getSnapshotIndex()); if (m) showDialog("Session details", m); },
     "session-edit": el => { const s = state.snapshot.sessions.find(r => r.id === el.dataset.id); showDialog(s ? "Edit session" : "Add study session", sessionForm(state.snapshot, state.subjectId, state.calendarDay, s)); },
     "session-delete": el => runOwnerMutation({action: "session-delete", id: el.dataset.id}, true),
-    "task-create": () => showDialog("Add study task", taskForm(state.snapshot, state.subjectId, state.calendarDay, null)),
-    "task-edit": el => { const t = (state.snapshot.tasks ?? []).find(r => r.id === el.dataset.id); showDialog(t ? "Edit task" : "Add study task", taskForm(state.snapshot, state.subjectId, state.calendarDay, t)); },
+    "task-create": el => editTask(el,null),
+    "task-edit": el => editTask(el,state.snapshot.tasks.find(r=>r.id===el.dataset.id)),
     "task-reschedule": async el => {
       if (el.hasAttribute("aria-disabled")) return;
       const {id, day: fromDate} = el.dataset;
@@ -300,7 +307,7 @@ export function createAppHandlers(ctx) {
         el.removeAttribute("aria-disabled");
       }
     },
-    "task-toggle": el => runOwnerMutation({action: "task-toggle", id: el.dataset.id}),
+    "task-toggle": el => runOwnerMutation({action: "task-toggle", id: el.dataset.id, ...(el.dataset.status && {status:el.dataset.status})}),
     "task-delete": el => runOwnerMutation({action: "task-delete", id: el.dataset.id}),
     "dday-create": el => { const d = (state.snapshot.ddays ?? []).find(r => r.id === el.dataset.id); showDialog(d ? "Edit D-Day target" : "Add D-Day target", ddayForm(d, state.today)); },
     "dday-delete": el => runOwnerMutation({action: "dday-delete", id: el.dataset.id}, true),
@@ -361,11 +368,13 @@ export function createAppHandlers(ctx) {
       const {customWork, customRest} = parseCustomTimerFields(fields);
       savePref({customWork, customRest}, {throwOnFail: true});
       if (!state.timer.active && !state.timer.rest) setDraft({...state.timer, preset: "custom", customWork, customRest});
+      if (!storage) return flushClientState().then(ok=>{ if (!ok) throw Error("Changes unsaved. Retry before closing."); });
     },
-    theme: () => {
+    theme: async () => {
       if (!state.themeDraft) return;
       const {appearance: mode, accent, order, warnOnClose} = state.themeDraft;
       savePref({appearance: mode, accent, order, warnOnClose: Boolean(warnOnClose)}, {throwOnFail: true});
+      if (!storage && !await flushClientState()) throw Error("Changes unsaved. Retry before closing.");
       state.themeDraft = null;
       if (appearance.commit) appearance.commit({appearance: mode, accent});
       else {

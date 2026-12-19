@@ -1,5 +1,12 @@
 const t = (id, en) => document.documentElement.lang.startsWith("id") ? id : en;
 export const releaseNotes = {
+  "0.1.4": () => [
+    t("Jeda dan lanjutkan timer dari kedua ruang belajar. Pilih tampilan ringkas atau layar penuh di Focus.", "Pause and resume from either workspace. Switch to Compact or Fullscreen in Focus."),
+    t("Cari topik di Odd Subject, jadwalkan ulasan di Penguasaan, dan lihat riwayat sesi di halaman topik.", "Find topics in Odd Subject, schedule reviews in Mastery and see study history on each topic."),
+    t("Atur pesan notifikasi dan opsi buka saat masuk di Pengaturan.", "Customise notifications and launch at login in Settings."),
+    t("Setelah masuk sekali di versi ini, Focus dan Odd Subject mengingat akun Anda saat aplikasi dibuka kembali atau diperbarui.", "Sign in once on this version to stay signed in across restarts and updates in Focus and Odd Subject."),
+    t("Pilih Keluar untuk menghapus sesi desktop di perangkat ini.", "Choose Sign out to remove the desktop session on this device.")
+  ],
   "0.1.3": () => [
     t("Mulai ulang aplikasi dari Pengaturan di Focus atau Odd Subject. Setelah memasang pembaruan, pilih Mulai ulang sekarang.", "Restart the app from Settings in Focus or Odd Subject. After installing an update, choose Restart now."),
     t("Selesaikan sesi belajar sebelum memulai ulang. Anda perlu masuk kembali setelahnya.", "Finish your study session before restarting. You’ll need to sign in again.")
@@ -98,8 +105,8 @@ export function registerSettings(invoke, restartBlock = () => null) {
       cancel.textContent = t("Batal","Cancel");
       confirm.textContent = t("Mulai ulang","Restart");
       this.querySelector("p").textContent = t(
-        "Simpan perubahan sebelum melanjutkan. Focus dan Odd Subject akan ditutup dan Anda perlu masuk kembali.",
-        "Save your changes first. Focus and Odd Subject will close and you’ll need to sign in again."
+        "Simpan perubahan sebelum melanjutkan. Anda akan tetap masuk setelah aplikasi dimulai ulang.",
+        "Save your changes first. You’ll stay signed in after restarting."
       );
       const refresh = async () => {
         clearTimeout(this.timeout);

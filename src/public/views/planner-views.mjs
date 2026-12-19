@@ -1,5 +1,5 @@
 import {
-  dateLabel, dateRange, daysInMonthOf, duration, formatTimeOffset, formatTimeWithSecondsOffset,
+  dateLabel, dateRange, daysInMonthOf, duration, studyDuration, formatTimeOffset, formatTimeWithSecondsOffset,
   getActiveTimeZone, monthGrid, shiftDay, shiftMonth, studyDayClockOffset, timeZoneLabel,
 } from "../../shared/data.mjs";
 import {
@@ -216,6 +216,7 @@ export function sessionDetailMarkup(data, date, id, index = null) {
   const day = studyFor(data, date, index);
   const session = day.sessions.find(item => item.id === id);
   if (!session) return null;
+  const context = data.sessions.find(s=>s.id===id)?.context;
   const color = findSubject(data, session.subjectId, index)?.color;
   const name = displaySubject(data, session.subjectId, session.subjectName, index);
   const blocks = timelineBlocks(data, {...day, sessions: [session]}, index);
@@ -223,6 +224,8 @@ export function sessionDetailMarkup(data, date, id, index = null) {
   const tzLabel = timeZoneLabel(getActiveTimeZone(), dayStart(date));
   return `<div class="calendar-session-detail">
     <h3>${subjectDot(color)}${html(name)}</h3>
+    ${context ? `<p>${html(context.intention || "")} · ${Number(context.interruptions || 0)} pauses</p>
+      ${context.reflection ? `<p>${html(context.reflection.difficulty)} · ${html(context.reflection.understanding)} · ${html(context.reflection.next)}</p>` : ""}` : ""}
     <p>${dateLabel(date, dayLabel)}, ${sessionKinds[session.kind] ?? "Session"}</p>
     <dl class="calendar-totals"><div><dt>Study</dt><dd class="tabular">${duration(session.durationSeconds ?? 0)}</dd></div></dl>
     ${times ? `<ul class="calendar-session-times" aria-label="Study intervals in ${tzLabel}">${times}</ul>` : "<p>Start time unavailable.</p>"}
@@ -496,6 +499,26 @@ function insightsPanel(data, insights, todayData, hit, index) {
   </section>`;
 }
 
+function studyAdvice(data,state,span,idx) {
+  const review = data.viewMeta?.review;
+  const days = count => Array.from({length:count},(_,i)=>shiftDay(state.today,-i)).filter(day=>(idx.durationByDay.get(day) || 0)>0).length;
+  const week = days(7);
+  const latest = review?.subjects || {};
+  const candidate = data.subjects.filter(s=>!s.archived).sort((a,b)=>(latest[a.id] || "").localeCompare(latest[b.id] || ""))[0];
+  const stale = review && candidate && (!latest[candidate.id] || latest[candidate.id]<=shiftDay(span.end,-7));
+  const suggestion = stale ? `Revisit ${html(candidate.name)}. ${latest[candidate.id] ? "Last studied "+html(latest[candidate.id])+"." : "No sessions through this period."}` :
+    review?.accuracy != null && review.accuracy<75 ? "Retry missed questions before adding new material." :
+      week<4 ? "Try one short block today to build a regular routine." : "Keep your rhythm with a scheduled review.";
+  return `<section class="panel study-advice"><h2>Next study block</h2>
+    <p>${suggestion}</p>
+    <div class="calendar-controls">${stale ? button("Plan "+html(candidate.name),"plan-subject",`data-id="${html(candidate.id)}"`) : button("Plan today","task-create",`data-day="${state.today}"`)}
+    <a href="/?view=mastery#reviews">Review topics</a></div>
+    <p>Active days through today · ${week}/7 · ${days(28)}/28</p>
+    ${review?.peakHour != null ? `<p>Most common session start · ${String(Number(review.peakHour)).padStart(2,"0")}:00–${String((Number(review.peakHour)+1)%24).padStart(2,"0")}:00</p>` : ""}
+    ${review ? `<p>Selected period · ${Number(review.done)}/${Number(review.tasks)} tasks done · ${Number(review.planned)} min planned · ${studyDuration(data.viewMeta.sessionSeconds)} studied · ${plural(Number(review.interruptions),"pause","pauses")}${review.accuracy==null ? "" : " · "+Number(review.accuracy)+"% practice accuracy"}</p>` : ""}
+    </section>`;
+}
+
 export function renderSummary(data, state, index = null) {
   const idx = index ?? indexStudyData(data);
   const period = state.period ?? "minggu";
@@ -535,7 +558,7 @@ export function renderSummary(data, state, index = null) {
     </div>
     ${summaryStats(data, span, insights, state, idx)}
     <div class="dashboard-grid">
-      <div class="main-stack">${chartMarkup}${insightsPanel(data, insights, todayData, hitRate, idx)}</div>
+      <div class="main-stack">${chartMarkup}${studyAdvice(data,state,span,idx)}${insightsPanel(data, insights, todayData, hitRate, idx)}</div>
       <div class="side-stack">${categoriesPanel(data, recordedDays, timerLink, idx)}</div>
     </div>`;
 }

@@ -4,9 +4,11 @@ mod catalog;
 mod checks;
 mod database;
 mod native_update;
+mod session_store;
 mod shortcuts;
 mod timer;
 mod updates;
+mod window_controls;
 mod workspace;
 
 use backend::{Backend, Reply, Request};
@@ -66,12 +68,21 @@ fn show(app: &AppHandle) {
 }
 fn toggle(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
-        if w.url().is_ok_and(|url| url.path().starts_with("/focus/")) {
-            let _ = w.eval("window.focusDesktop?.toggle?.()");
-        } else {
-            show(app)
-        }
+        let _ = w.eval("window.focusDesktop?.toggle?.()");
     }
+}
+fn request_quit(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.eval("window.requestFocusQuit?.()");
+    }
+}
+#[tauri::command]
+fn show_workspace(app: AppHandle) {
+    show(&app);
+}
+#[tauri::command]
+fn quit_after_save(app: AppHandle) {
+    app.exit(0);
 }
 fn tray(app: &AppHandle) -> tauri::Result<()> {
     let open = MenuItem::with_id(app, "show", "Show Focus", true, None::<&str>)?;
@@ -84,6 +95,7 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
     )?;
     let quit = MenuItem::with_id(app, "quit", "Quit Focus", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&open, &toggle_item, &quit])?;
+    app.manage(open);
     TrayIconBuilder::with_id("focus")
         .icon(app.default_window_icon().unwrap().clone())
         .menu(&menu)
@@ -92,7 +104,7 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
         .on_menu_event(|app, event| match event.id().as_ref() {
             "show" => show(app),
             "toggle" => toggle(app),
-            "quit" => app.exit(0),
+            "quit" => request_quit(app),
             _ => (),
         })
         .build(app)?;
@@ -119,6 +131,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .build(),
         )
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(window_controls::View::default())
         .manage(Mutex::new(Timer::default()))
         .manage(Mutex::new(updates::Updates::default()))
         .manage(Mutex::new(shortcuts::Shortcuts::default()))
@@ -126,6 +139,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             request,
             open_resource,
             timer::sync_timer,
+            window_controls::timer_view,
+            window_controls::launch_at_login,
+            quit_after_save,
+            show_workspace,
             updates::check_updates,
             updates::update_status,
             updates::install_update,
@@ -134,7 +151,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             shortcuts::shortcut_status
         ])
         .setup(move |app| {
-            db.migrate()?;
+            if let Err(error)=db.migrate(){
+                let message=if error.to_string().contains("Migration history") {
+                    "Focus database versions disagree. Check that the desktop and database use matching releases."
+                } else if error.to_string().contains("Backup") {
+                    "Focus could not verify the safety backup. Check free disk space and PostgreSQL client tools."
+                } else {
+                    "Focus could not open or migrate the local database. Check the focus-web-postgres user service, disk space and database permissions, then reopen Focus."
+                };
+                eprintln!("{message}");
+                let _=std::process::Command::new("/usr/bin/zenity").args(["--error","--title=Focus","--text",message]).status();
+                return Err(message.into());
+            }
             app.manage(Mutex::new(Backend::new(db)));
             // Finish migrations and register the session service before loading any page.
             tauri::WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
@@ -151,16 +179,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 eprintln!("System tray unavailable: {e}")
             }
             timer::watch(handle.clone());
-            updates::check_updates(handle.clone());
+            if name == "focus_web" {
+                updates::check_updates(handle.clone());
+            }
             Ok(())
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                if window.app_handle().tray_by_id("focus").is_some() && window.hide().is_ok() {
-                    api.prevent_close();
+                api.prevent_close();
+                if window.app_handle().tray_by_id("focus").is_none() || window.hide().is_err() {
+                    request_quit(window.app_handle());
                 }
             }
         })
-        .run(context)?;
+        .build(context)?
+        .run(|app,event| {
+            if let tauri::RunEvent::ExitRequested { api,code:None,.. }=event {
+                api.prevent_exit();
+                request_quit(app);
+            }
+        });
     Ok(())
 }

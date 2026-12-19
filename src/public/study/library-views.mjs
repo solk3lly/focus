@@ -2,6 +2,7 @@ import {workspaceHref} from './navigation.mjs';
 import {FOCUS_HOME} from '../core/project-routes.mjs';
 import {esc} from './core.mjs';
 import {getLocale} from './i18n.mjs';
+import {reviewGroups, todayLocal} from './reviews.mjs';
 import {nextTopic} from './collections.mjs';
 
 export const translate = (id,en) => getLocale().startsWith('id') ? id : en;
@@ -58,12 +59,13 @@ export function roadmapOutline(entry, data, text) {
   const prerequisites = entry.topics.flatMap(topic =>
     (topic.prerequisites || []).map(requiresTopicId => ({topicId:topic.id, requiresTopicId})));
   const next = nextTopic(entry.topics.map(topic => topic.id).filter(id => canOpen.has(id)), data.mastery, prerequisites);
-  const hint = next ? `<p class="roadmap-next">${t('Topik berikutnya','Next topic')} — ${esc(catalogTitle(topics.get(next)))}</p>` : '';
+  const hint = next ? `<p class="roadmap-next">${t('Topik berikutnya','Next topic')} · <button class="text-button" data-action="topic-detail" data-topic="${esc(next)}">${esc(catalogTitle(topics.get(next)))}</button>
+    <button class="btn quiet" data-action="study" data-topic="${esc(next)}">${text('study')}</button></p>` : '';
   return hint + roadmapStages.map(([stage, id, en], index) => {
     const rows = entry.topics.filter(topic => topic.stage === stage);
     if (!rows.length) return '';
-    return `<details class="roadmap-stage" data-stage="${stage}"${index === 0 ? ' open' : ''}>
-      <summary>${t(id,en)}</summary>
+    return `<details class="roadmap-stage" data-stage="${stage}"${(next ? rows.some(r=>r.id===next) : index === 0) ? ' open' : ''}>
+      <summary>${t(id,en)} · ${rows.filter(r=>mastery.get(r.id)==='mastered').length}/${rows.length}</summary>
       <ol class="roadmap-steps">${rows.map(topic => {
         const title = esc(catalogTitle(topic));
         const prerequisites = (topic.prerequisites || []).map(id => topics.get(id)).filter(Boolean);
@@ -71,7 +73,7 @@ export function roadmapOutline(entry, data, text) {
         const label = level && Object.hasOwn(labels,level) ? text(labels[level]) : '';
         return `<li>${canOpen.has(topic.id)
           ? `<button type="button" class="text-button" data-action="topic-detail" data-topic="${esc(topic.id)}">${title}</button>`
-          : `<strong>${title}</strong>`}
+          : `<strong>${title}</strong> <button type="button" class="text-button" data-action="save-topic" data-topic="${esc(topic.id)}">${text('save')}</button>`}
           ${label ? `<span class="odd-card-meta">${label}</span>` : ''}
           ${prerequisites.length ? `<small>${text('prerequisites')} — ${esc(prerequisites.map(catalogTitle).join(', '))}</small>` : ''}</li>`;
       }).join('')}</ol>
@@ -95,6 +97,11 @@ export function localizedLibraryTitles(catalog = new Map()) {
   for (const entry of catalog?.values?.() ?? []) {
     if (!entry) continue;
     const key = entry.subjectId || (entry.kind === 'roadmap' ? entry.id.replace(/^roadmap-/, '') : entry.kind === 'subject' ? entry.id : '');
+    if (entry.kind === 'topic') {
+      topics.set(entry.id,entry);
+      if (entry.subjectEn) subjects.set(key,{titleEn:entry.subjectEn});
+      continue;
+    }
     if (key && entry.titleEn && !subjects.has(key)) subjects.set(key, entry);
     for (const topic of entry.topics || []) {
       if (topic?.id && topic.titleEn && !topics.has(topic.id)) topics.set(topic.id, topic);
@@ -143,19 +150,20 @@ export function libraryResults(data, text, {query = '', history = [], catalog = 
   }
   const recent = topics.filter(topic => !['mastered','reviewing'].includes(level(topic))
     && (lastVisit.has(topic.id) || level(topic) !== 'unlearned')).sort((a,b) => latest(b) - latest(a));
-  const review = topics.filter(topic => level(topic) === 'reviewing');
+  const schedule = reviewGroups(data);
+  const review = [...schedule.overdue,...schedule.due].map(row=>row.topic);
   const preview = rows => rows.slice(0,3).map(topic => {
     const sub = subjects.get(topic.subjectId);
     return topicRow(topic, sub ? resolveSubject(sub) : label(topic), resolveTopic(topic));
   }).join('');
   const highlights = needle ? '' : group(text('continueLearning'),preview(recent))
     + group(text('reviewList'),preview(review), review.length > 3
-      ? `<a href="${workspaceHref('/mastery?level=reviewing')}">${text('all')} (${review.length})</a>` : '');
+      ? `<a href="${workspaceHref('/mastery')+'#reviews'}">${text('all')} (${review.length})</a>` : '');
   const subjectRows = data.subjects.map(s => {
     const sTitle = resolveSubject(s);
-    const subjectHit = matches(s.title) || matches(sTitle);
+    const subjectHit = matches(s.title) || matches(s.titleEn) || matches(sTitle);
     const all = bySubject.get(s.id) || [];
-    const rows = subjectHit ? all : all.filter(topic => matches(topic.title) || matches(resolveTopic(topic)));
+    const rows = subjectHit ? all : all.filter(topic => matches(topic.title) || matches(topic.titleEn) || matches(resolveTopic(topic)));
     if (needle && !subjectHit && !rows.length) return '';
     const count = rows.length;
     return `<details class="library-subject" data-subject-id="${esc(s.id)}"${needle || expanded === s.id ? ' open' : ''}>
@@ -187,22 +195,43 @@ export function libraryResults(data, text, {query = '', history = [], catalog = 
     <div>${group(text('subjects'),subjectRows)}${group(text('personal'),collectionRows)}</div></div>`;
 }
 
+function reviewQueue(data,resolveTopic,text) {
+  const groups = reviewGroups(data);
+  const grades = [['again',t('Ulang','Again')],['hard',t('Sulit','Hard')],['good',t('Baik','Good')],['easy',t('Mudah','Easy')]];
+  return `<section id="reviews" class="review-queue"><h2>${t('Jadwal ulasan','Scheduled reviews')}</h2>
+    <p>${t('Ingat kembali tanpa melihat materi. Nilai ingatan Anda untuk menjadwalkan ulasan berikutnya.','Recall the topic from memory. Rate your recall to schedule the next review. Mastery stays under your control.')}</p>
+    ${[['overdue',t('Terlambat','Overdue')],['due',t('Hari ini','Due today')],['upcoming',t('Mendatang','Upcoming')],['recent',t('Terakhir diulas','Recently reviewed')]].map(([key,label])=>{
+      const recent = key==='recent';
+      const rows = recent ? groups.recent.slice(0,10) : groups[key];
+      return `<details ${!recent && key!=='upcoming' && rows.length ? 'open':''}><summary>${label} · ${rows.length}</summary>
+        ${rows.map(r=>`<div class="review-row">${topicRow(r.topic,recent ? r.last+' · '+grades.find(g=>g[0]===r.grade)?.[1] : r.due,resolveTopic(r.topic))}
+          ${recent ? '' : `<div><button class="btn quiet" data-action="study" data-topic="${esc(r.topicId)}">${text('study')}</button>
+            ${grades.map(([grade,title])=>`<button class="btn quiet" data-action="grade" data-grade="${grade}" data-topic="${esc(r.topicId)}">${title}</button>`).join('')}</div>`}</div>`).join('')}</details>`;
+    }).join('')}</section>`;
+}
+
 export function masteryView(data,text,filter,catalog = new Map()) {
   const topics = active(data);
   const {resolveSubject, resolveTopic} = localizedLibraryTitles(catalog);
   const mastery = new Map(data.mastery.map(record => [record.topicId,record.level]));
   const count = topics.filter(topic => mastery.get(topic.id) === 'mastered').length;
+  const dates = new Map((data.reviews || []).map(r=>[r.topicId,r.due]));
   const rows = topics.filter(topic => !filter || (mastery.get(topic.id) || 'unlearned') === filter);
   return `<section class="odd-page-intro"><h1>${text('mastery')}</h1>
     ${topics.length ? `<label class="mastery-overview">${text('mastered')} ${count} / ${topics.length}
       <progress value="${count}" max="${topics.length}"></progress></label>` : ''}</section>
+    ${topics.length ? reviewQueue(data,resolveTopic,text) : ''}
     <div class="review-actions"><select id="review-filter" class="review-filter" aria-label="${text('level')}"><option value="">${text('all')}</option>
     ${levels.map(([id,key])=>`<option value="${id}" ${filter===id?'selected':''}>${text(key)}</option>`).join('')}</select>
     <a href="${FOCUS_HOME}#progress">${t('Hasil latihan di Focus','Practice results in Focus')}</a></div>
     <div class="row-list">${rows.map(topic => {
       const sub = data.subjects.find(s => s.id === topic.subjectId);
-      return topicRow(topic, [sub ? resolveSubject(sub) : '',
-        text(levelKeys.get(mastery.get(topic.id)) || 'notStarted')].filter(Boolean).join(' · '), resolveTopic(topic));
+      const date = dates.get(topic.id) || '';
+      return `<div class="review-row" id="review-${esc(topic.id)}">${topicRow(topic, [sub ? resolveSubject(sub) : '',
+        text(levelKeys.get(mastery.get(topic.id)) || 'notStarted')].filter(Boolean).join(' · '), resolveTopic(topic))}
+        <div>${levelSelect(topic.id,data,text)}
+          <label>${text('review')} <input type="date" data-action="schedule" data-topic="${esc(topic.id)}" value="${esc(date)}"></label>
+          <button class="btn quiet" data-action="schedule-now" data-topic="${esc(topic.id)}">${t('Hari ini','Today')}</button></div></div>`;
     }).join('') ||
       `<div class="odd-empty">${filter ? text('noResults') : text('masteryEmpty')}
       ${filter ? `<a href="${workspaceHref('/mastery')}">${text('all')}</a>` : `<a href="${workspaceHref('/library')}">${text('addTopic')}</a>`}</div>`}</div>`;
@@ -239,6 +268,7 @@ export function roadmapView(data,text,entries,{saved,busy,error,catalog = null})
       <div class="odd-section-heading"><h2 id="personal">${t('Jalur pribadi','Personal roadmaps')}</h2></div>` +
     `<details class="new-roadmap"><summary>${t("Buat jalur belajar","Create a roadmap")}</summary><form class="roadmap-form" data-form="roadmap">
       <label>${text('roadmapTitle')}<input name="title" required maxlength="160"></label>
+      <label>${t("Target selesai","Target date")}<input type="date" name="target"></label>
       <div class="roadmap-topics">${rows.map(topic=>`<label><input type="checkbox" name="topicIds" value="${esc(topic.id)}">
         <span>${esc(subjectLabel(topic))} — ${esc(resolveTopic(topic))}</span></label>`).join('') || `<a href="${workspaceHref('/library')}">${text('addTopic')}</a>`}</div>
       <label><input type="checkbox" name="requires"> ${t('Jadikan setiap topik prasyarat untuk topik berikutnya','Require mastery of each topic before the next')}</label>
@@ -248,9 +278,19 @@ export function roadmapView(data,text,entries,{saved,busy,error,catalog = null})
       const next = nextTopic(plan.topicIds,data.mastery,plan.prerequisites);
       return `<article class="odd-card">
         <h2>${esc(plan.title)}</h2><p>${next ? t('Topik berikutnya','Next topic')+' — '+esc(title(next)) : text('mastered')}</p>
-        <ol class="roadmap-steps">${plan.topicIds.map(id=>{
+        <p>${plan.topicIds.filter(id=>data.mastery.some(m=>m.topicId===id && m.level==='mastered')).length}/${plan.topicIds.length} ${text('mastered')}
+          ${plan.target ? ' · '+esc(plan.target)+(plan.target<todayLocal() && next ? t(' (terlambat)',' (overdue)') : '') : ''}</p>
+        ${next ? `<button class="btn strong" data-action="study" data-topic="${esc(next)}">${text('study')}</button>`:''}
+        <button class="btn quiet" data-action="duplicate-plan" data-id="${esc(plan.id)}">${t('Salin','Duplicate')}</button>
+        <form data-form="edit-plan" data-id="${esc(plan.id)}" class="roadmap-form">
+          <label>${text('roadmapTitle')}<input required maxlength="160" name="title" value="${esc(plan.title)}"></label>
+          <label>${t('Target selesai','Target date')}<input type="date" name="target" value="${esc(plan.target || '')}"></label>
+          <button class="btn quiet">${text('save')}</button>
+        </form>
+        <ol class="roadmap-steps">${plan.topicIds.map((id,index)=>{
           const prerequisites = plan.prerequisites.filter(p=>p.topicId===id).map(p=>title(p.requiresTopicId));
           return `<li><button data-action="topic-detail" data-topic="${esc(id)}">${esc(title(id))}</button>
+            ${index ? `<button class="btn quiet" data-action="move-up" data-id="${esc(plan.id)}" data-topic="${esc(id)}">↑ ${t('Naik','Move up')}</button>`:''}
             ${prerequisites.length ? '<p>'+text('prerequisites')+' — '+esc(prerequisites.join(', '))+'</p>' : ''}</li>`;
         }).join('')}</ol></article>`;
     }).join('') || `<div class="odd-empty">${t('Belum ada jalur pribadi.','You have no personal roadmaps yet.')}</div>`}</div>`;

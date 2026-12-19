@@ -344,6 +344,11 @@ export function duration(seconds) {
   return minutes ? `${minutes}m` : `${Math.floor(clamped)}s`;
 }
 
+export function studyDuration(seconds) {
+  if (!Number.isFinite(seconds) || seconds <= 0) return "0 min";
+  return seconds < 60 ? duration(seconds) : `${Math.floor(seconds / 60)} min`;
+}
+
 export function clockText(seconds) {
   const safe = Number.isFinite(seconds) ? Math.max(0, Math.floor(seconds)) : 0;
   const h = Math.floor(safe / 3600);

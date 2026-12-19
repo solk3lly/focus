@@ -247,3 +247,8 @@
   }
   .sidebar .navigation .icon, .odd-header .odd-tabs .icon { width: 18px; height: 18px; }
 }
+#save-retry { position:fixed; z-index:1000; bottom:1rem; left:50%; transform:translateX(-50%); box-shadow:0 2px 16px #0003; }
+dialog.recovery-list { max-width:min(520px,94vw); max-height:82dvh; overflow:auto; padding:24px; color:var(--ink); background:var(--panel); border:1px solid var(--line); border-radius:16px; }
+dialog.recovery-list[open] { display:grid; gap:12px; }
+.recovery-list button { padding:12px; border:1px solid var(--line); background:transparent; border-radius:10px; font:inherit; color:inherit; cursor:pointer; overflow-wrap:anywhere; }
+.recovery-list button:hover { background:var(--accent-tint); }

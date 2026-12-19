@@ -24,6 +24,10 @@ struct Migration {
 type Failure = Box<dyn std::error::Error>;
 
 impl Database {
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
     pub fn local(name: String) -> Result<Self, Failure> {
         if !regex::Regex::new(r"^focus_web(?:_check(?:_[a-z0-9]+)?)?$")?.is_match(&name) {
             return Err("Invalid Focus database".into());

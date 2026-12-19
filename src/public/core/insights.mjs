@@ -300,7 +300,7 @@ export function weekOverWeek(data, today, offset = 0, index = null) {
       dayOff: idx.dayOffSet.has(date),
     };
   }
-  const deltaSeconds = Math.round(currentTotal - priorTotal);
+  const deltaSeconds = Math.floor(currentTotal) - Math.floor(priorTotal);
   const deltaPercent = priorTotal > 0 ? Math.round(((currentTotal - priorTotal) / priorTotal) * 100) : null;
   return {pairs, currentTotal, priorTotal, deltaSeconds, deltaPercent};
 }

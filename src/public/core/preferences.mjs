@@ -113,8 +113,7 @@ export function savePreferences(value, options = {}) {
   const storage = local(options);
   if (!storage) {
     const next = settings({...readPreferences({storage: null}), ...value});
-    void patchClientState(prefPatchToClientPatch(next));
-    return true;
+    return patchClientState(prefPatchToClientPatch(next));
   }
   return save(storage, appearanceKey, settings({...readPreferences({storage}), ...value}));
 }

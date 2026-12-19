@@ -35,6 +35,7 @@ function subjectFromRow(row) {
 
 function sessionFromRow(row) {
   const out = {id: row.id, subjectId: row.subject_id, kind: row.kind};
+  if (row.context) out.context = row.context;
   if (row.topic_id) out.topicId = row.topic_id;
   if (row.subject_name) out.subjectName = row.subject_name;
   if (Array.isArray(row.segments)) out.segments = row.segments;
@@ -46,6 +47,8 @@ function sessionFromRow(row) {
 
 function taskFromRow(row) {
   const out = {id: row.id, subjectId: row.subject_id ?? null, title: row.title, date: row.date, status: row.status};
+  if (row.topic_id) out.topicId = row.topic_id;
+  if (row.estimate_minutes) out.estimateMinutes = row.estimate_minutes;
   if (row.subject_name) out.subjectName = row.subject_name;
   return out;
 }
@@ -112,9 +115,9 @@ function rowsToSnapshot(tables) {
 // Project only required columns (omitting user_id and created_at) to reduce JSON payload size.
 const TABLE_SPECS = [
   ["subjects", "id,name,color,archived,pinned,sort_order", "sort_order.asc,id.asc"],
-  ["study_sessions", "id,subject_id,subject_name,topic_id,kind,date,start_time,duration_seconds,segments", "id.asc"],
+  ["study_sessions", "id,subject_id,subject_name,topic_id,kind,date,start_time,duration_seconds,segments,context", "id.asc"],
   ["breaks", "id,kind,segments", "id.asc"],
-  ["tasks", "id,subject_id,subject_name,title,date,status", "id.asc"],
+  ["tasks", "id,subject_id,subject_name,title,date,status,estimate_minutes,topic_id", "id.asc"],
   ["ddays", "id,title,date", "id.asc"],
   ["day_offs", "date", "date.asc"],
   ["syllabus_nodes", "id,subject_id,subject_name,parent_id,title,stage,odd_topic_id,legacy_stage", "id.asc"],
@@ -555,7 +558,17 @@ export function createPostgresClient({
         if (sessionsOverlap(data.sessions, id, nextSession.segments ?? [])) {
           throw httpError("This session overlaps with an existing session.", 409);
         }
+        if (current?.context) nextSession.context = current.context;
+        if (!isEdit && nextSession.kind === "timer") {
+          nextSession.context = {
+            ...(command.taskId && {taskId:validText(command.taskId,120)}),
+            ...(command.intention && {intention:validText(command.intention,160)}),
+            ...(command.preset && {preset:command.preset,customWork:command.customWork,customRest:command.customRest}),
+            interruptions: Math.max(0, Math.trunc(command.interruptions || 0)),
+          };
+        }
         const body = {
+          ...(nextSession.context && {context:nextSession.context}),
           user_id: userId, id: nextSession.id, subject_id: nextSession.subjectId,
           topic_id: command.topicId ?? current?.topicId ?? null,
           subject_name: nextSession.subjectName ?? null, kind: nextSession.kind,
@@ -616,11 +629,14 @@ export function createPostgresClient({
         if (subjectId && !findSubject(data, subjectId)) throw httpError("Select an existing subject.");
         const status = command.status ?? "todo";
         if (!TASK_STATES.includes(status)) throw httpError("Invalid task status.");
+        const estimateMinutes = Number(command.estimateMinutes || 0);
+        if (!Number.isInteger(estimateMinutes) || estimateMinutes < 0 || estimateMinutes > 1440) throw httpError("Invalid estimate.");
+        const topicId = command.topicId ? validText(command.topicId,100) : null;
         await rest("tasks", {
           method: "POST", prefer: "resolution=merge-duplicates",
-          body: {user_id: userId, id, subject_id: subjectId, subject_name: null, title, date, status},
+          body: {user_id: userId, id, subject_id: subjectId, subject_name: null, title, date, status, estimate_minutes:estimateMinutes || null, topic_id:topicId},
         });
-        data.tasks = replaceOrPush(data.tasks, {id, subjectId, title, date, status});
+        data.tasks = replaceOrPush(data.tasks, {id, subjectId, title, date, status, ...(topicId && {topicId}), ...(estimateMinutes && {estimateMinutes})});
         result = {status: "saved", id};
         break;
       }
