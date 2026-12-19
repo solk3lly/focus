@@ -1,0 +1,117 @@
+# Changelog
+
+Release history is organized by product, newest first. All publication timestamps use **UTC** (note that `v0.1.4` and `v0.1.5` fall on `2026-12-20` in `UTC+08:00`).
+
+GitHub branches have separate histories: `main` tracks the Web app, `desktop` tracks Focus Desktop (`v0.1.2`–`v0.1.5`), and `improvements/study-workflows` points to `v0.1.4` (`88921a2`).
+
+## Focus Desktop
+
+Desktop release assets (`focus-linux-x86_64`, `focus-linux-x86_64.sig`, `latest.json`) are updates for **existing Linux x86-64 installations** requiring local PostgreSQL. They are not first-time installers. Automatic GitHub source archives are repository snapshots, not Desktop installers.
+
+### v0.1.5 — 2026-12-19 17:06:58 UTC
+
+**Categorized Settings in Focus and Odd Subject, plus preference sync fixes.**
+
+#### Upgrade notes
+- After installing, choose **Restart now** in Settings (or **Quit Focus** from the tray and reopen if updating from a version older than `v0.1.3`).
+- Existing `v0.1.4` desktop sessions stay signed in across the restart.
+
+#### New
+- **App language in Focus Settings** (applies to Odd Subject, sign-in, notifications, and desktop settings; Focus views stay in English).
+- **Focus accent color in Odd Subject Settings** (applies to Focus and primary desktop buttons; Odd Subject keeps its own palette).
+- **Auto-start suggested break** and **Single-key shortcuts** toggles in Focus Settings.
+- Dedicated **Data & backup** and **Account** sections in both Focus and Odd Subject Settings (including signed-in email and **Sign out** inside Focus Settings).
+
+#### Improved
+- Reorganized Settings in both apps into clear categories: **Appearance & language**, **Study goals & timer**, **Stats & display**, **Controls & safeguards**, **Notifications**, **Desktop app & updates**, **Data & backup**, and **Account**.
+- Separated **Launch at login** from **Notifications** and added **Version & updates** and **Global shortcuts** sub-headings.
+- Clarified the leave-page safeguard label on Desktop (closing hides to the tray; quitting waits for pending saves).
+- Renamed Focus's reset action to **Reset display defaults** so it only resets appearance, accent, metric order, Pace echo, and the leave warning.
+- Styled checkboxes in **Session setup** with switches.
+
+#### Fixed
+- Partial preference saves in account mode so updating one setting no longer overwrites concurrent changes to others.
+- Cross-window sync for `pace_echo`, `custom_work`, `custom_rest`, `card_order`, `warn_on_close`, `locale`, and `shortcuts_enabled`, plus mirroring the two shortcuts toggles.
+- Updating drafted controls in place on card reorder or reset so live desktop controls and update prompts stay mounted.
+- Blocking `Enter` inside notification text inputs from submitting Focus's outer Settings form, removing DOM/retry-queue mismatch on failed notification saves, reverting `launch_at_login` on error, and syncing Focus's timer immediately after notification changes.
+- Keeping specific update installation failure messages visible instead of masking them with `Action failed.`, and saving language changes immediately with live label refresh.
+
+Links: [Release](https://github.com/solk3lly/focus/releases/tag/v0.1.5) · [Commit `a950b7e`](https://github.com/solk3lly/focus/commit/a950b7e8049a3dcd24dabc98d6bcba167a1f2f7a) · [Diff `v0.1.4..v0.1.5`](https://github.com/solk3lly/focus/compare/v0.1.4...v0.1.5) · [In-app notes](https://github.com/solk3lly/focus/blob/v0.1.5/src-tauri/ui/settings.mjs)
+
+### v0.1.4 — 2026-12-19 16:48:00 UTC
+
+**Persistent desktop sign-in, cross-workspace timer controls, and connected Focus/Odd Subject study workflows.**
+
+#### Upgrade notes
+- **Sign in once after updating from `v0.1.3`:** earlier versions did not store a session token in the OS keyring. After signing in once on `v0.1.4`, Desktop remembers your session across restarts, quits, and future updates until you choose **Sign out**.
+- **PostgreSQL schema update (`20261224_study_workflows.sql`):** Desktop embeds the migrations and applies them automatically on startup (after a validated `pg_dump` backup). **Do not run SQL manually for Desktop.** Separately managed server/database deployments must keep server, desktop, and database versions aligned.
+- After installing, choose **Restart now** in Settings (or **Quit Focus** from the tray and reopen if updating from a version older than `v0.1.3`).
+
+#### New
+- Persistent desktop sessions stored in the OS login keyring via Secret Service, with explicit messaging when the keyring is locked or Secret Service is unavailable.
+- Pause and resume timers from either Focus or Odd Subject, plus **Compact** and **Fullscreen** timer views in Focus.
+- Tray clock readout and guarded quit that waits for pending saves.
+- Topic discovery, spaced review scheduling in Mastery, and study history on topic pages in Odd Subject.
+- Custom completion notification messages and **Launch at login** preference in Settings.
+
+#### Improved
+- Single mastery record owned by Odd Subject for linked topics (unlinking restores the prior Focus stage) and linked study context across Today, Stats, and history.
+- Preserved active timers and pending writes across retries, plus safe study-data backup restoration.
+
+Links: [Release](https://github.com/solk3lly/focus/releases/tag/v0.1.4) · [Commit `88921a2`](https://github.com/solk3lly/focus/commit/88921a238876b947c2597ca62d66a1f9cbe4af5c) · [Diff `v0.1.3..v0.1.4`](https://github.com/solk3lly/focus/compare/v0.1.3...v0.1.4) · [Workflow & migration notes](https://github.com/solk3lly/focus/blob/v0.1.4/docs/study-workflows.md) · [In-app notes](https://github.com/solk3lly/focus/blob/v0.1.4/src-tauri/ui/settings.mjs)
+
+### v0.1.3 — 2026-12-19 03:43:58 UTC
+
+**Guarded in-app restart from Settings in both Focus and Odd Subject.**
+
+#### Upgrade notes
+- When updating **to** `v0.1.3` from an older version, choose **Quit Focus** from the tray and reopen Focus Desktop. Starting with `v0.1.3`, future updates can use **Restart now** in Settings.
+- Finish your study session before restarting. On `v0.1.3`, you need to sign in again after restarting.
+
+#### New
+- **Restart app** and post-install **Restart now** controls with confirmation in Settings in both Focus and Odd Subject.
+
+#### Improved
+- Restart is guarded while a timer is active, an update is busy, or saves are pending, and re-verifies the replaced executable before restarting.
+
+Links: [Release](https://github.com/solk3lly/focus/releases/tag/v0.1.3) · [Commit `2a059ae`](https://github.com/solk3lly/focus/commit/2a059ae5267c523c1b9c7e57fe9719f682f29a0b) · [Diff `v0.1.2..v0.1.3`](https://github.com/solk3lly/focus/compare/v0.1.2...v0.1.3) · [In-app notes](https://github.com/solk3lly/focus/blob/v0.1.3/src-tauri/ui/settings.mjs)
+
+### v0.1.2 — 2026-12-19 03:26:01 UTC
+
+**Automated GitHub Actions builds, signing, verification, and publishing for Focus Desktop.**
+
+#### Upgrade notes
+- After installing, choose **Quit Focus** from the tray and reopen Focus Desktop. Closing the window keeps the previous process running.
+- You need to sign in again after restarting (persistent keyring sessions arrived in `v0.1.4`).
+- `v0.1.2` (`22f8468`) is a root commit starting the public `desktop` branch separately from `main` and `v0.1.1`; there is no valid Desktop source diff to `v0.1.1`.
+
+#### Improved
+- GitHub Actions now builds, signs, verifies, and publishes Desktop updates for Linux x86-64 on `desktop` version bumps.
+- Update checks at startup and in Settings were already documented in `v0.1.1`.
+
+Links: [Release](https://github.com/solk3lly/focus/releases/tag/v0.1.2) · [Commit `22f8468`](https://github.com/solk3lly/focus/commit/22f84681f95a4878225c3a75917c4ad34e3ec71e) · [In-app notes](https://github.com/solk3lly/focus/blob/v0.1.2/src-tauri/ui/settings.mjs)
+
+### v0.1.1 — 2026-12-19 03:14:57 UTC
+
+**In-app updater checks, background downloads, and verified update review for Focus Desktop.**
+
+#### Upgrade notes
+- After installing, choose **Quit Focus** from the tray and reopen Focus Desktop. Closing the window keeps the existing process running.
+- GitHub tag `v0.1.1` points to Web commit `1381647` (created `2026-12-12T04:53:00Z`), so the release body and in-app notes are the primary record and the tag source archives contain Web source.
+
+#### New
+- Check for updates on startup or from Settings, and download updates in the background.
+- Review the verified version before installing.
+- Separate messages for an unavailable release, an incompatible platform, or an installation failure.
+
+Links: [Release](https://github.com/solk3lly/focus/releases/tag/v0.1.1)
+
+### v0.1.0 — in-app history only (no public tag or GitHub Release)
+
+The in-app release notes archived at `v0.1.2` describe Focus and Odd Subject sharing one Desktop app, closing the window to run in the background with tray access, and managing global shortcuts and update checks in Settings. No public tag, release record, or publication date is verified.
+
+Links: [Archived in-app notes](https://github.com/solk3lly/focus/blob/v0.1.2/src-tauri/ui/settings.mjs)
+
+## Focus Web
+
+Deployment dates for the hosted Web app are not verified in this repository. The current `main` baseline is `1381647` (`Optimize Focus-Web for ten years of study history`, committed `2026-12-12`).
