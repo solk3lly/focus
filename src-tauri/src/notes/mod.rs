@@ -336,7 +336,11 @@ impl Notes {
                 w.root.as_raw_fd()
             }))?;
             let real = root_real.join(p).canonicalize()?;
-            if !real.starts_with(&root_real) {
+            let Ok(rel_real) = real.strip_prefix(&root_real) else {
+                return Err(invalid());
+            };
+            let rel_str = rel_real.to_str().ok_or_else(invalid)?;
+            if !rel_str.is_empty() && !valid(rel_str) {
                 return Err(invalid());
             }
             let app_kind = arg["app"].as_str().unwrap_or("system");
@@ -365,7 +369,7 @@ impl Notes {
                         .map_err(|_| Error::other("File manager unavailable"))?;
                 }
                 "system" => {
-                    if is_blocked_executable(path) {
+                    if is_blocked_executable(path) || is_blocked_executable(rel_str) {
                         return Err(Error::other(
                             "Executable files cannot be opened directly. Use Reveal in File Manager.",
                         ));

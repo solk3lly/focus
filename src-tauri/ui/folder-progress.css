@@ -190,6 +190,7 @@
   .meter > div,
   .meter > div::after,
   .dd-radar-ring,
+  .dd-radar.is-success .dd-radar-core,
   .dd-dash-pulse,
   .dd-check-svg path,
   .dd-pill-dot,
@@ -198,6 +199,9 @@
   .dd-scan-pill {
     animation: none !important;
     transition: none !important;
+  }
+  .dd-check-svg path {
+    stroke-dashoffset: 0 !important;
   }
 }
 
@@ -210,7 +214,7 @@
   overflow: hidden;
   transition: width 0.24s cubic-bezier(0.22, 1, 0.36, 1);
 }
-.meter:not(.still) > div::after {
+.dd-scan-modal .meter.Flow:not(.still) > div::after {
   content: '';
   position: absolute;
   inset: 0;

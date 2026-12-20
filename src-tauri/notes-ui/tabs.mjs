@@ -22,8 +22,9 @@ export function openHomeTab(state, makeNew = false) {
       activeTab: cur.id,
     }
   }
+  if (state.tabs.length >= MAX_TABS) return state
   const id = nextId()
-  const tabs = [...state.tabs.slice(0, MAX_TABS - 1), { id, type: 'home' }]
+  const tabs = [...state.tabs, { id, type: 'home' }]
   return { tabs, activeTab: id }
 }
 
@@ -39,15 +40,9 @@ export function openFileTab(state, path, kind = 'markdown', { newTab = false } =
       activeTab: cur.id,
     }
   }
-  if (newTab || !cur) {
-    const id = nextId()
-    const tabs = [...state.tabs.slice(0, MAX_TABS - 1), { id, type: 'file', path, kind }]
-    return { tabs, activeTab: id }
-  }
-  // Default when clicking from Home or another tab: open alongside Home so user can switch back and forth,
-  // or add a tab up to MAX_TABS.
+  if (state.tabs.length >= MAX_TABS) return state
   const id = nextId()
-  const tabs = [...state.tabs.slice(0, MAX_TABS - 1), { id, type: 'file', path, kind }]
+  const tabs = [...state.tabs, { id, type: 'file', path, kind }]
   return { tabs, activeTab: id }
 }
 

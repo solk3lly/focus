@@ -133,8 +133,17 @@ pub struct StreamPayload {
     pub status: u16,
     pub content_type: &'static str,
     pub total: u64,
+    pub content_len: u64,
     pub range: Option<(u64, u64)>,
     pub body: Vec<u8>,
+}
+
+pub fn active_content_csp(path: &str) -> Option<&'static str> {
+    match file_ext(path).as_str() {
+        "svg" => Some("default-src 'none'; style-src 'unsafe-inline'"),
+        "html" | "htm" | "xml" | "xsl" => Some("sandbox; default-src 'none'"),
+        _ => None,
+    }
 }
 
 pub fn serve_file(
@@ -142,58 +151,94 @@ pub fn serve_file(
     rel_path: &str,
     range_header: Option<&str>,
 ) -> Result<StreamPayload, u16> {
+    serve_file_opts(root, rel_path, range_header, false)
+}
+
+pub fn serve_file_opts(
+    root: &File,
+    rel_path: &str,
+    range_header: Option<&str>,
+    head_only: bool,
+) -> Result<StreamPayload, u16> {
+    serve_file_internal(root, rel_path, range_header, head_only).map_err(|(code, _)| code)
+}
+
+fn serve_file_internal(
+    root: &File,
+    rel_path: &str,
+    range_header: Option<&str>,
+    head_only: bool,
+) -> Result<StreamPayload, (u16, Option<u64>)> {
     if !valid(rel_path) {
-        return Err(403);
+        return Err((403, None));
     }
     let p = Path::new(rel_path);
     let parent = p.parent().unwrap_or_else(|| Path::new(""));
-    let name = p.file_name().ok_or(403u16)?;
+    let name = p.file_name().ok_or((403u16, None))?;
     let dir = Dir::open(root, parent).map_err(|e| match e.kind() {
-        ErrorKind::NotFound => 404u16,
-        _ => 403u16,
+        ErrorKind::NotFound => (404u16, None),
+        _ => (403u16, None),
     })?;
     let mut file = fs::OpenOptions::new()
         .read(true)
         .custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32)
         .open(dir.path().join(name))
         .map_err(|e| match e.kind() {
-            ErrorKind::NotFound => 404u16,
-            _ => 403u16,
+            ErrorKind::NotFound => (404u16, None),
+            _ => (403u16, None),
         })?;
-    let meta = file.metadata().map_err(|_| 403u16)?;
+    let meta = file.metadata().map_err(|_| (403u16, None))?;
     if !meta.is_file() {
-        return Err(403);
+        return Err((403, None));
     }
     let total = meta.len();
     let content_type = mime_type(rel_path);
     if let Some(hdr) = range_header {
-        let (start, end) = parse_range(hdr, total)?;
-        let len = (end - start + 1) as usize;
-        file.seek(SeekFrom::Start(start)).map_err(|_| 500u16)?;
-        let mut body = vec![0u8; len];
-        file.read_exact(&mut body).map_err(|_| 500u16)?;
+        let (start, end) = parse_range(hdr, total).map_err(|code| (code, Some(total)))?;
+        let content_len = end - start + 1;
+        let body = if head_only {
+            Vec::new()
+        } else {
+            file.seek(SeekFrom::Start(start)).map_err(|_| (500u16, None))?;
+            let mut buf = vec![0u8; content_len as usize];
+            file.read_exact(&mut buf).map_err(|_| (500u16, None))?;
+            buf
+        };
         return Ok(StreamPayload {
             status: 206,
             content_type,
             total,
+            content_len,
             range: Some((start, end)),
             body,
         });
     }
+    if head_only {
+        return Ok(StreamPayload {
+            status: 200,
+            content_type,
+            total,
+            content_len: total,
+            range: None,
+            body: Vec::new(),
+        });
+    }
     if total > MAX_FULL {
-        return Err(413);
+        return Err((413, None));
     }
     let mut body = Vec::with_capacity(total as usize);
     file.take(MAX_FULL + 1)
         .read_to_end(&mut body)
-        .map_err(|_| 500u16)?;
+        .map_err(|_| (500u16, None))?;
     if body.len() as u64 > MAX_FULL {
-        return Err(413);
+        return Err((413, None));
     }
+    let content_len = body.len() as u64;
     Ok(StreamPayload {
         status: 200,
         content_type,
         total,
+        content_len,
         range: None,
         body,
     })
@@ -253,34 +298,29 @@ pub fn handle_protocol(
         .get(http::header::RANGE)
         .and_then(|v| v.to_str().ok())
         .map(str::to_string);
-    let is_svg = file_ext(&rel) == "svg";
     let is_head = method == http::Method::HEAD;
+    let csp = active_content_csp(&rel);
     tauri::async_runtime::spawn_blocking(move || {
-        let resp = match serve_file(&root, &rel, range_header.as_deref()) {
+        let resp = match serve_file_internal(&root, &rel, range_header.as_deref(), is_head) {
             Ok(payload) => {
                 let mut builder = http::Response::builder()
                     .status(payload.status)
                     .header(http::header::CONTENT_TYPE, payload.content_type)
                     .header(http::header::ACCEPT_RANGES, "bytes")
                     .header("X-Content-Type-Options", "nosniff")
-                    .header(http::header::CONTENT_LENGTH, payload.body.len().to_string());
+                    .header(http::header::CONTENT_LENGTH, payload.content_len.to_string());
                 if let Some((start, end)) = payload.range {
                     builder = builder.header(
                         http::header::CONTENT_RANGE,
                         format!("bytes {start}-{end}/{}", payload.total),
                     );
                 }
-                if is_svg {
-                    builder = builder.header(
-                        http::header::CONTENT_SECURITY_POLICY,
-                        "default-src 'none'; style-src 'unsafe-inline'",
-                    );
+                if let Some(policy) = csp {
+                    builder = builder.header(http::header::CONTENT_SECURITY_POLICY, policy);
                 }
-                builder
-                    .body(if is_head { Vec::new() } else { payload.body })
-                    .unwrap()
+                builder.body(payload.body).unwrap()
             }
-            Err(code) => empty_status(code, None),
+            Err((code, total)) => empty_status(code, total),
         };
         responder.respond(resp);
     });
@@ -347,5 +387,15 @@ mod tests {
         assert!(matches!(serve_file(&root, "../outside", None), Err(403)));
         assert!(matches!(serve_file(&root, "escape.txt", None), Err(403)));
         assert!(matches!(serve_file(&root, "missing.png", None), Err(404)));
+
+        // HEAD skips reading file body and returns Content-Length metadata cleanly.
+        let head = serve_file_opts(&root, "clip.mp4", None, true).unwrap();
+        assert_eq!(head.status, 200);
+        assert_eq!(head.total, 16);
+        assert!(head.body.is_empty());
+        assert!(active_content_csp("page.html").is_some());
+        assert!(active_content_csp("doc.xml").is_some());
+        assert!(active_content_csp("vec.svg").is_some());
+        assert!(active_content_csp("pic.png").is_none());
     }
 }

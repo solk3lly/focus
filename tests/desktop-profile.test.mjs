@@ -254,3 +254,20 @@ test('resetting and amending a nested visual control never sends preference fiel
   assert.equal(local.notesWrap, true)
   assert.deepEqual(local.folderProgress, { style: 'Wave', speed: 1 })
 })
+test('profile.load resets stale in-memory state when the next profile file is absent', async () => {
+  let text = JSON.stringify({
+    version: 2,
+    preferences: { shared: { appearance: 'dark' }, focus: {}, oddSubject: {}, dotDash: {} },
+    device: { owner: 'user-a', pending: true, seeded: true },
+  })
+  const store = profileStore(async () => ({ text, revision: text ? 'r1' : 'r0' }))
+  await store.load()
+  assert.equal(store.values.appearance, 'dark')
+  assert.equal(store.pendingStudy, true)
+  text = null
+  await store.load()
+  assert.deepEqual(store.values, {})
+  assert.equal(store.pendingStudy, false)
+  assert.equal(store.damaged, false)
+  assert.equal(store.hasFile, false)
+})

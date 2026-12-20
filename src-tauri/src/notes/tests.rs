@@ -495,3 +495,43 @@ fn session_op_persists_inside_private_storage_only() {
     // Must NEVER write any file or dotfile into the user's vault directory!
     assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
 }
+
+#[test]
+fn non_markdown_trash_restore_drafts_and_rename_parity() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = vault(&tmp, "vault");
+    let cfg = tempfile::tempdir().unwrap();
+    fs::write(root.join("script.py"), "print(1)\n").unwrap();
+    fs::write(root.join("photo.png"), b"PNGDATA").unwrap();
+    let mut n = Notes::new(cfg.path().into());
+    let id = n.grant(root.clone(), false).unwrap()["id"].clone();
+
+    n.run(json!({"op":"draft","id":id,"path":"script.py","text":"print(2)\n","revision":hash(b"print(1)\n")})).unwrap();
+    assert_eq!(n.run(json!({"op":"drafts","id":id})).unwrap(), json!(["script.py"]));
+
+    let trashed = n.run(json!({"op":"trash","id":id,"path":"photo.png"})).unwrap();
+    assert!(!root.join("photo.png").exists());
+    n.run(json!({"op":"restore","id":id,"path":trashed["path"]})).unwrap();
+    assert_eq!(fs::read(root.join("photo.png")).unwrap(), b"PNGDATA");
+
+    n.run(json!({"op":"rename","id":id,"path":"script.py","to":"main.py","edits":[]})).unwrap();
+    assert!(root.join("main.py").exists());
+}
+
+#[test]
+fn auto_rename_reports_pending_rename_journal_immediately() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = vault(&tmp, "vault");
+    let cfg = tempfile::tempdir().unwrap();
+    let mut n = Notes::new(cfg.path().into());
+    let id = n.grant(root.clone(), false).unwrap()["id"].clone();
+    let r = n.run(json!({"op":"create-untitled","id":id})).unwrap();
+    let key = hash(root.canonicalize().unwrap().as_os_str().as_encoded_bytes());
+    let store = cfg.path().join(&key);
+    private_dir(&store).unwrap();
+    fs::write(store.join("rename.json"), b"{}").unwrap();
+    let err = n
+        .run(json!({"op":"auto-rename","id":id,"path":r["path"],"title":"Hello","edits":[]}))
+        .unwrap_err();
+    assert!(err.to_string().to_lowercase().contains("pending rename"), "got: {err}");
+}

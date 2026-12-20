@@ -101,11 +101,11 @@ export function scanUiState(
     }
   }
 
-  // Active scan (discover / index)
+  // Active scan (discover / index) — respect 300ms anti-flicker delay before popping modal.
   return {
     active,
     done: false,
-    showModal: Boolean(modalOpen),
+    showModal: Boolean(modalOpen) && elapsedMs >= ANTI_FLICKER_MS,
     showMiniPill: !modalOpen && !job.dismissed,
     autoClose: false,
     showErrorReport: false,

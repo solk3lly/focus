@@ -71,7 +71,13 @@ export function matchesNote(entry, doc, query, { phrase = false } = {}) {
     phrase && !literals.length && !symbols.length ? [q.toLowerCase()] : [...words, ...symbols]
   const path = typeof entry === 'string' ? entry : entry?.path || ''
   const headings = (doc?.outline || []).map((h) => (typeof h === 'string' ? h : h?.title || ''))
-  const haystack = [path, doc?.title || '', ...(doc?.tags || []), ...headings, doc?.body || '']
+  const haystack = [
+    path,
+    doc?.title || '',
+    ...(doc?.tags || []),
+    ...headings,
+    doc?.text || doc?.body || '',
+  ]
     .filter(Boolean)
     .join(' ')
     .normalize('NFC')

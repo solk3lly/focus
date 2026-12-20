@@ -96,6 +96,9 @@ pub fn auto_rename_inbox(root: &File, store: &Path, arg: &Value) -> Result<Value
         return Ok(json!({ "path": from }));
     }
     let dir = ensure_dir(root, "Inbox")?;
+    if store.join("rename.json").try_exists()? {
+        return Err(Error::other("Resume the pending rename first"));
+    }
     let edits = arg.get("edits").cloned().unwrap_or_else(|| json!([]));
     for suffix in 1..=999usize {
         let name = if suffix == 1 {
@@ -144,7 +147,7 @@ pub fn rename(root: &File, store: &Path, arg: &Value) -> Result<Value> {
     let (_b, dst) = at(root, &to)?;
     if arg["op"] == "rename" {
         let meta = fs::symlink_metadata(&src)?;
-        if !(meta.is_dir() || meta.is_file() && markdown(&from) && markdown(&to))
+        if !(meta.is_dir() || meta.is_file())
             || fs::symlink_metadata(&dst).is_ok()
             || to.starts_with(&(from.clone() + "/"))
             || !plan["edits"].is_array()
@@ -161,7 +164,12 @@ pub fn rename(root: &File, store: &Path, arg: &Value) -> Result<Value> {
             Ok(json!([m.dev(), m.ino()]))
         };
         if identity(&src).ok().as_ref() == Some(&plan["identity"]) {
-            move_new(&src, &dst)?;
+            if let Err(err) = move_new(&src, &dst) {
+                if err.kind() == ErrorKind::AlreadyExists {
+                    let _ = recovery::discard(&journal);
+                }
+                return Err(err);
+            }
         }
         if identity(&dst)? != plan["identity"] {
             return Err(invalid());

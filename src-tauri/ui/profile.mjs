@@ -159,6 +159,9 @@ export function profileStore(io) {
     get hasFile() {
       return hasFile
     },
+    get owner() {
+      return owner
+    },
     settled: () => queue,
     saveDirect(patch) {
       return serial(async () => {
@@ -181,9 +184,17 @@ export function profileStore(io) {
           owner = raw.device?.owner
           pending = !!raw.device?.pending
           seeded = raw.device?.seeded ?? Boolean(owner)
+          damaged = false
         } catch {
           damaged = true
         }
+      else {
+        values = {}
+        owner = undefined
+        pending = false
+        seeded = false
+        damaged = false
+      }
     },
     backup: async () => decodeProfile((await fileIO('backup', {})).text).preferences,
     export: () =>

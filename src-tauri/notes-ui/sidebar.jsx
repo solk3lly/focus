@@ -20,6 +20,7 @@ import {
 } from 'lucide-react'
 import { fileKindIcon } from './tab-bar.jsx'
 import { SidebarScanPill } from './folder-scan.jsx'
+import { sortTreeEntries } from './sidebar-tree.mjs'
 
 const stemOf = (path) => {
   const name = path.split('/').pop() || path
@@ -60,12 +61,7 @@ export function Sidebar({
 
   const allEntries = useMemo(() => {
     const list = files instanceof Map ? [...files.values()] : Object.values(files || {})
-    return list.sort((a, b) => {
-      if (a.path === 'Inbox') return -1
-      if (b.path === 'Inbox') return 1
-      if (a.dir !== b.dir) return a.dir ? -1 : 1
-      return a.path.localeCompare(b.path)
-    })
+    return sortTreeEntries(list)
   }, [files])
 
   const fileCount = useMemo(

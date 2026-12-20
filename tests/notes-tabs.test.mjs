@@ -109,3 +109,18 @@ test('applyStartup handles home, continue, and specific modes safely dropping de
   assert.equal(spec.tabs[0].path, 'b.py')
   assert.equal(spec.tabs[0].kind, 'code')
 })
+
+test('tab limit refuses to silently drop an open tab beyond 24', () => {
+  let state = initialTabState()
+  for (let i = 1; i <= 24; i++) {
+    state = openFileTab(state, `n${i}.md`, 'markdown', { newTab: true })
+  }
+  assert.equal(state.tabs.length, 24)
+  const overflow = openFileTab(state, 'n25.md', 'markdown', { newTab: true })
+  assert.equal(overflow.tabs.length, 24)
+  assert.equal(overflow.tabs.some((t) => t.path === 'n24.md'), true)
+  assert.equal(overflow.tabs.some((t) => t.path === 'n25.md'), false)
+  const homeOverflow = openHomeTab(state, true)
+  assert.equal(homeOverflow.tabs.length, 24)
+  assert.equal(homeOverflow.tabs.some((t) => t.path === 'n24.md'), true)
+})

@@ -33,6 +33,16 @@ pub fn navigation_allowed(url: &url::Url, authenticated: bool) -> bool {
         return true;
     }
     let path = url.path();
+    let lower = path.to_ascii_lowercase();
+    if path.contains('\\') || lower.contains("%2f") || lower.contains("%5c") {
+        return false;
+    }
+    let Some(decoded) = notes::stream::decode_uri_path(path) else {
+        return false;
+    };
+    if decoded.contains('\\') || decoded.split('/').any(|seg| seg == "..") {
+        return false;
+    }
     matches!(path, "/auth" | "/auth.html") || path == "/dot-dash" || path.starts_with("/dot-dash/")
 }
 

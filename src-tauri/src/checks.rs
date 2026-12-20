@@ -245,6 +245,11 @@ fn navigation_allowed_gates_focus_and_odd_subject() {
     assert!(!crate::navigation_allowed(&u("/odd-subject/"), false));
     assert!(!crate::navigation_allowed(&u("/odd-subject"), false));
     assert!(!crate::navigation_allowed(&u("/odd-subject/index.html"), false));
+    // Encoded traversal or backslash inside /dot-dash/ must be denied unauthenticated.
+    assert!(!crate::navigation_allowed(&u("/dot-dash/%2e%2e/focus/"), false));
+    assert!(!crate::navigation_allowed(&u("/dot-dash/..%2ffocus/"), false));
+    assert!(!crate::navigation_allowed(&u("/dot-dash/..%5cfocus/"), false));
+    assert!(!crate::navigation_allowed(&u("/dot-dash/../focus/"), false));
     // External origins are always blocked regardless of auth.
     let ext = url::Url::parse("https://example.com/dot-dash/").unwrap();
     assert!(!crate::navigation_allowed(&ext, false));

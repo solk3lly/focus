@@ -115,9 +115,12 @@ async function connect(info) {
     return result.settingsAvailable ? result.userSettings : null
   }
   const offlinePrefs = { ...profile.values }
+  const offlineOwner = profile.owner
   await profile.load()
   const seedState =
-    !profile.hasFile && Object.keys(offlinePrefs).length
+    !profile.hasFile &&
+    (!offlineOwner || offlineOwner === info.user) &&
+    Object.keys(offlinePrefs).length
       ? overlay(info.state || {}, offlinePrefs)
       : info.state || {}
   const userSettings = await loadGoals()
@@ -187,6 +190,7 @@ async function boot() {
     history.replaceState(null, '', url.pathname + url.search + url.hash)
     await host.retry()
     if (host.info) {
+      await profile.load()
       const desired = resolveDefaultProductHref({
         defaultProduct: profile.values.defaultProduct || 'focus',
         lastProduct: await profileIO('recent'),

@@ -57,7 +57,7 @@ pub fn restore(root: &File, key: &str) -> Result<Value> {
     let original = read_text(&d.path().join("original"))?;
     let path = Path::new(&original);
     let meta = fs::symlink_metadata(&source)?;
-    if !valid(&original) || !(meta.is_dir() || meta.is_file() && markdown(&original)) {
+    if !valid(&original) || !(meta.is_dir() || meta.is_file()) {
         return Err(invalid());
     }
     let target = Dir::open(root, path.parent().unwrap())?;
@@ -80,7 +80,7 @@ pub fn draft_paths(workspace: &Path) -> Result<Value> {
             continue;
         };
         if let Some(path) = value["path"].as_str() {
-            if valid(path) && markdown(path) && hash(path.as_bytes()) == key {
+            if valid(path) && is_editable_text(path) && hash(path.as_bytes()) == key {
                 paths.push(path.to_owned());
             }
         }

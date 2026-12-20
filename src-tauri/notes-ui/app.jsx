@@ -244,7 +244,9 @@ function App({ desktop }) {
         if (j !== s.job || !j.accept(page)) return
         for (const entry of page.entries) s.files.set(entry.path, entry)
         refresh()
-        const paths=page.entries.filter(e=>!e.dir).map(e=>e.path)
+        const paths = page.entries
+          .filter((e) => !e.dir && (!e.kind || e.kind === 'markdown'))
+          .map((e) => e.path)
         if(paths.length){
           j.phase='index'
           await indexEntries(s,j,paths,refresh)

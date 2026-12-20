@@ -23,6 +23,7 @@ test('splitSearch and matchesNote handle Unicode NFC, multi-term tokens, C++/C#,
   assert.equal(matchesNote(entry, doc, 'C#'), false)
   assert.equal(matchesNote(entry, doc, 'tidak-ada'), false)
   assert.equal(matchesNote(entry, doc, 'pointer dasar'), true)
+  assert.equal(matchesNote({ path: 'Notes/Body.md' }, { text: 'quantum entanglement' }, 'entanglement'), true)
 })
 
 test('fuzzyScore ranks stem matches higher than deep parent folder substrings', () => {
