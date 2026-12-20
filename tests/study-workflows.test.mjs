@@ -256,3 +256,35 @@ test("installShortcuts reacts to client state changes and syncs settings toggle"
     resetClientState(null);
   }
 });
+
+test("nested preferences and removals survive offline batching and retry",async()=>{
+  const {patchUiPreferences,flushClientState}=await import("../src/public/core/client-state.mjs");
+  resetClientState({ui_preferences:{theme:{contrast:125}}});
+  const sent=[];
+  const opts={sessionId:"demo",fetchFn:async(_,o)=>{
+    sent.push(JSON.parse(o.body).p_patch);
+    return sent.length===1?new Response(null,{status:503}):Response.json(sent.at(-1));
+  }};
+  const a=patchUiPreferences({"theme.density":"compact"},{...opts,unset:["theme.contrast"]});
+  const b=patchUiPreferences({"timer.direction":"countup"},opts);
+  assert.deepEqual(await Promise.all([a,b]),[false,false]);
+  assert.deepEqual(getClientState().ui_preferences,{theme:{density:"compact"},timer:{direction:"countup"}});
+  assert.equal(await flushClientState(),true);
+  assert.deepEqual(sent[1],sent[0]);
+  assert.deepEqual(sent[1].ui_preferences_unset,["theme.contrast"]);
+  resetClientState();
+});
+test("editing after a parent reset also removes stale siblings on the server",async()=>{
+  const {patchUiPreferences}=await import("../src/public/core/client-state.mjs");
+  resetClientState({ui_preferences:{shortcutBindings:{toggleBreak:"z",toggleTimer:"p"}}});
+  let sent;
+  const opts={sessionId:"test",fetchFn:async(_,o)=>{
+    sent=JSON.parse(o.body).p_patch;
+    return Response.json(sent);
+  }};
+  const a=patchUiPreferences({},{...opts,unset:["shortcutBindings"]});
+  await patchUiPreferences({"shortcutBindings.toggleTimer":"k"},{...opts,immediate:true});
+  await a;
+  assert.deepEqual(sent.ui_preferences_unset,["shortcutBindings.toggleBreak"]);
+  resetClientState();
+});

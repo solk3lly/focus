@@ -5,15 +5,44 @@ const shortcutsKey = "focus:shortcuts";
 const editorSelector = "input, select, textarea";
 const dialogSelector = 'dialog[open], [role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"]';
 const focusableSelector = 'button, input, select, textarea, a[href], area[href], summary, [contenteditable], [tabindex]';
-const bindings = new Map([
-  ["s", "toggleTimer"],
-  ["b", "toggleBreak"],
-  ["1", "viewTimer"],
-  ["2", "viewCalendar"],
-  ["3", "viewStats"],
-  ["4", "viewProgress"],
-  ["?", "toggleDialog"],
-]);
+export const DEFAULT_SHORTCUT_BINDINGS = Object.freeze({
+  toggleTimer: "s",
+  toggleBreak: "b",
+  viewTimer: "1",
+  viewCalendar: "2",
+  viewStats: "3",
+  viewProgress: "4",
+  toggleDialog: "?",
+});
+const bindings = new Map(Object.entries(DEFAULT_SHORTCUT_BINDINGS).map(([action, key]) => [key, action]));
+
+export function detectShortcutConflicts(customBindings = {}) {
+  const merged = {...DEFAULT_SHORTCUT_BINDINGS, ...(customBindings && typeof customBindings === "object" ? customBindings : {})};
+  const byKey = new Map();
+  for (const [action, rawKey] of Object.entries(merged)) {
+    if (!Object.hasOwn(DEFAULT_SHORTCUT_BINDINGS, action)) continue;
+    const key = String(rawKey ?? "").trim().toLowerCase();
+    if (!key) continue;
+    if (!byKey.has(key)) byKey.set(key, []);
+    byKey.get(key).push(action);
+  }
+  const conflicts = [];
+  for (const [key, actions] of byKey) {
+    if (actions.length > 1) conflicts.push({key, actions});
+  }
+  return conflicts;
+}
+
+function effectiveBindingMap(customBindings, safeMode) {
+  if (safeMode || !customBindings || typeof customBindings !== "object") return bindings;
+  const merged = {...DEFAULT_SHORTCUT_BINDINGS};
+  for (const [action, rawKey] of Object.entries(customBindings)) {
+    if (!Object.hasOwn(DEFAULT_SHORTCUT_BINDINGS, action)) continue;
+    const key = String(rawKey ?? "").trim().toLowerCase();
+    if (key.length === 1) merged[action] = key;
+  }
+  return new Map(Object.entries(merged).map(([action, key]) => [key, action]));
+}
 
 function isEditing(event) {
   const path = event.composedPath?.() ?? [event.target];
@@ -26,7 +55,11 @@ function skipKey(event) {
 
 export function resolveShortcut(event, {
   enabled = true, dialogOpen = false, shortcutsDialogOpen = false,
+  customBindings = null, safeMode = false,
 } = {}) {
+  if (!event.defaultPrevented && !event.isComposing && !event.repeat && (event.ctrlKey || event.metaKey) && !event.altKey && event.key?.toLowerCase() === "k") {
+    return {action: "openPalette"};
+  }
   if (skipKey(event)) return null;
   if (event.key === "Escape") {
     if (event.repeat) return null;
@@ -34,7 +67,8 @@ export function resolveShortcut(event, {
   }
   if (!enabled || isEditing(event)) return null;
 
-  const action = bindings.get(event.key?.toLowerCase());
+  const map = effectiveBindingMap(customBindings, safeMode);
+  const action = map.get(event.key?.toLowerCase());
   if (!action || event.repeat) return null;
   if ((dialogOpen || shortcutsDialogOpen) && !(shortcutsDialogOpen && action === "toggleDialog")) return null;
   return {action};
@@ -114,6 +148,8 @@ export function installShortcuts({
   actions = {},
   canOpenDialog = () => true,
   onEnabledChange = () => {},
+  getCustomBindings = () => null,
+  isSafeMode = () => false,
 } = {}) {
   let enabled = readEnabled(storage);
   const controlKeys = new Map();
@@ -164,13 +200,10 @@ export function installShortcuts({
   }
 
   function onKeydown(event) {
-    if (skipKey(event)) return;
     const key = event.key;
-    if (key !== "Tab" && key !== "Escape" && !bindings.has(key?.toLowerCase())) return;
     const activeDialog = dialogInUse(document);
-    const activeElement = document.activeElement;
-    if (key === "Tab" && activeDialog) {
-      wrapDialogFocus(event, activeDialog, activeElement);
+    if (key === "Tab" && !skipKey(event) && activeDialog) {
+      wrapDialogFocus(event, activeDialog, document.activeElement);
       return;
     }
 
@@ -178,6 +211,8 @@ export function installShortcuts({
       enabled,
       dialogOpen: Boolean(activeDialog),
       shortcutsDialogOpen: Boolean(dialog) && activeDialog === dialog,
+      customBindings: getCustomBindings(),
+      safeMode: isSafeMode(),
     });
     if (!binding) return;
     const handler = {

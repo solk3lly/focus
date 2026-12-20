@@ -100,7 +100,12 @@ function rowsToSnapshot(tables) {
   const settingsRow = (tables.user_settings ?? [])[0];
   const savedTimeZone = isValidTimeZone(settingsRow?.time_zone) ? settingsRow.time_zone.trim() : DEFAULT_TIMEZONE;
   snapshot.settings = settingsRow
-    ? {dailyGoalMinutes: settingsRow.daily_goal_minutes, streakMinMinutes: settingsRow.streak_min_minutes, timeZone: savedTimeZone}
+    ? {
+        dailyGoalMinutes: settingsRow.daily_goal_minutes,
+        streakMinMinutes: settingsRow.streak_min_minutes,
+        timeZone: savedTimeZone,
+        dayStartHour: Number.isInteger(settingsRow.day_start_hour) ? settingsRow.day_start_hour : 5,
+      }
     : defaultSettings();
   const activeRow = (tables.active_timer ?? [])[0];
   let remoteDraft = null;
@@ -125,7 +130,7 @@ const TABLE_SPECS = [
   ["practice_attempts", "id,date,title,source,verification,duration_seconds,duration_approximate,provenance,results", "id.asc"],
   ["practice_volumes", "id,source,start_date,end_date,categories", "id.asc"],
   ["study_days", "date,duration_seconds,subjects", "date.asc"],
-  ["user_settings", "daily_goal_minutes,streak_min_minutes,time_zone", "user_id.asc"],
+  ["user_settings", "daily_goal_minutes,streak_min_minutes,time_zone,day_start_hour", "user_id.asc"],
 ];
 
 function replaceOrPush(list, record) {
@@ -563,6 +568,7 @@ export function createPostgresClient({
           nextSession.context = {
             ...(command.taskId && {taskId:validText(command.taskId,120)}),
             ...(command.intention && {intention:validText(command.intention,160)}),
+            ...(command.note && {note:validText(command.note,1000)}),
             ...(command.preset && {preset:command.preset,customWork:command.customWork,customRest:command.customRest}),
             interruptions: Math.max(0, Math.trunc(command.interruptions || 0)),
           };
@@ -722,14 +728,17 @@ export function createPostgresClient({
           if (!isValidTimeZone(command.timeZone)) throw httpError("Select a valid IANA time zone.");
           timeZone = command.timeZone.trim();
         }
+        const hasDayStart = command.dayStartHour !== undefined || Object.hasOwn(data.settings ?? {}, "dayStartHour");
+        const rawHour = command.dayStartHour ?? data.settings?.dayStartHour ?? 5;
+        const dayStartHour = Math.max(0, Math.min(12, Math.trunc(Number(rawHour) || 0)));
         await rest("user_settings", {
           method: "POST", prefer: "resolution=merge-duplicates",
           body: {
             user_id: userId, daily_goal_minutes: dailyGoalMinutes, streak_min_minutes: streakMinMinutes,
-            time_zone: timeZone, updated_at: new Date(currentNow).toISOString(),
+            time_zone: timeZone, day_start_hour: dayStartHour, updated_at: new Date(currentNow).toISOString(),
           },
         });
-        data.settings = {dailyGoalMinutes, streakMinMinutes, timeZone};
+        data.settings = {dailyGoalMinutes, streakMinMinutes, timeZone, ...(hasDayStart ? {dayStartHour} : {})};
         break;
       }
       case "syllabus-save": {

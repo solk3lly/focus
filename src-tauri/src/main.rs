@@ -140,6 +140,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             open_resource,
             timer::sync_timer,
             window_controls::timer_view,
+            window_controls::set_compact_options,
             window_controls::launch_at_login,
             quit_after_save,
             show_workspace,
@@ -166,6 +167,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             app.manage(Mutex::new(Backend::new(db)));
             // Finish migrations and register the session service before loading any page.
             tauri::WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
+                .initialization_script(if std::env::args().any(|a| a == "--safe-mode") {
+                    "window.focusSafeMode = true;"
+                } else {
+                    ""
+                })
                 .on_navigation(|url| url.scheme() == "tauri" && url.host_str() == Some("localhost"))
                 .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
                 .on_document_title_changed(|window, title| {

@@ -1,6 +1,7 @@
+import {renderSettingsSections} from "./settings-view.mjs";
 import {ODD_HOME} from "../core/project-routes.mjs";
 import {
-  COMMON_TIMEZONES, clockText, dateLabel, duration, studyDuration, formatTimeOffset, getActiveTimeZone, shiftDay, timeZoneLabel,
+  COMMON_TIMEZONES, clockText, dateLabel, duration, studyDuration, formatTimeOffset, getActiveDayStartHour, getActiveTimeZone, shiftDay, timeZoneLabel,
 } from "../../shared/data.mjs";
 import {
   dayStart, displaySubject, durationsBySubject, findSubject, formatDday, formatResultSummary, indexStudyData,
@@ -135,7 +136,7 @@ export function sessionFeedback({lastSession, pending = [], pendingErrors = {}, 
 
 function todayPanel(data, state, todayData, index) {
   const subjects = durationsBySubject(data, [todayData], index).filter(([, seconds]) => seconds > 0);
-  const {goalSeconds, percent: pct} = dailyGoalProgress(data, todayData.durationSeconds);
+  const {goalSeconds, percent: pct} = dailyGoalProgress(data, todayData.durationSeconds, state.settings ?? state.preferences, state.today);
   const studySeconds = Math.floor(todayData.durationSeconds);
   const streak = streakCount(data, state.today, index);
   return `<section class="panel today-panel" aria-labelledby="today-heading">
@@ -201,26 +202,42 @@ export function renderTimer(data, state, pulseMarkup = "", index = null) {
   const locked = Boolean(timer.active || timer.rest);
   const {workMin, restMin} = customPresetMinutes(timer);
   const customHint = `Custom: ${workMin} min focus, ${restMin > 0 ? `${restMin} min break` : "no break"}`;
+  const timerOpts = state.settings ?? {};
+  const warmupMinutes = Math.max(1, Math.min(30, Number(timerOpts.sparkWarmupMinutes) || 5));
   const presetsUi = [
     ["stopwatch", "Flow", "Flow: count up with no limit"],
-    ["spark5", "Warm-up", "Warm-up: 5 minutes into Flow"],
+    ["spark5", "Warm-up", `Warm-up: ${warmupMinutes} minutes into Flow`],
     ["focus25", "Sprint", "Sprint: 25 min focus, 5 min break"],
     ["focus50", "Deep", "Deep: 50 min focus, 10 min break"],
     ["custom", "Custom", customHint],
+    ...(Array.isArray(timerOpts.timerPresets) ? timerOpts.timerPresets
+      .filter(p => p && typeof p.id === "string" && typeof p.name === "string" && p.name.trim())
+      .map(p => [p.id, html(p.name), html(`${p.name}: ${p.workMinutes} min focus, ${p.restMinutes > 0 ? `${p.restMinutes} min break` : "no break"}`)]) : []),
   ];
   const options = presetsUi.map(([id, label, hint]) => button(
     label, "timer-preset",
-    `data-preset="${id}" aria-pressed="${checked(id === timer.preset)}" aria-label="${hint}" data-tooltip="${hint}"${locked ? " disabled" : ""}`,
+    `data-preset="${html(id)}" aria-pressed="${checked(id === timer.preset)}" aria-label="${hint}" data-tooltip="${hint}"${locked ? " disabled" : ""}`,
     "timer-option",
   )).join("");
   const currentSubjectId = timer.active?.subjectId ?? state.subjectId;
   const currentSubject = findSubject(data, currentSubjectId, idx);
-  const reading = timerReading(timer, state.now ?? Date.now());
+  const reading = timerReading(timer, state.now ?? Date.now(), timerOpts);
   const faceState = timer.rest ? "break" : timer.active ? (timer.active.started === null ? "paused" : "running") : "idle";
   const hasProgress = reading.progress != null && Boolean(timer.active || timer.rest);
   const orbitProgress = hasProgress ? Number(reading.progress.toFixed(4)) : 0;
-  const phase = `<div class="timer-face"><span class="timer-orbit" data-timer-orbit data-has-progress="${hasProgress ? "true" : "false"}" data-progress="${orbitProgress}" style="--orbit-progress:${orbitProgress}" aria-hidden="true"></span>
-    <strong data-timer-clock>${clockText(reading.seconds)}</strong>
+  const candidateStyle = state.timerStyle ?? timerOpts.timerStyle;
+  const timerStyle = ["digits", "ring", "minimal", "split"].includes(candidateStyle) ? candidateStyle : "digits";
+  const formattedClock = clockText(reading.seconds);
+  const ringCircumference = 2 * Math.PI * 52;
+  const ringOffset = Number((ringCircumference * (1 - orbitProgress)).toFixed(2));
+  const ringSvg = timerStyle === "ring"
+    ? `<svg class="timer-ring" data-timer-ring viewBox="0 0 120 120" aria-hidden="true"><circle class="timer-ring-track" cx="60" cy="60" r="52" fill="none"/><circle class="timer-ring-arc" cx="60" cy="60" r="52" fill="none" stroke-dasharray="${ringCircumference.toFixed(2)}" stroke-dashoffset="${ringOffset}"/></svg>`
+    : "";
+  const clockMarkup = timerStyle === "split"
+    ? `<strong data-timer-clock class="timer-split">${formattedClock.split(":").map(part => `<span class="timer-split-card">${part}</span>`).join('<span class="timer-split-sep" aria-hidden="true">:</span>')}</strong>`
+    : `<strong data-timer-clock>${formattedClock}</strong>`;
+  const phase = `<div class="timer-face">${ringSvg}<span class="timer-orbit" data-timer-orbit data-has-progress="${hasProgress ? "true" : "false"}" data-progress="${orbitProgress}" style="--orbit-progress:${orbitProgress}" aria-hidden="true"></span>
+    ${clockMarkup}
     ${locked ? `<span class="timer-phase"><span data-timer-status>${timerStatus(timer, reading)}</span></span>` : ""}
     </div>`;
   const subjectSelect = !timer.rest && (available || locked) ? `<label class="timer-subject">${currentSubject ? subjectDot(currentSubject.color) : ""}<span class="sr-only">Subject</span>
@@ -265,7 +282,7 @@ export function renderTimer(data, state, pulseMarkup = "", index = null) {
           ${subjectSelect}
           ${timer.active?.intention || state.intention ? `<p class="timer-intention">${html(timer.active?.intention || state.intention)}</p>` : ""}
           ${timer.active?.interruptions ? `<p class="timer-intention">${plural(Number(timer.active.interruptions), "pause", "pauses")}</p>` : ""}
-          <div class="timer-display" data-timer-state="${faceState}">${phase}</div>
+          <div class="timer-display" data-timer-state="${faceState}" data-timer-style="${timerStyle}">${phase}</div>
           <details class="mode-picker"${locked || needsSubject ? " hidden" : ""}>
             <summary><span data-timer-status>${timerStatus(timer, reading)}</span> ${icon("chevron-right")}</summary>
             <div class="timer-options" role="group" aria-label="Timer mode">${options}</div>
@@ -643,9 +660,12 @@ export function sessionDefaults(session, date) {
 
 export function studyDayRangeLabel(date) {
   const zone = getActiveTimeZone();
+  const startHour = getActiveDayStartHour();
+  const openLabel = `${String(startHour).padStart(2, "0")}:00`;
+  const closeLabel = `${String((startHour + 23) % 24).padStart(2, "0")}:59`;
   const opening = timeZoneLabel(zone, dayStart(date));
   const closing = timeZoneLabel(zone, dayStart(shiftDay(date, 1)) - 1);
-  return opening === closing ? `05:00 to 04:59 ${opening}` : `05:00 ${opening} to 04:59 ${closing}`;
+  return opening === closing ? `${openLabel} to ${closeLabel} ${opening}` : `${openLabel} ${opening} to ${closeLabel} ${closing}`;
 }
 
 function sessionSubjectOptions(data, session, defaultId) {
@@ -862,6 +882,7 @@ export function themeForm(preferences, context = {}) {
       ${warnNote}
     </fieldset>
     ${desktopSections}
+    ${context.resolved?renderSettingsSections({...context,quickControls:true}):""}
     <fieldset class="settings-section">
       <legend>Data &amp; backup</legend>
       <div class="calendar-controls">${button("Backup to database", "backup-db")}${button("Restore backup", "restore-backup")}</div>

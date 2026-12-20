@@ -1,5 +1,5 @@
 import {
-  DEFAULT_TIMEZONE, STUDY_DAY_START_HOUR, cachedStudyDayStart, dateRange, daysInMonthOf,
+  DEFAULT_TIMEZONE, STUDY_DAY_START_HOUR, getActiveDayStartHour, cachedStudyDayStart, dateRange, daysInMonthOf,
   formatUtcDay, getActiveTimeZone, localDateTimeToUtc, shiftDay, shiftMonth, timeZoneOffsetMs,
 } from "./data.mjs";
 
@@ -43,20 +43,30 @@ export const findSubject = (data, id, index = null) =>
 export const displaySubject = (data, id, fallback, index = null) =>
   findSubject(data, id, index)?.name ?? fallback ?? "No subject";
 
+const WEEKDAY_KEYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+
+export function goalForDay(settings = {}, prefs = {}, date = "") {
+  const base = Number(settings?.dailyGoalMinutes) || 240;
+  if (!date || !prefs?.dailyGoalsByWeekday || typeof prefs.dailyGoalsByWeekday !== "object") return base;
+  const day = new Date(date + "T00:00:00Z").getUTCDay();
+  const custom = Number(prefs.dailyGoalsByWeekday[WEEKDAY_KEYS[day]]);
+  return Number.isFinite(custom) && custom >= 15 && custom <= 1440 ? custom : base;
+}
+
 export function studyDay(time = Date.now(), tz = getActiveTimeZone()) {
   const ms = time instanceof Date ? time.getTime() : Number(time);
   const offset = timeZoneOffsetMs(ms, tz);
   const localMs = ms + offset;
   const utcDay = Math.floor(localMs / DAY_MS);
   const msInDay = localMs - utcDay * DAY_MS;
-  return formatUtcDay(msInDay < STUDY_DAY_OFFSET_MS ? utcDay - 1 : utcDay);
+  return formatUtcDay(msInDay < getActiveDayStartHour() * 3600000 ? utcDay - 1 : utcDay);
 }
 
 export const dayStart = (date, tz = getActiveTimeZone()) => cachedStudyDayStart(date, tz);
 
 export function studyTimestamp(date, time, tz = getActiveTimeZone()) {
   const [h, m] = String(time).split(":").map(Number);
-  const targetDate = h < STUDY_DAY_START_HOUR ? shiftDay(date, 1) : date;
+  const targetDate = h < getActiveDayStartHour() ? shiftDay(date, 1) : date;
   return localDateTimeToUtc(targetDate, h, m, tz);
 }
 
@@ -246,8 +256,9 @@ function masteryIndex(data) {
 // Only pass a previous index for copy-on-write snapshots. Mutable stores rebuild from scratch.
 export function indexStudyData(data, previous = null) {
   const zone = getActiveTimeZone();
+  const dayStartHour = getActiveDayStartHour();
   const same = key => previous?.source && previous.source[key] === data[key];
-  const reuseTime = previous?.source?.viewMeta === data.viewMeta && previous?.zone === zone && same("sessions") && same("studyDays");
+  const reuseTime = previous?.source?.viewMeta === data.viewMeta && previous?.zone === zone && previous?.dayStartHour === dayStartHour && same("sessions") && same("studyDays");
   const meta = data.viewMeta;
   const time = reuseTime ? previous.time : sessionIndex(data);
   if (!reuseTime && meta?.durations) {
@@ -256,11 +267,11 @@ export function indexStudyData(data, previous = null) {
   }
   const tasks = same("tasks") && previous.source.viewMeta === meta ? previous.tasks : taskIndex(data);
   if (meta?.taskDates) tasks.taskDates = new Set(meta.taskDates);
-  const breaksByDay = previous?.zone === zone && same("breaks") ? previous.breaksByDay : breakIndex(data);
+  const breaksByDay = previous?.zone === zone && previous?.dayStartHour === dayStartHour && same("breaks") ? previous.breaksByDay : breakIndex(data);
   const dayOffSet = same("dayOffs") ? previous.dayOffSet : new Set(data.dayOffs ?? []);
   const reuseDays = reuseTime && previous.breaksByDay === breaksByDay && previous.dayOffSet === dayOffSet;
   return {
-    source: data, zone, time, tasks, ...time, ...tasks, breaksByDay, dayOffSet,
+    source: data, zone, dayStartHour, time, tasks, ...time, ...tasks, breaksByDay, dayOffSet,
     history: same("practice") ? previous.history : undefined,
     practiceDates: meta?.practiceDates ?? (same("practice") ? previous.practiceDates : undefined),
     studyPrefix: reuseTime ? previous.studyPrefix : undefined,
@@ -354,23 +365,28 @@ export function primaryDday(ddays, today) {
   return annotated.sort((a, b) => b.diff - a.diff)[0];
 }
 
-export function streakCount(data, today, index = null) {
-  if (data.viewMeta?.day === today && Number.isInteger(data.viewMeta.streak)) return data.viewMeta.streak;
+export function streakCount(data, today, index = null, options = null) {
+  if (!options && data.viewMeta?.day === today && Number.isInteger(data.viewMeta.streak)) return data.viewMeta.streak;
   const idx = index ?? indexStudyData(data);
   const minSeconds = (data.settings?.streakMinMinutes ?? 60) * 60;
   const durations = idx.durationByDay;
-  if (idx.streaks?.today === today && idx.streaks.min === minSeconds) return idx.streaks.count;
+  const restDays = Array.isArray(options?.restDays) ? new Set(options.restDays) : null;
+  const freezeDates = options?.freezeDates instanceof Set ? options.freezeDates : null;
+  const isExempt = day => idx.dayOffSet.has(day)
+    || Boolean(freezeDates?.has(day))
+    || Boolean(restDays?.has(new Date(day + "T00:00:00Z").getUTCDay()));
+  if (!options && idx.streaks?.today === today && idx.streaks.min === minSeconds) return idx.streaks.count;
   let cursor = today;
   const todayStudy = durations ? (durations.get(today) ?? 0) : studyFor(data, today, idx).durationSeconds;
-  if (todayStudy < minSeconds && !idx.dayOffSet.has(today)) cursor = shiftDay(today, -1);
+  if (todayStudy < minSeconds && !isExempt(today)) cursor = shiftDay(today, -1);
   let count = 0;
   while (true) {
     const seconds = durations ? (durations.get(cursor) ?? 0) : studyFor(data, cursor, idx).durationSeconds;
     if (seconds >= minSeconds) count++;
-    else if (!idx.dayOffSet.has(cursor)) break;
+    else if (!isExempt(cursor)) break;
     cursor = shiftDay(cursor, -1);
   }
-  if (idx.streaks) Object.assign(idx.streaks, {today, min: minSeconds, count});
+  if (!options && idx.streaks) Object.assign(idx.streaks, {today, min: minSeconds, count});
   return count;
 }
 

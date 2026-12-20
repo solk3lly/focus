@@ -6,6 +6,9 @@
   const VALID_ACCENT = new Set(["spruce", "cobalt", "ochre"]);
 
   const root = document.documentElement;
+  if (globalThis.focusSafeMode || root.dataset.safeMode === "1" || /[?&]safe=1(?:&|$)/.test(globalThis.location?.search)) {
+    Object.assign(root.dataset,{safeMode:"1",appearance:"auto",accent:"spruce"});
+  }
   const appearance = VALID_APPEARANCE.has(root.dataset.appearance) ? root.dataset.appearance : "auto";
   const accent = VALID_ACCENT.has(root.dataset.accent) ? root.dataset.accent : "spruce";
 

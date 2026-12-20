@@ -9,6 +9,22 @@ struct Geometry {
 #[derive(Default)]
 pub struct View(Mutex<Option<Geometry>>);
 
+pub fn clamp_compact_size(width: f64, height: f64) -> (f64, f64) {
+    (width.clamp(300.0, 900.0), height.clamp(200.0, 700.0))
+}
+
+pub fn clamp_compact_opacity(opacity: f64) -> f64 {
+    if !opacity.is_finite() { 1.0 } else { opacity.clamp(0.4, 1.0) }
+}
+
+#[tauri::command]
+pub fn set_compact_options(window: WebviewWindow, width: Option<f64>, height: Option<f64>, opacity: Option<f64>) -> Result<(f64, f64, f64), String> {
+    let (w, h) = clamp_compact_size(width.unwrap_or(390.0), height.unwrap_or(305.0));
+    let op = clamp_compact_opacity(opacity.unwrap_or(1.0));
+    window.set_size(LogicalSize::new(w, h)).map_err(|_| "Could not resize mini window".to_string())?;
+    Ok((w, h, op))
+}
+
 #[tauri::command]
 pub fn timer_view(window: WebviewWindow, view: State<View>, mode: String) -> Result<(), String> {
     let mut saved = view.0.lock().unwrap();
@@ -125,4 +141,13 @@ fn login_preference_only_manages_its_own_entry() {
     assert!(set(Some(true)).is_err());
     assert_eq!(fs::read_to_string(file).unwrap(), "User entry");
     fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn compact_options_clamp_safely() {
+    assert_eq!(clamp_compact_size(120.0, 90.0), (300.0, 200.0));
+    assert_eq!(clamp_compact_size(1200.0, 900.0), (900.0, 700.0));
+    assert_eq!(clamp_compact_opacity(0.1), 0.4);
+    assert_eq!(clamp_compact_opacity(2.0), 1.0);
+    assert_eq!(clamp_compact_opacity(f64::NAN), 1.0);
 }

@@ -46,6 +46,18 @@ const MODERN_EPOCH_MS = Date.UTC(1990, 0, 1);
 const MAX_CACHE_ENTRIES = 4096;
 
 let activeTimeZone = DEFAULT_TIMEZONE;
+let activeDayStartHour = STUDY_DAY_START_HOUR;
+
+export function getActiveDayStartHour() {
+  return activeDayStartHour;
+}
+
+export function setActiveDayStartHour(hour) {
+  const n = Number(hour);
+  activeDayStartHour = Number.isFinite(n) ? Math.max(0, Math.min(12, Math.trunc(n))) : STUDY_DAY_START_HOUR;
+  dayStartCaches.clear();
+  return activeDayStartHour;
+}
 const partsFormatters = new Map();
 const tzValidity = new Map();
 const dayOffsetCaches = new Map();
@@ -218,7 +230,7 @@ export function cachedStudyDayStart(date, tz = activeTimeZone) {
   let ms = zoneCache.get(date);
   if (ms === undefined) {
     trimCache(zoneCache);
-    ms = localDateTimeToUtc(date, STUDY_DAY_START_HOUR, 0, safeTz);
+    ms = localDateTimeToUtc(date, activeDayStartHour, 0, safeTz);
     zoneCache.set(date, ms);
   }
   return ms;
@@ -310,7 +322,7 @@ export function dateRange(first, length) {
   return out;
 }
 
-export function monthGrid(date) {
+export function monthGrid(date, weekStart = 1) {
   if (typeof date !== "string" || !/^\d{4}-\d{2}/.test(date)) return [];
   const monthPrefix = date.slice(0, 7);
   const y = Number(date.slice(0, 4));
@@ -318,7 +330,8 @@ export function monthGrid(date) {
   if (!Number.isInteger(y) || !Number.isInteger(m) || m < 1 || m > 12) return [];
   const daysInMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
   const firstMs = Date.UTC(y, m - 1, 1);
-  const lead = (new Date(firstMs).getUTCDay() + 6) % 7;
+  const startOffset = [0, 1, 6].includes(Number(weekStart)) ? Number(weekStart) : 1;
+  const lead = (new Date(firstMs).getUTCDay() - startOffset + 7) % 7;
   const totalCells = Math.ceil((lead + daysInMonth) / 7) * 7;
   const startDay = Math.floor(firstMs / DAY_MS) - lead;
   const out = new Array(totalCells);
@@ -335,13 +348,21 @@ export function shiftMonth(date, delta) {
   return formatUtcDay(Math.floor(Date.UTC(y, m - 1 + delta, 1) / DAY_MS));
 }
 
-export function duration(seconds) {
+export function duration(seconds, format = "compact") {
   if (seconds == null || !Number.isFinite(seconds)) return "—";
   const clamped = Math.max(0, seconds);
+  if (format === "decimal") return `${Number((clamped / 3600).toFixed(1))}h`;
+  if (format === "minutes") return `${Math.round(clamped / 60)} min`;
   const hours = Math.floor(clamped / 3600);
   const minutes = Math.floor((clamped % 3600) / 60);
   if (hours) return minutes ? `${hours}h ${minutes}m` : `${hours}h`;
   return minutes ? `${minutes}m` : `${Math.floor(clamped)}s`;
+}
+
+export function clockLabel(timestamp, format = "24h", tz = activeTimeZone) {
+  const safeTz = resolveZone(tz);
+  const hour12 = format === "12h";
+  return new Intl.DateTimeFormat("en-US", {timeZone: safeTz, hour: "2-digit", minute: "2-digit", hour12}).format(new Date(timestamp));
 }
 
 export function studyDuration(seconds) {

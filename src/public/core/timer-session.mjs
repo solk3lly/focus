@@ -337,19 +337,38 @@ export function claimCompletion({scope, kind, id, storage, localClaims, currentC
   return {claimed: true, stored: null, nextClaims: appendClaim(currentClaims, key)};
 }
 
-export function nextRecovery(timer, totalMs) {
-  const fixedRest = presetDurations(timer).rest;
-  if (fixedRest > 0) return {nextRest: fixedRest, recoveryReason: ""};
+export function validateSessionNoteRequired(mode = "optional", text = "") {
+  if (mode !== "required") return {ok: true};
+  return typeof text === "string" && text.trim().length > 0
+    ? {ok: true}
+    : {ok: false, reason: "Add a short session note before finishing."};
+}
+
+export function nextRecovery(timer, totalMs, options = {}) {
+  const every = Math.max(2, Math.min(12, Number(options.longBreakEvery) || 4));
+  const longMs = Math.max(5, Math.min(60, Number(options.longBreakMinutes) || 20)) * 60000;
+  const priorCycles = Number.isInteger(timer.cycleCount) && timer.cycleCount >= 0 ? timer.cycleCount : 0;
+  const completedCycles = totalMs >= 60000 ? priorCycles + 1 : priorCycles;
+  if (options.longBreakEnabled && totalMs >= 60000 && completedCycles >= every) {
+    return {
+      nextRest: longMs,
+      nextCycleCount: 0,
+      recoveryReason: `${Math.round(longMs / 60000)} min long break after ${every} focus cycles.`,
+    };
+  }
+  const fixedRest = presetDurations(timer, options).rest;
+  if (fixedRest > 0) return {nextRest: fixedRest, nextCycleCount: completedCycles, recoveryReason: ""};
   const autoMs = proportionalBreakMs(totalMs);
-  if (!autoMs) return {nextRest: 0, recoveryReason: ""};
+  if (!autoMs) return {nextRest: 0, nextCycleCount: completedCycles, recoveryReason: ""};
   const mins = Math.round(autoMs / 60000);
   return {
     nextRest: autoMs,
+    nextCycleCount: completedCycles,
     recoveryReason: `${mins} min recovery break suggested after ${duration(Math.round(totalMs / 1000))} of focus.`,
   };
 }
 
-export function transitionStartOrToggle(currentTimer, {subjectId, now, randomId}) {
+export function transitionStartOrToggle(currentTimer, {subjectId, now, randomId, strictMode = "off", maxPauses = 2, ...timerOptions}) {
   if (currentTimer.rest) return null;
   const timer = structuredClone(currentTimer);
   if (!timer.active) {
@@ -364,8 +383,15 @@ export function transitionStartOrToggle(currentTimer, {subjectId, now, randomId}
     timer.active.started = Math.max(now, timer.active.segments.at(-1)?.[1] ?? now);
     return {timer, lastTickAt: timer.active.started, idleGap: null, startedNew: false};
   }
-  pause(timer, now);
-  timer.active.interruptions = (timer.active.interruptions || 0) + 1;
+  const usedPauses = timer.active.interruptions || 0;
+  if (strictMode === "locked") {
+    throw new Error("Strict mode is active: pausing is disabled. You can still finish and save.");
+  }
+  if (strictMode === "limited" && usedPauses >= Math.max(0, Math.min(10, Number(maxPauses) || 0))) {
+    throw new Error("Strict mode pause limit reached. Finish and save when ready.");
+  }
+  pause(timer, now, timerOptions);
+  timer.active.interruptions = usedPauses + 1;
   return {timer, lastTickAt: null, idleGap: null, startedNew: false};
 }
 
@@ -439,29 +465,33 @@ export function transitionResolveIdleGap(currentTimer, idleGap, mode) {
   return {timer, discardedId: null, capped: false, message: "Session trimmed to before the idle gap."};
 }
 
-export function transitionFinishStudy(currentTimer, pending, {now, autoFinished}) {
+export function transitionFinishStudy(currentTimer, pending, {now, autoFinished, minSessionSeconds = 1, ...timerOptions}) {
   if (!currentTimer.active) return null;
-  const expectedDeadline = autoFinished ? deadline(currentTimer) : Infinity;
+  const expectedDeadline = autoFinished ? deadline(currentTimer, timerOptions) : Infinity;
   const timer = structuredClone(currentTimer);
-  pause(timer, now);
-  const {id, subjectId, topicId, taskId, intention, interruptions} = timer.active;
+  pause(timer, now, timerOptions);
+  const {id, subjectId, topicId, taskId, intention, interruptions, note} = timer.active;
   const preTrimMs = elapsed(timer.active);
   const {segments, capped: trimmed} = trimSegmentsToCap(timer.active.segments, MAX_STUDY_SESSION_MS);
   const isOpenPreset = timer.preset === "stopwatch" || timer.preset === "spark5";
   const capped = trimmed || (Boolean(autoFinished) && isOpenPreset && preTrimMs >= MAX_STUDY_SESSION_MS);
   timer.active.segments = segments;
   const totalMs = elapsed(timer.active);
-  Object.assign(timer, nextRecovery(timer, totalMs), {active: null});
-  const shouldSave = totalMs >= 1000 && segments.length > 0;
+  const recovery = nextRecovery(timer, totalMs, timerOptions);
+  Object.assign(timer, {nextRest: recovery.nextRest, recoveryReason: recovery.recoveryReason, cycleCount: recovery.nextCycleCount}, {active: null});
+  const minMs = Math.max(1, Math.min(1800, Number(minSessionSeconds) || 1)) * 1000;
+  const shouldSave = totalMs >= minMs && segments.length > 0;
+  const discardedShort = !shouldSave && totalMs >= 1000 && totalMs < minMs;
   const command = shouldSave ? {action: "session-save", id, subjectId, ...(topicId ? {topicId} : {}),
-    ...(taskId ? {taskId} : {}), ...(intention ? {intention} : {}), ...(interruptions ? {interruptions} : {}),
+    ...(taskId ? {taskId} : {}), ...(intention ? {intention} : {}), ...(note ? {note} : {}),
+    ...(interruptions ? {interruptions} : {}),
     preset:timer.preset, customWork:timer.customWork, customRest:timer.customRest,
     segments, kind: "timer"} : null;
   const nextPending = command ? [...pending, command] : pending;
-  return {timer, pending: nextPending, command, shouldSave, capped, id, expectedDeadline};
+  return {timer, pending: nextPending, command, shouldSave, discardedShort, capped, id, expectedDeadline};
 }
 
-export function transitionEndRest(currentTimer, pending, {now, autoFinished}) {
+export function transitionEndRest(currentTimer, pending, {now, autoFinished, autoStartNextFocus = false}) {
   const rest = currentTimer.rest;
   if (!rest) return null;
   const expectedDeadline = rest.until ?? rest.started + MAX_BREAK_MS;
@@ -469,7 +499,7 @@ export function transitionEndRest(currentTimer, pending, {now, autoFinished}) {
   const record = closeRest(timer, now);
   const command = record ? {action: "break-save", ...record} : null;
   const nextPending = command ? [...pending, command] : pending;
-  return {timer, pending: nextPending, command, id: rest.id, expectedDeadline, autoFinished};
+  return {timer, pending: nextPending, command, id: rest.id, expectedDeadline, autoFinished, shouldAutoStartFocus: Boolean(autoStartNextFocus)};
 }
 
 export function transitionSparkIgnition(timer, reading, sparkIgnitedId) {

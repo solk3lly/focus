@@ -82,6 +82,10 @@ fn read(tx: &mut Transaction, t: &str, q: &Params, req: &Request) -> Outcome {
             "select to_jsonb(r) from public.reading_positions r where material_id=$1",
             &[&equal(q, "material_id")?],
         )?,
+        "reading_highlights" => tx.query(
+            "select to_jsonb(h) from public.reading_highlights h order by h.created_at,h.id",
+            &[],
+        )?,
         "user_client_state" => tx.query(
             "select to_jsonb(s)-'user_id' from public.user_client_state s",
             &[],
@@ -145,13 +149,14 @@ fn insert(tx: &mut Transaction, t: &str, req: &Request) -> Outcome {
         "syllabus_nodes" => {
             "id subject_id subject_name parent_id title stage odd_topic_id legacy_stage"
         }
-        "user_settings" => "daily_goal_minutes streak_min_minutes time_zone updated_at",
+        "user_settings" => "daily_goal_minutes streak_min_minutes time_zone day_start_hour updated_at",
         "active_timer" => "draft updated_at",
         "study_sessions" => {
             "id subject_id topic_id subject_name kind date start_time duration_seconds segments context"
         }
         "breaks" => "id kind segments",
         "focus_arcs" => "id name start_date end_date active",
+        "reading_highlights" => "id material_id page_id anchor_start anchor_end quote color style",
         _ => return Err(invalid()),
     };
     let conflict = if t == "day_offs" {
@@ -202,6 +207,7 @@ pub fn query(tx: &mut Transaction, user: &str, t: &str, q: &Params, req: &Reques
                     | "day_offs"
                     | "syllabus_nodes"
                     | "focus_arcs"
+                    | "reading_highlights"
             ) =>
         {
             let (filter, value) = if t == "syllabus_nodes" && q.contains_key("or") {
@@ -232,6 +238,7 @@ pub fn query(tx: &mut Transaction, user: &str, t: &str, q: &Params, req: &Reques
                 "syllabus_nodes" => "stage subject_name",
                 "practice_attempts" => "results",
                 "focus_arcs" => "active",
+                "reading_highlights" => "color style",
                 _ => return Err(invalid()),
             };
             let set = fields

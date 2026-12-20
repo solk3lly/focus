@@ -1,19 +1,26 @@
 import {
-  dateLabel, dateRange, daysInMonthOf, duration, studyDuration, formatTimeOffset, formatTimeWithSecondsOffset,
+  clockLabel, dateLabel, dateRange, daysInMonthOf, duration, studyDuration, formatTimeOffset, formatTimeWithSecondsOffset,
   getActiveTimeZone, monthGrid, shiftDay, shiftMonth, studyDayClockOffset, timeZoneLabel,
 } from "../../shared/data.mjs";
 import {
   bestStreakCount, datesInPeriod, dayStart, displaySubject, durationsBySubject, findSubject,
-  formatDday, heatmapLevel, heatmapThresholds, indexStudyData, streakCount,
+  formatDday, goalForDay, heatmapLevel, heatmapThresholds, indexStudyData, streakCount,
   studyFor, subjectColors, timelineBlocks,
 } from "../../shared/model.mjs";
 import {
   arcDateSpan, dailyGoalProgress, practiceCount, formatSpanLabel, rangeSummary, weekOverWeek,
 } from "../core/insights.mjs";
 import {cards} from "../core/preferences.mjs";
+import {tFocus} from "../core/focus-locales.mjs";
+import {materializeRecurringTasks, renderWeekCalendar, resolveSubjectVisual} from "./week-calendar.mjs";
 import {arcSelect, button, checked, empty, heading, html, icon, number, option, percent, plural, studyDayRangeLabel, subjectDot, taskIcons, taskLabels} from "./views.mjs";
 
 const weekdayLabels = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const sundayWeekdayLabels = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const weekdayHeaders = weekStart => {
+  const start = [0, 1, 6].includes(Number(weekStart)) ? Number(weekStart) : 1;
+  return Array.from({length: 7}, (_, i) => sundayWeekdayLabels[(start + i) % 7]);
+};
 const sessionKinds = {manual: "Manual", timer: "Timer", legacy: "Imported"};
 const studyDayMinutes = 24 * 60;
 const targetMinutes = 48;
@@ -41,6 +48,8 @@ function heatmapDuration(seconds) {
 }
 
 function monthHeatmap(data, state, index) {
+  const prefs = state.settings ?? state.preferences ?? {};
+  const weekStart = [0, 1, 6].includes(Number(prefs.weekStart)) ? Number(prefs.weekStart) : 1;
   const calendarDay = state.calendarDay ?? state.today;
   const goalMinutes = data.settings?.dailyGoalMinutes ?? 240;
   const thresholds = heatmapThresholds(goalMinutes);
@@ -48,25 +57,26 @@ function monthHeatmap(data, state, index) {
   const taskDates = index?.taskDates ?? new Set((data.tasks ?? []).map(row => row.date));
   const durations = index?.durationByDay;
   let monthTotal = 0;
-  const buttons = monthGrid(calendarDay).map(({day, inMonth}) => {
+  const buttons = monthGrid(calendarDay, weekStart).map(({day, inMonth}) => {
     const durationSeconds = durations ? (durations.get(day) ?? 0) : studyFor(data, day, index).durationSeconds;
     const dayOff = index ? index.dayOffSet.has(day) : (data.dayOffs ?? []).includes(day);
     if (inMonth) monthTotal += durationSeconds;
     const today = day === state.today;
     const hasTasks = taskDates.has(day);
+    const dayGoal = goalForDay(data.settings, prefs, day);
     const study = heatmapDuration(durationSeconds);
     const minutes = Math.floor(durationSeconds / 60);
     const shortTime = minutes ? `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, "0")}` : "&lt;1m";
     const label = [dateLabel(day, dayLabel), `${study} studied`, dayOff && "Day off", hasTasks && "Study plan tasks"].filter(Boolean).join(", ");
     return `<button type="button" class="calendar-date${inMonth ? "" : " is-outside"}" data-action="calendar-day" data-day="${day}"
-      data-heat="${heatmapLevel(durationSeconds, goalMinutes, thresholds)}" aria-pressed="${checked(calendarDay === day)}"${today ? ' aria-current="date"' : ""}
+      data-heat="${heatmapLevel(durationSeconds, dayGoal, dayGoal === goalMinutes ? thresholds : null)}" aria-pressed="${checked(calendarDay === day)}"${today ? ' aria-current="date"' : ""}
       aria-label="${html(label)}" title="${html(label)}">
       <span class="calendar-date-head"><strong>${Number(day.slice(8))}</strong>${hasTasks ? '<span class="calendar-task-dot" aria-hidden="true"></span>' : ""}</span>
       ${dayOff ? '<span class="calendar-day-off">Off</span>' : ""}
       ${durationSeconds ? `<small aria-hidden="true">${shortTime}</small>` : ""}
     </button>`;
   }).join("");
-  const headers = weekdayLabels.map(day => `<span>${day}</span>`).join("");
+  const headers = weekdayHeaders(weekStart).map(day => `<span>${day}</span>`).join("");
   const [low, goal, high] = [t1, t2, t3].map(heatmapDuration);
   const legend = ["0", `under ${low}`, `${low} to ${goal}`, `${goal} to ${high}`, `${high} or more`].map((label, level) =>
     `<span><i data-heat="${level}" aria-hidden="true"></i>${label}</span>`).join("");
@@ -84,8 +94,11 @@ function monthHeatmap(data, state, index) {
   </section>`;
 }
 
-function blockTime(block, session) {
+function blockTime(block, session, timeFormat = "24h") {
   if (session.kind === "legacy") return session.startTime ?? "";
+  if (timeFormat === "12h" && block.startMs != null && block.endMs != null) {
+    return `${clockLabel(block.startMs, "12h")} to ${clockLabel(block.endMs, "12h")}`;
+  }
   const start = block.startMs != null ? formatTimeWithSecondsOffset(block.startMs) : clockOffset(block.startMin);
   const end = block.endMs != null ? formatTimeWithSecondsOffset(block.endMs) : clockOffset(block.endMin);
   return start.slice(0, 5) === end.slice(0, 5) ? `${start} to ${end}` : `${start.slice(0, 5)} to ${end.slice(0, 5)}`;
@@ -121,18 +134,23 @@ function eventPositions(blocks, totalMinutes = studyDayMinutes) {
   }));
 }
 
-function sessionEvent(data, session, block, style, index = null) {
+function sessionEvent(data, session, block, style, index = null, prefs = {}) {
+  const subject = findSubject(data, session.subjectId, index);
   const {subjectName, color} = block ?? {
     subjectName: displaySubject(data, session.subjectId, session.subjectName, index),
-    color: findSubject(data, session.subjectId, index)?.color,
+    color: subject?.color,
   };
+  const visual = resolveSubjectVisual(subject, prefs.subjectVisuals);
   const safeColor = subjectColors.includes(color) ? color : "ungu";
-  const when = block ? blockTime(block, session) : "";
-  const length = duration(block?.durationSeconds ?? session.durationSeconds ?? 0);
+  const when = block ? blockTime(block, session, prefs.timeFormat) : "";
+  const length = duration(block?.durationSeconds ?? session.durationSeconds ?? 0, prefs.durationFormat);
   const kind = sessionKinds[session.kind] ?? "Session";
   const label = [subjectName, when, length, kind].filter(Boolean).join(", ");
-  return `<li class="calendar-event" data-color="${safeColor}"${style ? ` style="${style}"` : ""}>
-    ${button(`<strong class="calendar-event-subject">${html(subjectName)}</strong>
+  const accentStyle = visual.colorHex ? `--task-accent:${visual.colorHex}` : "";
+  const combinedStyle = [style, accentStyle].filter(Boolean).join(";");
+  const iconMarkup = visual.icon ? icon(visual.icon) : "";
+  return `<li class="calendar-event" data-color="${safeColor}"${combinedStyle ? ` style="${combinedStyle}"` : ""}>
+    ${button(`<strong class="calendar-event-subject">${iconMarkup}${html(subjectName)}</strong>
       <span class="calendar-event-when">${when ? html(when) : kind}</span>
       <span class="calendar-event-duration tabular">${length}</span>`,
       "session-detail", `data-id="${html(session.id)}"${block ? ` data-segment="${block.startMin}"` : ""} aria-haspopup="dialog" aria-label="${html(label)}" title="${html(label)}"`, "calendar-event-button")}
@@ -182,8 +200,9 @@ function timelinePanel(data, day, state, index = null) {
   const blocks = timelineBlocks(data, day, index);
   const byId = new Map(day.sessions.map(session => [session.id, session]));
   const withTime = new Set(blocks.map(block => block.id));
-  const timed = eventPositions(blocks, dayMinutes).map(({block, style}) => sessionEvent(data, byId.get(block.id), block, style, index)).join("");
-  const untimed = day.sessions.filter(session => !withTime.has(session.id)).map(session => sessionEvent(data, session, null, "", index)).join("");
+  const prefs = state.settings ?? state.preferences ?? {};
+  const timed = eventPositions(blocks, dayMinutes).map(({block, style}) => sessionEvent(data, byId.get(block.id), block, style, index, prefs)).join("");
+  const untimed = day.sessions.filter(session => !withTime.has(session.id)).map(session => sessionEvent(data, session, null, "", index, prefs)).join("");
   const marks = timelineAxisTicks(origin, end)
     .map(({offset, label, midnight}) => `<span class="calendar-axis-tick${midnight ? " calendar-midnight" : ""}" style="--tick-start:${proportion(offset, dayMinutes)}">${label}</span>`)
     .join("");
@@ -248,8 +267,12 @@ export function sessionDetailMarkup(data, date, id, index = null) {
   </div>`;
 }
 
-function tasksPanel(data, day, today, index = null) {
-  const items = index?.tasksByDay ? (index.tasksByDay.get(day.date) ?? []) : (data.tasks ?? []).filter(row => row.date === day.date);
+function tasksPanel(data, day, today, index = null, prefs = {}) {
+  const baseItems = index?.tasksByDay ? (index.tasksByDay.get(day.date) ?? []) : (data.tasks ?? []).filter(row => row.date === day.date);
+  const recurring = Array.isArray(prefs.recurringTasks) && prefs.recurringTasks.length
+    ? materializeRecurringTasks(baseItems, prefs.recurringTasks, day.date)
+    : [];
+  const items = recurring.length ? [...baseItems, ...recurring] : baseItems;
   const done = items.filter(row => row.status === "done").length;
   const list = items.map(task => {
     const subjectLabel = task.subjectId ? displaySubject(data, task.subjectId, task.subjectName, index) : "General";
@@ -301,13 +324,23 @@ export function renderCalendar(data, state, index = null) {
   </div>`;
   const selected = `<time datetime="${day.date}">${dateLabel(day.date, dayLabel)}</time>`;
   const daySessionAction = button(`${icon("plus")} Add session`, "session-create", 'aria-haspopup="dialog"', "button button-primary button-sm");
+  const prefs = state.settings ?? state.preferences ?? {};
+  const isWeekView = (state.calendarView ?? prefs.defaultCalendarView) === "week";
+  const mainPanel = isWeekView
+    ? renderWeekCalendar(data, day.date, {
+      weekStart: prefs.weekStart,
+      calendarStartHour: prefs.calendarStartHour,
+      calendarHideWeekends: prefs.calendarHideWeekends,
+      subjectVisuals: prefs.subjectVisuals,
+    })
+    : timelinePanel(data, day, state, idx);
   return `<div class="calendar-page">
     ${heading("Calendar", selected, controls)}
     <div class="calendar-layout">
       ${monthHeatmap(data, state, idx)}
-      ${timelinePanel(data, day, state, idx)}
+      ${mainPanel}
       <div class="calendar-planner">
-        ${tasksPanel(data, day, state.today, idx)}
+        ${tasksPanel(data, day, state.today, idx, prefs)}
         ${categoriesPanel(data, [day], daySessionAction, idx)}
         ${ddaysPanel(data, state.today)}
       </div>
@@ -321,27 +354,31 @@ function periodControl(period, disabled) {
 }
 
 function summaryStats(data, span, insights, state, index) {
-  const order = state.preferences?.order?.length ? state.preferences.order : Object.keys(cards);
+  const prefs = state.settings ?? state.preferences ?? {};
+  const baseOrder = state.preferences?.order?.length ? state.preferences.order : Object.keys(cards);
+  const order = filterVisibleCards(baseOrder, prefs.hiddenCards);
+  const fmt = prefs.durationFormat ?? "compact";
   const values = {
-    duration: duration(insights.totalStudy ?? 0),
+    duration: duration(insights.totalStudy ?? 0, fmt),
     sessions: number(insights.sessionCount),
     days: number(insights.activeDays),
     streak: plural(streakCount(data, state.today, index), "day", "days"),
-    avgDay: duration(insights.avgWithoutDayOff ?? 0),
+    avgDay: duration(insights.avgWithoutDayOff ?? 0, fmt),
     progress: number(practiceCount(data, span, index)),
   };
+  const maskAttr = prefs.privacyMode ? ' data-private="mask"' : "";
   return `<section class="metrics" aria-label="Period statistics">${order.map(id =>
-    `<div class="metric"><span>${html(cards[id])}</span><strong class="tabular">${values[id]}</strong></div>`).join("")}</section>`;
+    `<div class="metric"><span>${html(cards[id])}</span><strong class="tabular"${maskAttr}>${values[id]}</strong></div>`).join("")}</section>`;
 }
 
-function paceEchoBadge(wow) {
+function paceEchoBadge(wow, windowDays = 7) {
   const hasActivity = Boolean(wow) && (wow.currentTotal > 0 || wow.priorTotal > 0);
   if (!hasActivity) return "";
-  if (wow.deltaSeconds === 0) return `<span class="echo-badge tabular">Same pace as the previous 7 days</span>`;
+  if (wow.deltaSeconds === 0) return `<span class="echo-badge tabular">Same pace as the previous ${windowDays} days</span>`;
   const sign = wow.deltaSeconds > 0 ? "+" : "-";
   const pctText = wow.deltaPercent != null ? `, ${wow.deltaPercent > 0 ? "+" : ""}${wow.deltaPercent}%` : "";
   const tone = wow.deltaSeconds > 0 ? "is-up" : "is-down";
-  return `<span class="echo-badge ${tone} tabular">Pace echo ${sign}${duration(Math.abs(wow.deltaSeconds))}${pctText} versus the previous 7 days</span>`;
+  return `<span class="echo-badge ${tone} tabular">Pace echo ${sign}${duration(Math.abs(wow.deltaSeconds))}${pctText} versus the previous ${windowDays} days</span>`;
 }
 
 function chartCeiling(highest) {
@@ -360,7 +397,7 @@ function chartPlot(bars, dayCount, hasActivity, ceiling, {compact = false} = {})
   </div>`;
 }
 
-function echoChart(wow, enabled, offset = 0) {
+function echoChart(wow, enabled, offset = 0, windowDays = 7) {
   const ceiling = chartCeiling(Math.max(0, ...wow.pairs.flatMap(row => enabled ? [row.currentSeconds, row.priorSeconds] : [row.currentSeconds])));
   const bars = wow.pairs.map(row => {
     const label = dateLabel(row.date, {weekday: "short"});
@@ -379,11 +416,11 @@ function echoChart(wow, enabled, offset = 0) {
     `aria-pressed="${checked(enabled)}"`,
     "button button-light button-sm",
   );
-  const priorLegend = offset < 0 ? "Prior 7 days" : "Previous 7 days";
-  const currentLegend = offset < 0 ? "Selected 7 days" : "Last 7 days";
+  const priorLegend = offset < 0 ? `Prior ${windowDays} days` : `Previous ${windowDays} days`;
+  const currentLegend = offset < 0 ? `Selected ${windowDays} days` : `Last ${windowDays} days`;
   return `<section class="panel chart-panel"><div class="panel-heading"><div><h2>Study time by day</h2>
     <p>${dateLabel(wow.pairs[0]?.date)} to ${dateLabel(wow.pairs.at(-1)?.date)}</p></div>
-    <div class="calendar-controls">${enabled ? paceEchoBadge(wow) : ""}${toggle}</div></div>
+    <div class="calendar-controls">${enabled ? paceEchoBadge(wow, windowDays) : ""}${toggle}</div></div>
     ${chartPlot(bars, wow.pairs.length, wow.currentTotal > 0 || (enabled && wow.priorTotal > 0), ceiling)}
     ${enabled ? `<div class="echo-legend"><span><i class="swatch-echo"></i>${priorLegend}</span><span><i class="swatch-now"></i>${currentLegend}</span></div>` : ""}
   </section>`;
@@ -534,11 +571,19 @@ function studyAdvice(data,state,span,idx) {
     </section>`;
 }
 
+export function filterVisibleCards(order, hiddenCards = []) {
+  const hidden = new Set(Array.isArray(hiddenCards) ? hiddenCards : []);
+  const visible = (Array.isArray(order) ? order : []).filter(key => !hidden.has(key));
+  return visible.length ? visible : [(Array.isArray(order) && order[0]) || "duration"];
+}
+
 export function renderSummary(data, state, index = null) {
   const idx = index ?? indexStudyData(data);
+  const prefs = state.settings ?? state.preferences ?? {};
   const period = state.period ?? "minggu";
   const offset = Math.min(0, Math.trunc(Number(state.statsOffset) || 0));
   const paceEcho = state.preferences?.paceEcho ?? true;
+  const windowDays = [7, 14, 30].includes(Number(prefs.paceEchoDays)) ? Number(prefs.paceEchoDays) : 7;
   const arc = (data.seasons ?? []).find(row => row.id === state.arcId) ?? null;
   const span = arc
     ? arcDateSpan(arc, state.today)
@@ -555,21 +600,26 @@ export function renderSummary(data, state, index = null) {
   const subtitle = arc ? `${html(arc.name)} · ${rangeText}` : rangeText;
   const showEcho = !arc && period === "minggu";
   const chartMarkup = showEcho
-    ? echoChart(weekOverWeek(data, state.today, offset, idx), paceEcho, offset)
+    ? echoChart(weekOverWeek(data, state.today, offset, idx, windowDays), paceEcho, offset, windowDays)
     : standardChart(span, recordedDays, idx);
   const periodNav = arc ? "" : `<div class="calendar-day-nav">
     ${button(icon("chevron-left"), "stats-prev", 'aria-label="Previous period" data-tooltip="Previous period"', "button button-light calendar-icon-button")}
     ${button(icon("chevron-right"), "stats-next", `aria-label="Next period" data-tooltip="Next period"${offset >= 0 ? " disabled" : ""}`, "button button-light calendar-icon-button")}
   </div>`;
   const timerLink = `<a class="button button-primary button-sm" href="#timer">Open Timer</a>`;
+  const statsHeading = prefs.focusLocale && prefs.focusLocale !== "follow"
+    ? tFocus("nav.stats", {}, {focusLocale: prefs.focusLocale, accountLocale: state.locale})
+    : "Stats";
+  const arcLabel = typeof prefs.arcLabel === "string" && prefs.arcLabel.trim() ? prefs.arcLabel.trim() : "Focus arc";
+  const arcManageLabel = `${arcLabel}s`;
   return `${heading(
-    "Stats",
+    html(statsHeading),
     subtitle,
     button("Focus capsule", "capsule-open", 'aria-haspopup="dialog"', "button button-primary"),
   )}
     <div class="stats-toolbar calendar-controls">
       <div class="calendar-controls">${periodControl(period, Boolean(arc))}${periodNav}${arcSelect(data, state.arcId ?? "all", "All arcs")}</div>
-      <div class="calendar-controls">${button("Focus arcs", "arcs-manage")}${button("Metrics", "theme")}</div>
+      <div class="calendar-controls">${button(html(arcManageLabel), "arcs-manage")}${button("Metrics", "theme")}</div>
     </div>
     ${summaryStats(data, span, insights, state, idx)}
     <div class="dashboard-grid">

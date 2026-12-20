@@ -1,14 +1,15 @@
 import {dateLabel, dateRange, duration, localHourOf, shiftDay, timeZoneOffsetMs} from "../../shared/data.mjs";
 import {
   datesInPeriod, dayDiff, dayStart, displaySubject, durationsBySubject,
-  formatResultSummary, indexStudyData, streakCount, studyFor, studyTimestamp,
+  formatResultSummary, goalForDay, indexStudyData, streakCount, studyFor, studyTimestamp,
 } from "../../shared/model.mjs";
 
 export const masteryWeights = {untouched: 0, learning: 1 / 3, practiced: 2 / 3, mastered: 1};
 export const masteryLabels = {untouched: "Untouched", learning: "Learning", practiced: "Practiced", mastered: "Mastered"};
 
-export function dailyGoalProgress(data, studySeconds) {
-  const goalSeconds = (data.settings?.dailyGoalMinutes ?? 240) * 60;
+export function dailyGoalProgress(data, studySeconds, prefs = null, date = "") {
+  const goalMinutes = prefs && date ? goalForDay(data.settings, prefs, date) : (data.settings?.dailyGoalMinutes ?? 240);
+  const goalSeconds = goalMinutes * 60;
   const percent = Math.min(100, Math.floor(studySeconds / goalSeconds * 100));
   return {goalSeconds, percent};
 }
@@ -278,16 +279,41 @@ export function arcSummaries(data, today, index = null) {
   });
 }
 
-export function weekOverWeek(data, today, offset = 0, index = null) {
+export function subjectGoalProgress(data, today, prefs = {}, index = null) {
   const idx = index ?? indexStudyData(data);
+  const dates = dateRange(shiftDay(today, -6), 7);
+  let weeklySeconds = 0;
+  const subjectSeconds = {};
+  for (const date of dates) {
+    const day = studyFor(data, date, idx);
+    weeklySeconds += day.durationSeconds ?? 0;
+    const map = day.totals instanceof Map ? day.totals.entries() : Object.entries(day.totals ?? day.bySubject ?? {});
+    for (const [sid, sec] of map) {
+      subjectSeconds[sid] = (subjectSeconds[sid] ?? 0) + (sec ?? 0);
+    }
+  }
+  const weeklyMinutes = Math.round(weeklySeconds / 60);
+  const weeklyGoal = Number(prefs.weeklyGoalMinutes) || 0;
+  const bySubject = {};
+  for (const [sid, target] of Object.entries(prefs.subjectGoals ?? {})) {
+    const minutes = Math.round((subjectSeconds[sid] ?? 0) / 60);
+    const goal = Number(target?.weekly) || Number(target?.daily) * 7 || 0;
+    bySubject[sid] = {minutes, goal, ratio: goal > 0 ? Math.min(1, minutes / goal) : null};
+  }
+  return {weeklyMinutes, weeklyGoal, weeklyRatio: weeklyGoal > 0 ? Math.min(1, weeklyMinutes / weeklyGoal) : null, bySubject};
+}
+
+export function weekOverWeek(data, today, offset = 0, index = null, windowDays = 7) {
+  const idx = index ?? indexStudyData(data);
+  const days = [7, 14, 30].includes(Number(windowDays)) ? Number(windowDays) : 7;
   const step = Math.min(0, Math.trunc(Number(offset) || 0));
-  const currentDates = dateRange(shiftDay(today, step * 7 - 6), 7);
-  const priorDates = dateRange(shiftDay(today, step * 7 - 13), 7);
+  const currentDates = dateRange(shiftDay(today, step * days - (days - 1)), days);
+  const priorDates = dateRange(shiftDay(today, step * days - (days * 2 - 1)), days);
   const durations = idx.durationByDay;
   let currentTotal = 0;
   let priorTotal = 0;
-  const pairs = new Array(7);
-  for (let i = 0; i < 7; i++) {
+  const pairs = new Array(days);
+  for (let i = 0; i < days; i++) {
     const date = currentDates[i];
     const currentSeconds = durations ? (durations.get(date) ?? 0) : studyFor(data, date, idx).durationSeconds;
     const priorSeconds = durations ? (durations.get(priorDates[i]) ?? 0) : studyFor(data, priorDates[i], idx).durationSeconds;

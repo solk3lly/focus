@@ -40,28 +40,50 @@ const palettes = {
   },
 };
 
-export function getAppearanceTokens(mode = 'light') {
+export function getAppearanceTokens(mode = 'light', options = {}) {
   const palette = mode === 'dark' ? palettes.dark : palettes.light;
+  const themeId = options && typeof options === 'object' && typeof options.themeId === 'string' && options.themeId.trim()
+    ? options.themeId.trim()
+    : null;
+  const selected = themeId ? getThemeTokens(themeId, mode) : null;
+  const active = selected
+    ? {
+        ...palette,
+        paper: selected.paper || palette.paper,
+        surfaceInput: selected.surfaceInput || palette.surfaceInput,
+        surfaceRaised: selected.surfaceRaised || palette.surfaceRaised,
+        surfaceRaisedStrong: selected.surfaceRaisedStrong || palette.surfaceRaisedStrong,
+        surfaceSelected: selected.surfaceSelected || palette.surfaceSelected,
+        headerSurface: selected.headerSurface || palette.headerSurface,
+        textMain: selected.textMain || palette.textMain,
+        textSubtle: selected.textSubtle || palette.textSubtle,
+        line: selected.line || palette.line,
+        controlBorder: selected.controlBorder || palette.controlBorder,
+        accentMain: selected.accentMain || palette.accentMain,
+        accentHover: selected.accentHover || palette.accentHover,
+        buttonStrongText: selected.buttonStrongText || palette.buttonStrongText,
+      }
+    : palette;
   return {
-    ...getThemeTokens('carbon-paper', mode),
-    ...palette,
-    paperStrong: palette.surfaceRaised,
-    ink900: palette.textMain,
-    textAccent: palette.accentMain,
-    buttonQuietText: palette.textMain,
-    surfaceHighlight: palette.surfaceInput,
-    surfacePositive: palette.surfaceRaised,
-    surfaceWarning: palette.surfaceRaised,
-    surfaceDanger: palette.surfaceRaised,
+    ...getThemeTokens(themeId || 'carbon-paper', mode),
+    ...active,
+    paperStrong: active.surfaceRaised,
+    ink900: active.textMain,
+    textAccent: active.accentMain,
+    buttonQuietText: active.textMain,
+    surfaceHighlight: active.surfaceInput,
+    surfacePositive: active.surfaceRaised,
+    surfaceWarning: active.surfaceRaised,
+    surfaceDanger: active.surfaceRaised,
     surfaceShadowInset: 'none',
-    lineFaint: palette.line,
-    focusRing: palette.accentMain,
-    headerSurfaceAlt: palette.headerSurface,
-    headerText: palette.textMain,
-    headerTextSubtle: palette.textSubtle,
-    headerTextAccent: palette.accentMain,
-    headerBorder: palette.line,
-    headerControlSurface: palette.surfaceSelected,
-    headerControlBorder: palette.line,
+    lineFaint: active.line,
+    focusRing: active.accentMain,
+    headerSurfaceAlt: active.headerSurface,
+    headerText: active.textMain,
+    headerTextSubtle: active.textSubtle,
+    headerTextAccent: active.accentMain,
+    headerBorder: active.line,
+    headerControlSurface: active.surfaceSelected,
+    headerControlBorder: active.line,
   };
 }

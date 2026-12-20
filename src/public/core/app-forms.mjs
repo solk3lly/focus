@@ -16,9 +16,26 @@ export const PAGES = Object.freeze({
   progress: "Progress",
 });
 
-export function resolveRoute(hash = "") {
+export function resolveRoute(hash = "", defaultView = "timer") {
   const clean = String(hash ?? "").replace(/^#/, "").trim().toLowerCase();
-  return Object.hasOwn(PAGES, clean) ? clean : "timer";
+  if (Object.hasOwn(PAGES, clean)) return clean;
+  return Object.hasOwn(PAGES, defaultView) ? defaultView : "timer";
+}
+
+export function resolveNavState(order = [], hiddenTabs = []) {
+  const all = Object.keys(PAGES);
+  const validOrder = [...new Set([...(Array.isArray(order) ? order : []).filter(k => Object.hasOwn(PAGES, k)), ...all])];
+  const hidden = new Set((Array.isArray(hiddenTabs) ? hiddenTabs : []).filter(k => Object.hasOwn(PAGES, k)));
+  let visible = validOrder.filter(k => !hidden.has(k));
+  if (!visible.length) visible = [validOrder[0]];
+  return {order: validOrder, visible, hidden: validOrder.filter(k => !visible.includes(k))};
+}
+
+export function resolveDefaultProductHref({defaultProduct = "odd-subject", explicitNext = "", lastProduct = ""} = {}) {
+  if (typeof explicitNext === "string" && explicitNext.trim()) return explicitNext.trim();
+  if (defaultProduct === "focus") return "/focus/";
+  if (defaultProduct === "last-used" && lastProduct === "focus") return "/focus/";
+  return "/";
 }
 
 export function formatTabTitle({view = "timer", timer, reading, subjectName = ""}) {

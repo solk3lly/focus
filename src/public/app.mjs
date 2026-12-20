@@ -1,10 +1,11 @@
-import {detectBrowserTimeZone, getActiveTimeZone, setActiveTimeZone} from "../shared/data.mjs";
+import {installCustomization} from "./core/customization.mjs";
+import {detectBrowserTimeZone, getActiveDayStartHour, getActiveTimeZone, setActiveDayStartHour, setActiveTimeZone} from "../shared/data.mjs";
 import {productLanguage} from "../shared/product-locale.mjs";
 import {datesInPeriod, emptyState, findSubject, indexStudyData, studyDay} from "../shared/model.mjs";
 import {presets, AFK_EXPIRE_MS, activeElapsedMs, initialTimer, timerReading} from "./core/timer.mjs";
 import {arcDateSpan, detectIdleGap} from "./core/insights.mjs";
 import {
-  installAppearance, readPreferences, readTimerSubject, saveTimerSubject, settings,
+  getEffectiveSettings, installAppearance, readPreferences, readTimerSubject, safeModeEnabled, saveTimerSubject, settings,
 } from "./core/preferences.mjs";
 import {installShortcuts} from "./core/shortcuts.mjs";
 import {createTimerFavicon} from "./core/timer-favicon.mjs";
@@ -13,13 +14,13 @@ import {
   heartbeatTime, isBlockedSyncStatus, isOpenRunning, nextCheckpointDelayMs, readDraftRecord, reconcileRemoteTimer,
   removePendingEntry, serializeRemoteDraft, transitionCheckIdleGap, transitionEndRest,
   transitionFinishStudy, transitionResolveIdleGap, transitionSparkIgnition,
-  transitionStartOrToggle, transitionStartSpark5, writeDraftRecord, writePreferencesChecked,
+  transitionStartOrToggle, transitionStartSpark5, validateSessionNoteRequired, writeDraftRecord, writePreferencesChecked,
 } from "./core/timer-session.mjs";
 import {createDataClient} from "./core/data-client.mjs";
 import {getClientState, patchClientState, flushClientState, clientStateDirty, studyRequest, onClientStateChange} from "./core/client-state.mjs";
 import {consumeFocusHandoff, consumeFocusHandoffAsync, loadOwnedOddTopics, readFocusSubjectMapping, rememberTopic} from "./core/odd-bridge.mjs";
 import {
-  PAGES, buildDeleteCommand, escapeAttr, formatTabTitle, resolveRoute, validDate,
+  PAGES, buildDeleteCommand, escapeAttr, formatTabTitle, resolveNavState, resolveRoute, validDate,
 } from "./core/app-forms.mjs";
 import {discardForm, html, renderProgress, renderAccountAuth, renderTimer, timerStatus} from "./views/views.mjs";
 import {renderCalendar, renderSummary} from "./views/planner-views.mjs";
@@ -60,13 +61,15 @@ const AUTH_SELF_RENDERING_FORMS = new Set([
 ]);
 const AUTH_ALLOWED_FORMS = new Set([...AUTH_SELF_RENDERING_FORMS, "theme"]);
 
-function createInitialState(savedPreferences, now, calendarDay) {
+function createInitialState(savedPreferences, effectiveSettings, now, calendarDay) {
   return {
     now, today: studyDay(now), calendarDay, calendarPickerOpen: false,
-    period: "minggu", statsOffset: 0, filter: "all", arcId: "all",
+    period: ["hari", "minggu", "bulan"].includes(effectiveSettings.defaultStatsPeriod) ? effectiveSettings.defaultStatsPeriod : "minggu",
+    statsOffset: 0, filter: "all", arcId: "all",
     masterySubjectId: null, masteryFilter: "all", collapsedChapters: new Set(),
     capsuleScope: "week", subjectId: null,
-    preferences: savedPreferences, themeDraft: null, snapshot: emptyState(), source: null, scope: null, token: "",
+    preferences: savedPreferences, settings: effectiveSettings, timerStyle: effectiveSettings.timerStyle ?? "digits",
+    themeDraft: null, snapshot: emptyState(), source: null, scope: null, token: "",
     authRequired: false, authMode: "signin", authEmail: "", authError: "", authNotice: "", userEmail: "",
     focusHandoff: null, focusSubjectConfirmed: false,
     locale: "en",
@@ -104,6 +107,7 @@ export function createFocusApp(deps = {}) {
 
   const ui = queryShellElements(doc);
   const savedPreferences = readPreferences({storage});
+  const initialEffective = getEffectiveSettings().values;
   const completedClaimsLocal = new Set();
 
   let latestChange = Promise.resolve();
@@ -139,7 +143,14 @@ export function createFocusApp(deps = {}) {
     return validDate(date) ? date : null;
   };
   const initialNow = nowFn();
-  const state = createInitialState(savedPreferences, initialNow, dateFromLocation() ?? studyDay(initialNow));
+  const state = createInitialState(savedPreferences, initialEffective, initialNow, dateFromLocation() ?? studyDay(initialNow));
+  const effectiveNow = () => getEffectiveSettings({userSettings: state.snapshot?.settings}).values;
+  const syncEffective = () => {
+    const eff = effectiveNow();
+    state.settings = eff;
+    state.timerStyle = eff.timerStyle ?? "digits";
+    return eff;
+  };
   state.locale = productLanguage({storage, browserLanguage: win?.navigator?.language});
   state.focusHandoff = storage
     ? consumeFocusHandoff({search: loc?.search ?? "", storage, now: nowFn})
@@ -194,6 +205,20 @@ export function createFocusApp(deps = {}) {
       indexedRef = null;
       indexedCache = null;
       indexedTz = resolved;
+      const prevToday = state.today;
+      const nextToday = studyDay(nowFn());
+      if (state.calendarDay === prevToday) state.calendarDay = nextToday;
+      state.today = nextToday;
+    }
+  }
+
+  function applyDayStartHour(nextHour) {
+    if (nextHour === undefined || nextHour === null) return;
+    const prevHour = getActiveDayStartHour();
+    const resolved = setActiveDayStartHour(nextHour);
+    if (resolved !== prevHour) {
+      indexedRef = null;
+      indexedCache = null;
       const prevToday = state.today;
       const nextToday = studyDay(nowFn());
       if (state.calendarDay === prevToday) state.calendarDay = nextToday;
@@ -274,7 +299,7 @@ export function createFocusApp(deps = {}) {
     tickHandle = setIntervalFn(tick, desired);
   }
 
-  const page = () => resolveRoute(loc?.hash ?? "");
+  const page = () => resolveRoute(loc?.hash ?? "", effectiveNow().defaultFocusView);
   const notify = (message, visible = false) => {
     if (ui.announcement) ui.announcement.textContent = message;
     if (ui.noticeEl && visible) ui.noticeEl.textContent = message;
@@ -352,7 +377,7 @@ export function createFocusApp(deps = {}) {
     );
   }
 
-  function updateTabTitle(reading = timerReading(state.timer, nowFn())) {
+  function updateTabTitle(reading = timerReading(state.timer, nowFn(), effectiveNow())) {
     const subject = findSubject(state.snapshot, state.timer.active?.subjectId ?? state.subjectId);
     const nextTitle = formatTabTitle({view: page(), timer: state.timer, reading, subjectName: subject?.name ?? ""});
     if (doc.title !== nextTitle) doc.title = nextTitle;
@@ -415,8 +440,13 @@ export function createFocusApp(deps = {}) {
     root: doc.documentElement,
     icon: doc.querySelector?.('link[rel="icon"]'),
     getStyle: win.getComputedStyle?.bind(win),
+    mode: initialEffective.faviconMode ?? "bar",
   });
 
+  const customization=installCustomization({root:doc.documentElement,onWarning:message=>{
+    const warning=ui.body?.querySelector?.("[data-color-warning]");
+    if(warning) warning.textContent=message;
+  }});
   const appearance = deps.appearance ?? installAppearance({
     root: doc.documentElement, meta: doc.querySelector?.("[data-theme-color]"), storage,
     matchMedia: win.matchMedia?.bind(win),
@@ -426,6 +456,7 @@ export function createFocusApp(deps = {}) {
       if (!meta?.preview) {
         state.preferences = settings({...state.preferences, appearance: value.appearance, accent: value.accent});
       }
+      customization.refresh();
       timerFavicon.refreshAppearance?.();
     },
   });
@@ -444,6 +475,8 @@ export function createFocusApp(deps = {}) {
     document: doc, storage, trigger: ui.shortcutsTrigger, dialog: ui.shortcutsDialog,
     checkbox: ui.shortcutsCheckbox, list: ui.shortcutsList,
     canOpenDialog: () => isWorkspaceReady(),
+    getCustomBindings: () => effectiveNow().shortcutBindings,
+    isSafeMode: safeModeEnabled,
     actions: {
       toggleTimer: () => { if (isWorkspaceReady()) startOrToggleSubject(); },
       toggleBreak: () => {
@@ -481,10 +514,15 @@ export function createFocusApp(deps = {}) {
       ? ui.content?.querySelector?.(".calendar-schedule") : null;
     const savedTimelineScroll = prevSchedule && typeof prevSchedule.scrollTop === "number" ? prevSchedule.scrollTop : null;
     state.now = nowFn();
+    const eff = syncEffective();
+    timerFavicon.setMode?.(eff.faviconMode ?? "bar");
     timerFavicon.setTimerRunning?.(Boolean(state.timer.rest || state.timer.active?.started != null));
     if (ui.topbarSection) ui.topbarSection.textContent = PAGES[current];
     updateTabTitle();
+    const navState = resolveNavState(eff.navOrder, eff.hiddenNavTabs);
+    const hiddenTabs = new Set(navState.hidden);
     for (const link of ui.navLinks) {
+      link.hidden = hiddenTabs.has(link.dataset.view);
       if (link.dataset.view === current) link.setAttribute("aria-current", "page");
       else link.removeAttribute("aria-current");
     }
@@ -571,6 +609,7 @@ export function createFocusApp(deps = {}) {
   function revertThemePreview() {
     if (!state.themeDraft) return false;
     state.themeDraft = null;
+    customization.clearPreview();
     if (appearance.clearPreview) appearance.clearPreview();
     else {
       appearance.setAppearance(state.preferences.appearance);
@@ -617,6 +656,10 @@ export function createFocusApp(deps = {}) {
       ? browserZone
       : snapshotTz;
     applyTimeZone(targetTz);
+    if (payload.snapshot?.settings?.dayStartHour !== undefined) {
+      applyDayStartHour(payload.snapshot.settings.dayStartHour);
+    }
+    syncEffective();
     if (payload.hasUserSettings === false && allowAutoDetectTz && payload.snapshot?.settings) {
       payload.snapshot.settings.timeZone = getActiveTimeZone();
     }
@@ -1003,7 +1046,14 @@ export function createFocusApp(deps = {}) {
       selectTimerSubject(targetSubjectId);
       if (Object.hasOwn(presets,context.preset)) Object.assign(state.timer,timerSettings(context));
     }
-    const next = transitionStartOrToggle(state.timer, {subjectId: targetSubjectId, now: nowFn(), randomId});
+    const eff = syncEffective();
+    const next = transitionStartOrToggle(state.timer, {
+      subjectId: targetSubjectId, now: nowFn(), randomId,
+      strictMode: eff.strictMode, maxPauses: eff.maxPauses,
+      overtimeMode: eff.overtimeMode, timerDirection: eff.timerDirection,
+      sparkWarmupMinutes: eff.sparkWarmupMinutes, timerPresets: eff.timerPresets,
+      longBreakEnabled: eff.longBreakEnabled, longBreakEvery: eff.longBreakEvery, longBreakMinutes: eff.longBreakMinutes,
+    });
     if (!next) return;
     if (next.startedNew) {
       if (context.taskId) next.timer.active.taskId = context.taskId;
@@ -1078,15 +1128,26 @@ export function createFocusApp(deps = {}) {
   function finishTimer(autoFinished = false) {
     if (!state.timer.active) return;
     const now = nowFn();
+    const eff = syncEffective();
     if (!autoFinished && (isOpenRunning(state.timer) || state.idleGap) && checkOpenEndedIdle(now)) return;
+    if (!autoFinished) {
+      const noteCheck = validateSessionNoteRequired(eff.sessionNoteMode, state.timer.active.note ?? "");
+      if (!noteCheck.ok) { notify(noteCheck.reason, true); return; }
+    }
     const claim = claimCompletion({scope: state.scope, kind: "study", id: state.timer.active.id, storage, localClaims: completedClaimsLocal, currentClaims: state.completedClaims});
     if (!claim.claimed) { if (claim.stored) { restoreDraft(); render(); } return; }
-    const result = transitionFinishStudy(state.timer, state.pending, {now, autoFinished});
+    const result = transitionFinishStudy(state.timer, state.pending, {
+      now, autoFinished,
+      minSessionSeconds: eff.minSessionSeconds,
+      overtimeMode: eff.overtimeMode, timerDirection: eff.timerDirection,
+      sparkWarmupMinutes: eff.sparkWarmupMinutes, timerPresets: eff.timerPresets,
+      longBreakEnabled: eff.longBreakEnabled, longBreakEvery: eff.longBreakEvery, longBreakMinutes: eff.longBreakMinutes,
+    });
     if (result.shouldSave) win.focusDesktop?.syncTimer(result.timer, null, state.timer.active.id);
     setDraft(result.timer, result.pending, {
       lastTickAt: null, idleGap: null, sparkIgnitedId: null, completedClaims: claim.nextClaims, syncRemote: true,
     });
-    if (!result.shouldSave) notify("Sessions under 1 second are not saved.");
+    if (!result.shouldSave) notify(result.discardedShort ? `Sessions under ${eff.minSessionSeconds} seconds are not saved.` : "Sessions under 1 second are not saved.");
     else if (result.capped) notify("Session saved at the 12-hour single-session limit.", true);
     if (result.shouldSave) void syncPending();
     render();
@@ -1126,7 +1187,8 @@ export function createFocusApp(deps = {}) {
     const now = nowFn();
     const claim = claimCompletion({scope: state.scope, kind: "rest", id: rest.id, storage, localClaims: completedClaimsLocal, currentClaims: state.completedClaims});
     if (!claim.claimed) { if (claim.stored) { restoreDraft(); render(); } return; }
-    const result = transitionEndRest(state.timer, state.pending, {now, autoFinished});
+    const eff = syncEffective();
+    const result = transitionEndRest(state.timer, state.pending, {now, autoFinished, autoStartNextFocus: eff.autoStartNextFocus});
     if (autoFinished) win.focusDesktop?.syncTimer(result.timer,null,rest.id,"break");
     setDraft(result.timer, result.pending, {lastTickAt: null, idleGap: null, completedClaims: claim.nextClaims, syncRemote: true});
     if (result.command) void syncPending();
@@ -1180,7 +1242,7 @@ export function createFocusApp(deps = {}) {
       return;
     }
     if (checkOpenEndedIdle(now)) return;
-    const reading = timerReading(state.timer, now);
+    const reading = timerReading(state.timer, now, syncEffective());
     try {
       if (reading.done && state.timer.rest) endRest(true);
       else if (reading.done) finishTimer(true);
@@ -1229,7 +1291,7 @@ export function createFocusApp(deps = {}) {
     verifyOwner: () => dataClient.verifyOwner?.(),
     signIn, signUp, setAuthMode, signOut,
     change, syncPending, setDraft, savePref, notify, showDialog, revertThemePreview,
-    appearance, shortcuts, selectTimerSubject, startOrToggleSubject, startSpark5,
+    preview:customization.preview,clearPreview:customization.clearPreview,appearance, shortcuts, selectTimerSubject, startOrToggleSubject, startSpark5,
     finishTimer, discardTimer, discardTimerDraft, startRest, endRest, resolveIdleGap,
   });
 
@@ -1290,6 +1352,13 @@ export function createFocusApp(deps = {}) {
     catch (error) { notify(error.message, true); }
   };
 
+  const revealInvalid=event=>{
+    if(!event.target?.dataset?.settingKey) return;
+    const search=event.target.form.querySelector('[data-control="settings-search"]');
+    search.value="";
+    handlers.controlHandlers["settings-search"](search);
+  };
+  doc.addEventListener?.("invalid",revealInvalid,true);
   const onSubmit = async event => {
     const form = event.target;
     if (!form?.dataset?.form || !Object.hasOwn(handlers.formActions, form.dataset.form)) return;
@@ -1382,13 +1451,14 @@ export function createFocusApp(deps = {}) {
         state.pending=structuredClone(next.timer_pending);
         render();
       }
+      customization.refresh();
       const synced = readPreferences({storage: null});
       const displayChanged = synced.paceEcho !== state.preferences.paceEcho
         || synced.customWork !== state.preferences.customWork
         || synced.customRest !== state.preferences.customRest
         || synced.order.join(",") !== state.preferences.order.join(",");
-      if (next.appearance !== state.preferences.appearance || next.accent !== state.preferences.accent) {
-        appearance.commit?.({appearance: next.appearance, accent: next.accent});
+      if (synced.appearance !== state.preferences.appearance || synced.accent !== state.preferences.accent) {
+        appearance.commit?.({appearance: synced.appearance, accent: synced.accent});
       }
       state.preferences = synced;
       if (next.locale && doc.documentElement) {
@@ -1399,13 +1469,15 @@ export function createFocusApp(deps = {}) {
         }
       }
       if (displayChanged) render();
-      if (next.last_subject_id && !state.timer.active && next.last_subject_id !== state.subjectId) {
+    if (next.last_subject_id && !state.timer.active && next.last_subject_id !== state.subjectId) {
         state.subjectId = next.last_subject_id;
       }
+    syncEffective();
     })
     : () => {};
 
   const docEvents = [["keydown",exitTimerView],["fullscreenchange",exitTimerView],
+    ["input",event=>{if(["settings-search","setting-edit"].includes(event.target?.dataset?.control)) onChange(event);}],
     ["click", onClick], ["submit", onSubmit], ["change", onChange],
     ["visibilitychange", onVisibilityChange],
   ];
@@ -1440,6 +1512,8 @@ export function createFocusApp(deps = {}) {
     onlineRetryTimer = null;
     shortcuts?.dispose?.();
     disposeTooltips?.();
+    doc.removeEventListener?.("invalid",revealInvalid,true);
+    customization.dispose();
     appearance?.dispose?.();
     disposeStateSync();
     timerFavicon?.dispose?.();

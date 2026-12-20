@@ -1,3 +1,4 @@
+import {getEffectiveSettings} from '../core/preferences.mjs';
 import { studyDuration } from "../../shared/data.mjs";
 import { gradeReview, scheduleReview, todayLocal } from './reviews.mjs';
 import { openRecovery } from '../core/recovery.mjs';
@@ -701,8 +702,7 @@ function render(previous = captureCatalogPage(app.querySelector('#catalog-main')
   document.title = (detail ? catalogTitle(detail) : text(tab)) + ' — Odd Subject';
   const clientState = getClientState();
   renderedState = clientState;
-  const appearance = clientState.appearance || 'auto';
-  const accent = clientState.accent || 'spruce';
+  const {appearance,accent} = getEffectiveSettings({clientState}).values;
   const mode = appearance === 'auto' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : appearance;
   document.documentElement.dataset.appearance = appearance;
   document.documentElement.dataset.accent = accent;

@@ -1,10 +1,11 @@
-node_modules/
+node_modules
 .env
 .env.*
 __pycache__/
 .focus/
 dist/
-src/catalog/library/
+src/catalog/library
+.superpowers/
 *.key
 *.pem
 *.dump

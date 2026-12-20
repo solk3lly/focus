@@ -1,5 +1,5 @@
 // In-memory client state backed strictly by PostgreSQL (user_client_state, odd_focus_handoffs, client_backups).
-// No browser storage (localStorage, sessionStorage, IndexedDB) is used anywhere in this module.
+
 
 const VALID_APPEARANCES = new Set(["auto", "light", "dark"]);
 const VALID_ACCENTS = new Set(["spruce", "cobalt", "ochre"]);
@@ -30,6 +30,7 @@ export function defaultClientState() {
     card_order: [...DEFAULT_CARD_ORDER],
     reading_preferences: {},
     study_options: {},
+    ui_preferences: {},
     recent_topics: [],
     topic_subject_map: {},
     timer_claims: [],
@@ -56,6 +57,7 @@ export function normalizeClientState(raw) {
   if (VALID_PRESETS.has(raw.timer_preset)) base.timer_preset = raw.timer_preset;
   if (typeof raw.last_subject_id === "string" && raw.last_subject_id.trim()) base.last_subject_id = raw.last_subject_id.trim().slice(0, 120);
   if (Array.isArray(raw.card_order)) base.card_order = raw.card_order.filter(v => typeof v === "string").slice(0, 16);
+  if (isObject(raw.ui_preferences)) base.ui_preferences = mergeTree({},raw.ui_preferences);
   if (isObject(raw.study_options)) base.study_options = structuredClone(raw.study_options);
   if (isObject(raw.reading_preferences)) base.reading_preferences = structuredClone(raw.reading_preferences);
   if (Array.isArray(raw.recent_topics)) {
@@ -104,6 +106,44 @@ function signalFor() {
   return active && limit ? AbortSignal.any([active, limit]) : limit;
 }
 
+const safePart = key => /^[a-zA-Z0-9_:-]+$/.test(key) && !["__proto__","constructor","prototype"].includes(key);
+function mergeTree(base, patch) {
+  const tree = isObject(base) ? {...base} : {};
+  for (const [key,value] of Object.entries(patch)) {
+    if (!safePart(key)) continue;
+    if (value==="__unset__") delete tree[key];
+    else tree[key] = isObject(value) ? mergeTree(tree[key],value) : structuredClone(value);
+  }
+  return tree;
+}
+function removePaths(tree, paths=[]) {
+  for (const path of paths) {
+    const parts = path.split(".");
+    if (!parts.every(safePart)) continue;
+    const key = parts.pop();
+    const parent = parts.reduce((node,k)=>node?.[k],tree);
+    if (isObject(parent)) delete parent[key];
+  }
+}
+export function patchUiPreferences(patch,{unset=[],...options}={}) {
+  const ui_preferences={};
+  for (const [path,value] of Object.entries(patch)) {
+    const parts=path.split(".");
+    if (!parts.every(safePart) || parts.length>6) return Promise.resolve(false);
+    const key=parts.pop();
+    let node=ui_preferences;
+    for (const part of parts) node=node[part]??={};
+    node[key]=value;
+  }
+  // Expand known object resets to leaves so another edit in this batch can supersede just one.
+  function leaves(path,value) {
+    return isObject(value)&&Object.keys(value).length
+      ? Object.entries(value).flatMap(([key,v])=>leaves(path+"."+key,v)) : [path];
+  }
+  const paths=unset.flatMap(path=>leaves(path,path.split(".").reduce((v,k)=>v?.[k],currentState.ui_preferences)));
+  return patchClientState({ui_preferences,...(unset.length?{ui_preferences_unset:paths.length<=128?paths:unset}:{})},options);
+}
+
 function applyMerge(base, patch) {
   const next = {...base};
   for (const [key, value] of Object.entries(patch)) {
@@ -113,6 +153,8 @@ function applyMerge(base, patch) {
       next[key] = value;
     }
   }
+  next.ui_preferences=mergeTree(base.ui_preferences,patch.ui_preferences??{});
+  removePaths(next.ui_preferences,patch.ui_preferences_unset);
   return normalizeClientState(next);
 }
 
@@ -175,6 +217,16 @@ async function sendPatch(patch, {fetchFn = globalThis.fetch?.bind(globalThis), s
 
 function combine(left, right) {
   const out = {...left,...right};
+  if (left?.ui_preferences || right?.ui_preferences || out.ui_preferences_unset) {
+    out.ui_preferences=mergeTree(structuredClone(left?.ui_preferences),right?.ui_preferences??{});
+    const unsets=new Set(left?.ui_preferences_unset);
+    for (const path of unsets) {
+      if (path.split(".").reduce((v,k)=>v?.[k],right?.ui_preferences)!==undefined) unsets.delete(path);
+    }
+    for (const path of right?.ui_preferences_unset??[]) unsets.add(path);
+    out.ui_preferences_unset=[...unsets];
+    removePaths(out.ui_preferences,unsets);
+  }
   if (left?.timer_removed || right?.timer_removed) out.timer_removed = [...new Set([...(left?.timer_removed || []),...(right?.timer_removed || [])])];
   for (const key of ["topic_subject_map","study_options"]) {
     if (left?.[key] && right?.[key]) out[key] = {...left[key], ...right[key]};

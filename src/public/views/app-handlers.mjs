@@ -1,3 +1,4 @@
+import {settingsEditor} from "./settings-view.mjs";
 import {dateLabel, shiftDay, shiftMonth} from "../../shared/data.mjs";
 import {findSubject} from "../../shared/model.mjs";
 import {historySlice} from "./views.mjs";
@@ -109,9 +110,11 @@ export function createAppHandlers(ctx) {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
+  const editor=settingsEditor(ctx);
   function settingsContext() {
     const client = getClientState();
     return {
+      resolved: state.source==="postgres"?editor.open():null,
       email: state.userEmail,
       accountMode: state.source === "postgres",
       locale: client.locale,
@@ -399,7 +402,7 @@ export function createAppHandlers(ctx) {
     },
   };
 
-  const actions = {...timerActions, ...catalogAndPlannerActions};
+  const actions = {...editor.actions,...timerActions, ...catalogAndPlannerActions};
 
   const formActions = {
     "practice-save": async (form, fields) => {
@@ -444,9 +447,13 @@ export function createAppHandlers(ctx) {
     theme: async () => {
       if (!state.themeDraft) return;
       const {appearance: mode, accent, order, warnOnClose, paceEcho} = state.themeDraft;
-      savePref({appearance: mode, accent, order, warnOnClose: Boolean(warnOnClose), paceEcho: Boolean(paceEcho)}, {throwOnFail: true});
+      const display={appearance:mode,accent,order,warnOnClose:Boolean(warnOnClose),paceEcho:Boolean(paceEcho)};
+      const diff=Object.fromEntries(Object.entries(display).filter(([k,v])=>JSON.stringify(v)!==JSON.stringify(state.preferences[k])));
+      if (Object.keys(diff).length) savePref(diff,{throwOnFail:true});
+      if (editor.dirty) await editor.save();
       if (!storage && !await flushClientState()) throw Error("Changes unsaved. Retry before closing.");
       state.themeDraft = null;
+      ctx.clearPreview?.();
       if (appearance.commit) appearance.commit({appearance: mode, accent});
       else {
         appearance.setAppearance(mode);
@@ -472,6 +479,7 @@ export function createAppHandlers(ctx) {
   };
 
   const controlHandlers = {
+    ...editor.controls,
     subject: el => {
       if (state.timer.rest) return;
       const chosen = findSubject(state.snapshot, el.value);

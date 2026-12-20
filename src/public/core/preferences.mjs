@@ -1,3 +1,4 @@
+import {resolveEffectiveSettings,buildRegistryPatch,validateSettingValue} from "../../shared/settings-registry.mjs";
 import {getClientState, patchClientState} from "./client-state.mjs";
 import {readCanonical, writeCanonical} from "./storage.mjs";
 import {presets} from "./timer.mjs";
@@ -32,30 +33,16 @@ function read(storage, key) {
   return storage ? readCanonical({storage, key, fallback: null}) : null;
 }
 
-function clientStateToRaw(state) {
-  return {
-    appearance: state.appearance,
-    accent: state.accent,
-    paceEcho: state.pace_echo,
-    warnOnClose: state.warn_on_close,
-    customWork: state.custom_work,
-    customRest: state.custom_rest,
-    order: state.card_order,
-    timerPreset: state.timer_preset,
-  };
+export function safeModeEnabled() {
+  return globalThis.focusSafeMode===true || globalThis.document?.documentElement?.dataset?.safeMode==="1" ||
+    /[?&]safe=1(?:&|$)/.test(globalThis.location?.search);
+}
+export function getEffectiveSettings({clientState=getClientState(),safeMode=safeModeEnabled(),...options}={}) {
+  return resolveEffectiveSettings({clientState,safeMode,...options});
 }
 
-function prefPatchToClientPatch(value) {
-  const patch = {};
-  if (Object.hasOwn(value, "appearance")) patch.appearance = value.appearance;
-  if (Object.hasOwn(value, "accent")) patch.accent = value.accent;
-  if (Object.hasOwn(value, "paceEcho")) patch.pace_echo = value.paceEcho;
-  if (Object.hasOwn(value, "warnOnClose")) patch.warn_on_close = value.warnOnClose;
-  if (Object.hasOwn(value, "customWork")) patch.custom_work = value.customWork;
-  if (Object.hasOwn(value, "customRest")) patch.custom_rest = value.customRest;
-  if (Object.hasOwn(value, "order")) patch.card_order = value.order;
-  if (Object.hasOwn(value, "timerPreset")) patch.timer_preset = value.timerPreset;
-  return patch;
+function prefPatchToClientPatch({order,...fields}) {
+  return buildRegistryPatch({...fields,...(order?{cardOrder:order}:{})}).columnPatch;
 }
 
 function normalizeOrder(value) {
@@ -89,7 +76,7 @@ function collect(codecs, candidate) {
   if (!object(candidate)) return output;
   for (const [key, decode] of Object.entries(codecs)) {
     const value = decode(candidate[key]);
-    if (value !== undefined) output[key] = value;
+    if (value !== undefined && validateSettingValue(key==="order"?"cardOrder":key,value).valid) output[key] = value;
   }
   return output;
 }
@@ -105,7 +92,10 @@ function save(storage, key, value) {
 
 export function readPreferences(options = {}) {
   const storage = local(options);
-  if (!storage) return settings(clientStateToRaw(getClientState()));
+  if (!storage) {
+    const {values}=getEffectiveSettings();
+    return settings({...values,order:values.cardOrder});
+  }
   return settings(read(storage, appearanceKey));
 }
 

@@ -18,6 +18,12 @@ pub struct Alarm {
 }
 impl Alarm {
     fn label(&self, now: u64) -> String {
+        self.label_with_mode(now, "label-time")
+    }
+    fn label_with_mode(&self, now: u64, mode: &str) -> String {
+        if mode == "hidden" {
+            return String::new();
+        }
         let (label, seconds) = if let Some(seconds) = self.paused {
             ("Paused", seconds)
         } else if let Some(end) = self.warmup.filter(|end| *end > now) {
@@ -39,7 +45,11 @@ impl Alarm {
             );
             (label, seconds)
         };
-        format!("{label} {:02}:{:02}", seconds / 60, seconds % 60)
+        match mode {
+            "time" => format!("{:02}:{:02}", seconds / 60, seconds % 60),
+            "phase" => label.to_string(),
+            _ => format!("{label} {:02}:{:02}", seconds / 60, seconds % 60),
+        }
     }
 }
 
@@ -50,6 +60,7 @@ pub struct Options {
     break_enabled: Option<bool>,
     study_text: String,
     break_text: String,
+    tray_mode: String,
 }
 #[derive(Default)]
 pub struct Timer {
@@ -173,7 +184,8 @@ pub fn watch(app: AppHandle) {
                 t.notify()
             }
             let tick = due || (t.active.is_some() && n == 0);
-            let label = t.active.as_ref().map(|a| a.label(now)).unwrap_or_default();
+            let mode = if t.options.tray_mode.is_empty() { "label-time" } else { t.options.tray_mode.as_str() };
+            let label = t.active.as_ref().map(|a| a.label_with_mode(now, mode)).unwrap_or_default();
             drop(t);
             if label != last {
                 if let Some(tray) = app.tray_by_id("focus") {
@@ -212,6 +224,9 @@ fn tray_clock_tracks_deadlines_and_pauses() {
     alarm.kind = "study".into();
     alarm.since = Some(1000);
     assert_eq!(alarm.label(63000), "Focus 01:02");
+    assert_eq!(alarm.label_with_mode(63000, "time"), "01:02");
+    assert_eq!(alarm.label_with_mode(63000, "phase"), "Focus");
+    assert_eq!(alarm.label_with_mode(63000, "hidden"), "");
 }
 #[test]
 fn deadline_and_completion_notify_once() {
