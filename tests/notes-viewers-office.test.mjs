@@ -52,3 +52,8 @@ test('global and column filters apply before numeric sort across a 100k row CSV'
   assert.deepEqual(found[0], ['Odd', '99999'])
   assert.deepEqual(found.at(-1), ['Odd', '999'])
 })
+test('sparse JSON lines and very wide CSVs are bounded before expanding the grid', () => {
+  const sparse = Array.from({ length: 3200 }, (_, i) => JSON.stringify({ ['key' + i]: i })).join('\n')
+  assert.throws(() => parseTabular('jsonl', sparse), /columns|cells/)
+  assert.throws(() => parseTabular('csv', 'a,'.repeat(2000) + 'z\n1,2'), /columns/)
+})

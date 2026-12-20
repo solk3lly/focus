@@ -1,3 +1,10 @@
+import { relativePath } from '../../ui/notes/links.mjs'
+
+export function imageMarkdown(note, path) {
+  const url = relativePath(note, path).split('/').map(encodeURIComponent).join('/')
+  return '![](<' + url + '>)'
+}
+
 export function workspaceFileUrl(workspaceId, path) {
   const parts = path.split('/')
   if (!workspaceId || parts.some((p) => !p || p.startsWith('.') || p.includes('\\')))

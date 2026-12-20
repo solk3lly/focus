@@ -12,6 +12,16 @@ import { languages } from '@codemirror/language-data'
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { searchKeymap, openSearchPanel } from '@codemirror/search'
 import { Link2, Bold, Italic, Heading2, Code, SquareCheck, Undo, Redo, Search } from 'lucide-react'
+// Markdown shortcuts must run before CodeMirror's selection and delete-line commands.
+const markdownKeys = COMMAND_DEFS.filter(
+  (c) => c.shortcut && (c.group === 'Format' || c.group === 'Insert'),
+).map((cmd) => ({
+  key: cmd.shortcut
+    .replace('Ctrl', 'Mod')
+    .replaceAll(' ', '-')
+    .replace(/[A-Z]$/, (k) => k.toLowerCase()),
+  cmd,
+}))
 const formats = [
   ['Heading', '## ', '', Heading2],
   ['Bold', '**', '**', Bold],
@@ -110,6 +120,16 @@ export function Editor({ doc, slot, changed, wrap, font, live, paste, files, doc
       keymap.of([
         { key: 'Alt-ArrowUp', run: moveLineUp },
         { key: 'Alt-ArrowDown', run: moveLineDown },
+        ...(code
+          ? []
+          : markdownKeys.map(({ key, cmd }) => ({
+              key,
+              run(view) {
+                doc.view = view
+                editorAction(doc, cmd, onLink)
+                return true
+              },
+            }))),
         ...historyKeymap,
         ...searchKeymap,
         indentWithTab,

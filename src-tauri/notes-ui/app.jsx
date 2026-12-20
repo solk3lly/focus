@@ -870,7 +870,7 @@ function App({ desktop }) {
       daily,
       templates,
       pair,
-      new: () => create(),
+      new: newNote,
       mkdir: () => create(true),
       drafts,
       trash,
@@ -899,6 +899,7 @@ function App({ desktop }) {
   function invoke(id) {
     close()
     const cmd = commands.find((c) => c.id === id)
+    if (cmd && id === 'new') return newNote()
     if (cmd) run(handlers[id] || (() => editorAction(doc, cmd, link)))()
   }
   function more() {
@@ -934,7 +935,26 @@ function App({ desktop }) {
   }
   const palette = () => show({ palette: true })
   const openFile = (path) => run(() => open(path))()
-  const newNote = run(() => create())
+  function newNote() {
+    if (!ws || ws.single || ws !== s.workspace) return
+    if (s.creating === ws) {
+      s.pendingNotes++
+      return
+    }
+    return run(async () => {
+      s.creating = ws
+      s.pendingNotes = 1
+      try {
+        while (s.pendingNotes > 0 && s.workspace === ws) {
+          s.pendingNotes--
+          await create()
+        }
+      } finally {
+        s.creating = null
+        s.pendingNotes = 0
+      }
+    })()
+  }
   const scanReport = () => {
     if (job) {
       job.silent = false
@@ -1204,6 +1224,11 @@ function App({ desktop }) {
               kind={doc.kind}
               size={s.files.get(doc.path)?.size}
               files={s.files}
+              notePaths={
+                doc.kind === 'image'
+                  ? s.recent.filter((path) => s.files.get(path)?.kind === 'markdown')
+                  : undefined
+              }
               zoom={zoom}
               autoFit={autoFit}
               onZoom={changeZoom}

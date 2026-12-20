@@ -1,10 +1,10 @@
 import { useEffect, useState, useRef } from 'react'
 import { TransformWrapper, TransformComponent } from 'react-zoom-pan-pinch'
-import { workspaceFileUrl, imageDecoderStrategy, readBlob, sizeLabel } from './media.mjs'
+import { imageMarkdown, workspaceFileUrl, imageDecoderStrategy, readBlob, sizeLabel } from './media.mjs'
 import { useViewerKeys, useSize, zoomKey } from './viewer-hooks.jsx'
 import { ZoomControls } from '../zoom.jsx'
 
-export default function ImageViewer({ workspaceId, path, size, onOpenExternal }) {
+export default function ImageViewer({ workspaceId, path, size, notePaths = [], onOpenExternal }) {
   const url = workspaceFileUrl(workspaceId, path)
   const decoder = imageDecoderStrategy(path)
   const stage = useRef(),
@@ -23,6 +23,8 @@ export default function ImageViewer({ workspaceId, path, size, onOpenExternal })
   const [zoom, setZoom] = useState(100),
     [fit, setFit] = useState(true)
   const [copied, copy] = useState('')
+  const [target, choose] = useState(notePaths[0] || '')
+  const note = notePaths.includes(target) ? target : ''
   const [width, height] = rotation % 180 ? [dim[1], dim[0]] : dim
   useEffect(() => {
     if (decoder.startsWith('img-')) return
@@ -95,9 +97,26 @@ export default function ImageViewer({ workspaceId, path, size, onOpenExternal })
             ))}
           </select>
         )}
+        {!!notePaths.length && (
+          <select
+            aria-label="Copy relative to note"
+            value={note}
+            onChange={(e) => {
+              choose(e.target.value)
+              copy('')
+            }}
+          >
+            <option value="">Workspace root</option>
+            {notePaths.map((path) => (
+              <option key={path} value={path}>
+                {path}
+              </option>
+            ))}
+          </select>
+        )}
         <button
           onClick={() =>
-            navigator.clipboard.writeText('![](<' + path + '>)').then(
+            navigator.clipboard.writeText(imageMarkdown(note, path)).then(
               () => copy('Copied'),
               () => copy('Clipboard unavailable'),
             )

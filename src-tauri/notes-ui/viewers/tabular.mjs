@@ -1,7 +1,15 @@
 import Papa from 'papaparse'
+function checkSize(rows, columns) {
+  if (columns > 512) throw Error('Table exceeds 512 columns. Open externally to view all columns.')
+  if (rows * columns > 10_000_000)
+    throw Error('Table exceeds ten million cells. Open externally to view all rows.')
+}
 export function normalizeObjects(objects) {
   const keys = new Set()
-  for (const o of objects) for (const k of Object.keys(o)) keys.add(k)
+  for (const o of objects) {
+    for (const k of Object.keys(o)) keys.add(k)
+    checkSize(objects.length, keys.size)
+  }
   const columns = [...keys]
   return {
     columns,
@@ -25,6 +33,7 @@ export function parseTabular(ext, text) {
   const columns = data.shift() || []
   for (const row of data)
     while (columns.length < row.length) columns.push('Column ' + (columns.length + 1))
+  checkSize(data.length, columns.length)
   return { columns, rows: data }
 }
 export function cell(value) {

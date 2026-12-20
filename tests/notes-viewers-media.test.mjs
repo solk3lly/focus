@@ -35,3 +35,13 @@ test('SVG stays in an image context, special formats opt into decoders', () => {
     for (const ext of exts.split(' ')) assert.equal(imageDecoderStrategy('.' + ext), want)
   }
 })
+test('copied image Markdown round trips relative to the chosen note', async () => {
+  const { imageMarkdown } = await import('../src-tauri/notes-ui/viewers/media.mjs')
+  const { parseMarkdown } = await import('../src-tauri/notes-ui/markdown.mjs')
+  const { localPath } = await import('../src-tauri/ui/notes/links.mjs')
+  const path = 'Attachments/a #1 (copy)%.png'
+  for (const note of ['Inbox/Note.md', 'Root.md', 'Attachments/nested/Note.md']) {
+    const url = parseMarkdown(imageMarkdown(note, path)).images[0]
+    assert.equal(localPath(note, decodeURIComponent(url)), path)
+  }
+})
