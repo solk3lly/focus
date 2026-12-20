@@ -1,17 +1,23 @@
 use super::*;
 use std::os::unix::fs::symlink;
+fn vault(tmp: &tempfile::TempDir, name: &str) -> PathBuf {
+    let p = tmp.path().join(name);
+    fs::create_dir_all(&p).unwrap();
+    p
+}
 #[test]
 fn files_recovery() {
-    let root = tempfile::tempdir().unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let root = vault(&tmp, "vault");
     let prefs = tempfile::tempdir().unwrap();
     let mut s = Notes::new(prefs.path().to_owned());
-    let id = s.grant(root.path().to_owned(), false).unwrap()["id"]
+    let id = s.grant(root.clone(), false).unwrap()["id"]
         .as_str()
         .unwrap()
         .to_owned();
     let call = |op: &str, path: &str, text: &str, revision: &str| json!({"op":op,"id":id,"path":path,"text":text,"revision":revision});
     assert!(s.run(call("create", "../x.md", "x", "")).is_err());
-    symlink(prefs.path(), root.path().join("link")).unwrap();
+    symlink(prefs.path(), root.join("link")).unwrap();
     assert!(s.run(call("create", "link/x.md", "x", "")).is_err());
     let r = s.run(call("create", "a.md", "abc", "")).unwrap();
     let rev = r["revision"].as_str().unwrap();
@@ -23,7 +29,7 @@ fn files_recovery() {
     );
     s.run(call("save", "a.md", "xyz", rev)).unwrap();
     assert!(s.run(call("save", "a.md", "old", rev)).is_err());
-    assert_eq!(std::fs::read(root.path().join("a.md")).unwrap(), b"xyz");
+    assert_eq!(std::fs::read(root.join("a.md")).unwrap(), b"xyz");
     let trash = s.run(call("trash", "a.md", "", "")).unwrap();
     s.run(call("create", "a.md", "new", "")).unwrap();
     assert!(s
@@ -50,11 +56,11 @@ fn drop_grants_only_the_selected_directory_once() {
     let dir = tempfile::tempdir().unwrap();
     let private = tempfile::tempdir().unwrap();
     let mut notes = Notes::new(private.path().to_owned());
-    notes.dropped = Some(dir.path().to_owned());
+    notes.dropped = Some(vault(&dir, "drop-vault"));
     let ws = notes.run(json!({"op":"drop"})).unwrap();
     assert!(ws["id"].is_string());
     assert!(notes.run(json!({"op":"drop"})).is_err());
-    let next = notes.grant(private.path().to_owned(), false).unwrap();
+    let next = notes.grant(vault(&private, "other-vault"), false).unwrap();
     assert_ne!(ws["id"], next["id"]);
     assert!(notes
         .run(json!({"id":ws["id"],"op":"create","path":"n.md"}))
@@ -75,22 +81,23 @@ fn single_file_recovery_and_preview() {
 }
 #[test]
 fn recovery_after_external_rename_and_restart() {
-    let dir = tempfile::tempdir().unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = vault(&tmp, "notes");
     let cfg = tempfile::tempdir().unwrap();
-    let path = dir.path().join("original.md");
+    let path = dir.join("original.md");
     fs::write(&path, "old").unwrap();
     let mut s = Notes::new(cfg.path().into());
     let single = s.grant(path.clone(), true).unwrap();
     s.run(json!({"op":"draft","id":single["id"],"path":"original.md","text":"draft","revision":hash(b"old")})).unwrap();
-    let moved = dir.path().join("moved.md");
+    let moved = dir.join("moved.md");
     fs::rename(&path, &moved).unwrap();
     let arg = json!({"id":single["id"],"path":"original.md","text":"draft"});
     assert!(s.save_copy(&arg, moved.clone()).is_err());
     assert_eq!(fs::read(&moved).unwrap(), b"old");
-    assert!(s.save_copy(&arg, dir.path().join("copy.txt")).is_err());
+    assert!(s.save_copy(&arg, dir.join("copy.txt")).is_err());
     drop(s);
     let mut s = Notes::new(cfg.path().into());
-    let folder = s.grant(dir.path().into(), false).unwrap();
+    let folder = s.grant(dir.clone(), false).unwrap();
     let list = s.run(json!({"op":"drafts","id":folder["id"]})).unwrap();
     assert_eq!(list, json!(["original.md"]));
     let data = s
@@ -98,7 +105,7 @@ fn recovery_after_external_rename_and_restart() {
         .unwrap();
     assert_eq!(data["text"], "draft");
     let grant = s.grant(moved.clone(), true).unwrap();
-    let copy = dir.path().join("copy.md");
+    let copy = dir.join("copy.md");
     assert!(s.save_copy(&arg, copy.clone()).is_err());
     let next = s
         .save_copy(
@@ -145,10 +152,11 @@ fn recovery_interrupted_exchange() {
 }
 #[test]
 fn attachments_are_scoped_and_recoverable() {
-    let root = tempfile::tempdir().unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let root = vault(&tmp, "vault");
     let cfg = tempfile::tempdir().unwrap();
     let mut n = Notes::new(cfg.path().into());
-    let id = n.grant(root.path().into(), false).unwrap()["id"].clone();
+    let id = n.grant(root, false).unwrap()["id"].clone();
     let paste = json!({"id":id,"op":"paste","data":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAP693mgAAAABJRU5ErkJggg=="});
     let a = n.run(paste.clone()).unwrap();
     let b = n.run(paste).unwrap();
@@ -176,41 +184,44 @@ fn attachments_are_scoped_and_recoverable() {
 }
 #[test]
 fn rename_resume_never_overwrites_an_intervening_edit() {
-    let root = tempfile::tempdir().unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let root = vault(&tmp, "vault");
     let cfg = tempfile::tempdir().unwrap();
     let grant = || {
         let mut n = Notes::new(cfg.path().into());
-        let id = n.grant(root.path().into(), false).unwrap()["id"].clone();
+        let id = n.grant(root.clone(), false).unwrap()["id"].clone();
         (n, id)
     };
     let (mut n, id) = grant();
-    fs::write(root.path().join("A.md"), "a").unwrap();
-    fs::write(root.path().join("B.md"), "changed").unwrap();
+    fs::write(root.join("A.md"), "a").unwrap();
+    fs::write(root.join("B.md"), "changed").unwrap();
     let op = json!({"id":id,"op":"rename","path":"A.md","to":"Z.md","edits":[{"path":"B.md","revision":hash(b"[[A]]"),"text":"[[Z]]"}]});
     assert!(n.run(op).is_err());
-    assert_eq!(fs::read(root.path().join("B.md")).unwrap(), b"changed");
-    assert!(root.path().join("Z.md").exists());
-    fs::write(root.path().join("B.md"), "[[A]]").unwrap();
+    assert_eq!(fs::read(root.join("B.md")).unwrap(), b"changed");
+    assert!(root.join("Z.md").exists());
+    fs::write(root.join("B.md"), "[[A]]").unwrap();
     let (mut fresh, id) = grant();
     fresh.run(json!({"id":id,"op":"resume-rename"})).unwrap();
-    assert_eq!(fs::read(root.path().join("B.md")).unwrap(), b"[[Z]]");
+    assert_eq!(fs::read(root.join("B.md")).unwrap(), b"[[Z]]");
 }
 #[test]
 fn daily_and_capture_are_exclusive() {
-    let root = tempfile::tempdir().unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let root = vault(&tmp, "vault");
     let cfg = tempfile::tempdir().unwrap();
     let mut n = Notes::new(cfg.path().into());
-    let id = n.grant(root.path().into(), false).unwrap()["id"].clone();
+    let id = n.grant(root.clone(), false).unwrap()["id"].clone();
     for path in ["Daily Notes/2026-01-02.md", "Inbox/entry.md"] {
         let create = json!({"id":id,"op":"ensure","path":path,"text":"first"});
         n.run(create.clone()).unwrap();
         n.run(create).unwrap();
-        assert_eq!(fs::read(root.path().join(path)).unwrap(), b"first");
+        assert_eq!(fs::read(root.join(path)).unwrap(), b"first");
     }
 }
 #[test]
 fn capture_retries_are_account_bound_and_never_silently_succeed_without_a_folder() {
-    let root = tempfile::tempdir().unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let root = vault(&tmp, "vault");
     let cfg = tempfile::tempdir().unwrap();
     let mut n = Notes::new(cfg.path().into());
     let key = "12345678-1234-1234-1234-123456789abc";
@@ -228,13 +239,13 @@ fn capture_retries_are_account_bound_and_never_silently_succeed_without_a_folder
         .bridge(&json!({"op":"capture-draft","owner":"two"}))
         .unwrap()
         .is_null());
-    let id = n.grant(root.path().into(), false).unwrap()["id"].clone();
+    let id = n.grant(root.clone(), false).unwrap()["id"].clone();
     capture["id"] = id.clone();
     n.bridge(&json!({"op":"pair","id":id,"owner":"one"}))
         .unwrap();
     n.bridge(&capture).unwrap();
     n.bridge(&capture).unwrap();
-    assert_eq!(fs::read_dir(root.path().join("Inbox")).unwrap().count(), 1);
+    assert_eq!(fs::read_dir(root.join("Inbox")).unwrap().count(), 1);
     capture["owner"] = json!("two");
     assert!(n.bridge(&capture).is_err());
     n.bridge(&json!({"op":"intent","owner":"one","data":{"refs":[{"kind":"topic","id":"t"}]}}))
@@ -248,13 +259,14 @@ fn capture_retries_are_account_bound_and_never_silently_succeed_without_a_folder
 
 #[test]
 fn switching_accounts_revokes_automatic_workspace_and_intent() {
-    let root = tempfile::tempdir().unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let root = vault(&tmp, "vault");
     let cfg = tempfile::tempdir().unwrap();
     let mut n = Notes::new(cfg.path().into());
-    let id = n.grant(root.path().into(), false).unwrap()["id"].clone();
+    let id = n.grant(root.clone(), false).unwrap()["id"].clone();
     n.bind_account(Some("first".into()));
     assert_eq!(n.active.as_ref().unwrap().id, id);
-    n.dropped = Some(root.path().into());
+    n.dropped = Some(root);
     n.intent = Some(("first".into(), json!({"title":"private"})));
     n.bind_account(None);
     assert!(n.active.is_none() && n.dropped.is_none() && n.intent.is_none());
@@ -263,4 +275,101 @@ fn switching_accounts_revokes_automatic_workspace_and_intent() {
     assert!(n
         .authorized_bridge(&json!({"op":"capture-draft","owner":"first"}))
         .is_err());
+}
+
+#[test]
+fn active_folder_persists_per_scope_and_ignores_missing_targets() {
+    let local_tmp = tempfile::tempdir().unwrap();
+    let alice_tmp = tempfile::tempdir().unwrap();
+    let bob_tmp = tempfile::tempdir().unwrap();
+    let local_dir = vault(&local_tmp, "LocalVault");
+    let alice_dir = vault(&alice_tmp, "AliceVault");
+    let bob_dir = vault(&bob_tmp, "BobVault");
+    let cfg = tempfile::tempdir().unwrap();
+
+    // Anonymous local user opens local_dir -> persists across restart.
+    let mut n = Notes::new(cfg.path().into());
+    n.grant(local_dir, false).unwrap();
+    drop(n);
+    let mut restarted = Notes::new(cfg.path().into());
+    let cur = restarted.bridge(&json!({"op":"current"})).unwrap();
+    assert_eq!(cur["name"], "LocalVault");
+
+    // User A logs in and opens alice_dir; saved only under User A's scope.
+    restarted.bind_account(Some("user-a".into()));
+    restarted.grant(alice_dir, false).unwrap();
+    drop(restarted);
+
+    // Restart unauthenticated -> sees LocalVault, NEVER AliceVault.
+    let mut anon = Notes::new(cfg.path().into());
+    let anon_cur = anon.bridge(&json!({"op":"current"})).unwrap();
+    assert_eq!(anon_cur["name"], "LocalVault");
+
+    // Switching to User B -> does NOT see AliceVault.
+    anon.bind_account(Some("user-b".into()));
+    assert!(anon.bridge(&json!({"op":"current"})).unwrap().is_null()
+        || anon.bridge(&json!({"op":"current"})).unwrap()["name"] != "AliceVault");
+
+    // User B opens BobVault.
+    anon.grant(bob_dir, false).unwrap();
+
+    // Switching back to User A restores AliceVault; User B restores BobVault.
+    anon.bind_account(Some("user-a".into()));
+    assert_eq!(anon.bridge(&json!({"op":"current"})).unwrap()["name"], "AliceVault");
+    anon.bind_account(Some("user-b".into()));
+    assert_eq!(anon.bridge(&json!({"op":"current"})).unwrap()["name"], "BobVault");
+
+    // Explicit close clears persisted folder for User B.
+    let bob_id = anon.bridge(&json!({"op":"current"})).unwrap()["id"].clone();
+    anon.run(json!({"op":"close","id":bob_id})).unwrap();
+    drop(anon);
+    let mut check_b = Notes::new(cfg.path().into());
+    check_b.bind_account(Some("user-b".into()));
+    assert!(check_b.bridge(&json!({"op":"current"})).unwrap().is_null());
+
+    // Deleted persisted folder clears stale pointer gracefully.
+    drop(alice_tmp);
+    check_b.bind_account(Some("user-a".into()));
+    assert!(check_b.bridge(&json!({"op":"current"})).unwrap().is_null());
+}
+
+#[test]
+fn grant_rejects_hidden_targets_and_recent_op_is_removed() {
+    let root = tempfile::tempdir().unwrap();
+    let cfg = tempfile::tempdir().unwrap();
+    let hidden_git = root.path().join(".git");
+    let hidden_obs = root.path().join(".obsidian");
+    fs::create_dir(&hidden_git).unwrap();
+    fs::create_dir(&hidden_obs).unwrap();
+    let hidden_file = root.path().join(".env");
+    fs::write(&hidden_file, "SECRET=1").unwrap();
+
+    let mut n = Notes::new(cfg.path().into());
+    assert!(n.grant(hidden_git, false).is_err());
+    assert!(n.grant(hidden_obs, false).is_err());
+    assert!(n.grant(hidden_file, true).is_err());
+    assert!(n.run(json!({"op":"recent"})).is_err());
+}
+
+#[test]
+fn classify_file_maps_all_supported_kinds() {
+    assert_eq!(classify_file("notes/a.md"), "markdown");
+    assert_eq!(classify_file("src/app.py"), "code");
+    assert_eq!(classify_file("LICENSE"), "code");
+    assert_eq!(classify_file("img/photo.png"), "image");
+    assert_eq!(classify_file("docs/paper.pdf"), "pdf");
+    assert_eq!(classify_file("books/novel.epub"), "epub");
+    assert_eq!(classify_file("office/doc.docx"), "docx");
+    assert_eq!(classify_file("office/doc.odt"), "odt");
+    assert_eq!(classify_file("office/doc.rtf"), "rtf");
+    assert_eq!(classify_file("office/sheet.xlsx"), "spreadsheet");
+    assert_eq!(classify_file("office/slides.pptx"), "pptx");
+    assert_eq!(classify_file("data/table.csv"), "tabular");
+    assert_eq!(classify_file("media/track.mp3"), "audio");
+    assert_eq!(classify_file("media/clip.mp4"), "video");
+    assert_eq!(classify_file("archive/bundle.zip"), "binary");
+    assert!(is_hidden_segment(".git"));
+    assert!(is_hidden_segment(".obsidian"));
+    assert!(is_hidden_segment("desktop.ini"));
+    assert!(!is_hidden_segment("notes.md"));
 }

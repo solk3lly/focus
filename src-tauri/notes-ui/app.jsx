@@ -188,7 +188,6 @@ function App({ desktop }) {
   const [split, setSplit] = useState(false)
   const [focus, setFocus] = useState(false)
   const [error, setError] = useState('')
-  const [recent, setRecent] = useState([])
   const [limit,setLimit]=useState(200)
   const [query, search] = useState('')
   const ws = s.workspace,
@@ -373,12 +372,10 @@ function App({ desktop }) {
       d.error = 'Recovered draft · Compare or save to keep your changes.'
     }
   }
-  async function choose(mode, index) {
+  async function choose(mode) {
     if (!(await flushAll())) return
     const next = await (mode === 'folder'
-      ? index == null
-        ? chooseFolder()
-        : command('folder', { recent: index })
+      ? chooseFolder()
       : mode === 'file'
         ? chooseFile()
         : command(mode))
@@ -398,7 +395,6 @@ function App({ desktop }) {
     next.paired=!!(await desktop.bridge('current'))?.paired
     s.files = new Map()
     s.hidden.clear()
-    command('recent').then(setRecent).catch(fail)
     search('')
     close()
     setSidebar(true)
@@ -715,7 +711,6 @@ function App({ desktop }) {
   }
   useEffect(() => {
     document.title = 'Dot & Dash · Open Folder'
-    command('recent').then(setRecent).catch(fail)
     desktop.flushNotes = () => !s.busy && flushAll()
     desktop.folderForCapture=async()=>{
        if(s.busy)return null
@@ -822,19 +817,6 @@ function App({ desktop }) {
           <div className="launch">
             {actions}
             {library&&<div className="tools"><button onClick={()=>{s.active=null;refresh()}}>Home</button><button onClick={run(daily)}>Daily</button><button onClick={quick}>Quick Open</button></div>}
-            {recent.length > 0 && (
-              <button
-                onClick={() =>
-                  show({
-                    title: 'Recent folders',
-                    items: recent.map((name, i) => [name, () => choose('folder', i)]),
-                  })
-                }
-              >
-                <History />
-                Recent folders
-              </button>
-            )}
           </div>
           {ws && (
             <>

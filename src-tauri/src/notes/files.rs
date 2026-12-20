@@ -50,13 +50,77 @@ pub fn markdown(s: &str) -> bool {
         Some("md" | "markdown")
     )
 }
+pub fn is_hidden_segment(s: &str) -> bool {
+    s.starts_with('.')
+        || s.eq_ignore_ascii_case("desktop.ini")
+        || s.eq_ignore_ascii_case("Thumbs.db")
+        || s == "node_modules"
+}
+pub fn file_ext(path: &str) -> String {
+    Path::new(path)
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(str::to_lowercase)
+        .unwrap_or_default()
+}
+pub fn classify_file(path: &str) -> &'static str {
+    let ext = file_ext(path);
+    match ext.as_str() {
+        "md" | "markdown" => "markdown",
+        "png" | "jpg" | "jpeg" | "webp" | "gif" | "svg" | "bmp" | "avif" | "ico" | "tif"
+        | "tiff" | "heic" | "heif" => "image",
+        "pdf" => "pdf",
+        "epub" | "mobi" | "azw3" | "fb2" | "cbz" => "epub",
+        "docx" => "docx",
+        "odt" => "odt",
+        "rtf" => "rtf",
+        "xlsx" | "xls" | "xlsb" | "xlsm" | "ods" => "spreadsheet",
+        "pptx" => "pptx",
+        "csv" | "tsv" | "parquet" | "jsonl" | "ndjson" => "tabular",
+        "mp3" | "wav" | "ogg" | "flac" | "m4a" | "aac" | "opus" => "audio",
+        "mp4" | "webm" | "mkv" | "mov" | "ogv" => "video",
+        "txt" | "py" | "pyw" | "js" | "mjs" | "cjs" | "ts" | "tsx" | "jsx" | "json" | "jsonc"
+        | "yaml" | "yml" | "toml" | "html" | "htm" | "css" | "scss" | "sass" | "less" | "rs"
+        | "c" | "h" | "cpp" | "cc" | "cxx" | "hpp" | "hh" | "java" | "kt" | "kts" | "swift"
+        | "dart" | "go" | "rb" | "lua" | "r" | "php" | "sql" | "xml" | "xsl" | "sh" | "bash"
+        | "zsh" | "fish" | "ps1" | "ini" | "cfg" | "conf" | "log" | "diff" | "patch" | "tex"
+        | "bib" | "rst" | "adoc" | "org" | "graphql" | "gql" | "proto" | "zig" | "nim" | "ex"
+        | "exs" | "erl" | "clj" | "scala" | "hs" | "ml" | "vue" | "svelte" | "astro" | "jinja"
+        | "j2" | "njk" | "handlebars" | "hbs" | "dockerfile" | "makefile" | "cmake" | "nix"
+        | "tf" | "hcl" | "gradle" | "properties" => "code",
+        "" => {
+            let name = Path::new(path)
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if matches!(
+                name.as_str(),
+                "license"
+                    | "makefile"
+                    | "dockerfile"
+                    | "readme"
+                    | "changelog"
+                    | "procfile"
+                    | "justfile"
+                    | "vagrantfile"
+                    | "gemfile"
+                    | "rakefile"
+            ) {
+                "code"
+            } else {
+                "binary"
+            }
+        }
+        _ => "binary",
+    }
+}
 pub fn valid(path: &str) -> bool {
     !path.is_empty()
         && path.split('/').all(|s| {
             !s.is_empty()
-                && !s.starts_with('.')
+                && !is_hidden_segment(s)
                 && !s.contains(['\\', '\0', '\n', '\r'])
-                && s != "node_modules"
         })
 }
 // Hold directory descriptors across checks and rename, even if a component is replaced.

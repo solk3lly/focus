@@ -36,6 +36,7 @@ struct Workspace {
     scan: scan::Scan,
     index: index::Index,
     name: String,
+    auto_restored: bool,
 }
 pub struct Notes {
     storage: PathBuf,
@@ -46,21 +47,67 @@ pub struct Notes {
 }
 impl Notes {
     pub fn new(storage: PathBuf) -> Self {
-        Self {
+        let mut notes = Self {
             storage,
             active: None,
             account: None,
             intent: None,
             dropped: None,
+        };
+        let _ = notes.restore_active();
+        notes
+    }
+    fn scope_file(&self) -> PathBuf {
+        match self.account.as_deref().filter(|a| !a.is_empty()) {
+            Some(account) => self
+                .storage
+                .join("accounts")
+                .join(hash(account.as_bytes()))
+                .join("active-folder.json"),
+            None => self.storage.join("local").join("active-folder.json"),
+        }
+    }
+    pub fn restore_active(&mut self) -> Result<Option<Value>> {
+        let file = self.scope_file();
+        if !file.try_exists()? {
+            return Ok(None);
+        }
+        let parsed: std::result::Result<Value, _> =
+            fs::read(&file).map_err(|_| ()).and_then(|b| serde_json::from_slice(&b).map_err(|_| ()));
+        let Some(path) = parsed
+            .ok()
+            .and_then(|v| v["path"].as_str().map(PathBuf::from))
+            .filter(|p| p.is_absolute())
+        else {
+            let _ = recovery::discard(&file);
+            return Ok(None);
+        };
+        match self.grant_inner(path, false, false) {
+            Ok(info) => Ok(Some(info)),
+            Err(_) => {
+                let _ = recovery::discard(&file);
+                Ok(None)
+            }
         }
     }
     pub fn bind_account(&mut self, account: Option<String>) {
-        if self.account.is_some() && self.account != account {
+        if self.account == account {
+            return;
+        }
+        if self.account.is_some() {
             self.active = None;
             self.dropped = None;
             self.intent = None;
         }
-        self.account = account;
+        self.account = account.clone();
+        if account.is_some() {
+            if self.scope_file().try_exists().unwrap_or(false)
+                || self.active.as_ref().is_some_and(|w| w.auto_restored)
+            {
+                self.active = None;
+                let _ = self.restore_active();
+            }
+        }
     }
     fn authorized_bridge(&mut self, arg: &Value) -> Result<Value> {
         let owner = arg["owner"].as_str().unwrap_or_default();
@@ -70,12 +117,22 @@ impl Notes {
         self.bridge(arg)
     }
     fn grant(&mut self, path: PathBuf, file: bool) -> Result<Value> {
+        self.grant_inner(path, file, true)
+    }
+    fn grant_inner(&mut self, path: PathBuf, file: bool, persist: bool) -> Result<Value> {
         let path = path.canonicalize()?;
         let name = path
             .file_name()
             .and_then(|x| x.to_str())
             .unwrap_or("/")
             .to_string();
+        if path
+            .file_name()
+            .and_then(|x| x.to_str())
+            .is_some_and(is_hidden_segment)
+        {
+            return Err(invalid());
+        }
         if file && (!path.is_file() || !valid(&name) || !markdown(&name)) {
             return Err(invalid());
         }
@@ -87,14 +144,13 @@ impl Notes {
         let id = format!("{:x}", OsRng.next_u64());
         let key = hash(folder.as_os_str().as_encoded_bytes());
         let single = file.then(|| name.clone());
-        if !file {
-            private_dir(&self.storage)?;
-            let recent = self.storage.join("recent.json");
-            let mut paths = self.recent()?;
-            paths.retain(|p| p != folder);
-            paths.insert(0, folder.to_owned());
-            paths.truncate(6);
-            atomic(&recent, &serde_json::to_vec(&paths)?, !recent.try_exists()?)?;
+        if !file && persist {
+            let scope = self.scope_file();
+            if let Some(parent) = scope.parent() {
+                private_dir(parent)?;
+            }
+            let payload = serde_json::to_vec(&json!({"path": folder}))?;
+            atomic(&scope, &payload, !scope.try_exists()?)?;
         }
         self.active = Some(Workspace {
             id: id.clone(),
@@ -104,15 +160,9 @@ impl Notes {
             scan: Default::default(),
             index: Default::default(),
             name: name.clone(),
+            auto_restored: !persist,
         });
         Ok(json!({"id":id,"name":name,"single":single}))
-    }
-    fn recent(&self) -> Result<Vec<PathBuf>> {
-        let file = self.storage.join("recent.json");
-        if !file.try_exists()? {
-            return Ok(vec![]);
-        }
-        Ok(serde_json::from_slice(&fs::read(file)?)?)
     }
     // Only the native Save As dialog supplies the destination. Never give
     // a single-file workspace access to a sibling via a caller-supplied path.
@@ -150,15 +200,9 @@ impl Notes {
             let path = self.dropped.take().ok_or_else(invalid)?;
             return self.grant(path, false);
         }
-        if op == "recent" {
-            let paths = self.recent()?;
-            return Ok(json!(paths
-                .iter()
-                .map(|p| p.file_name().unwrap_or_default().to_string_lossy())
-                .collect::<Vec<_>>()));
-        }
         if op == "close" {
             self.active = None;
+            let _ = recovery::discard(&self.scope_file());
             return Ok(Value::Null);
         }
         let w = self
@@ -359,13 +403,7 @@ impl Notes {
     }
 }
 pub fn picker(mode: &str) -> Result<Option<PathBuf>> {
-    pick_at(mode, None)
-}
-fn pick_at(mode: &str, initial: Option<PathBuf>) -> Result<Option<PathBuf>> {
     let mut cmd = std::process::Command::new("/usr/bin/zenity");
-    if let Some(folder) = initial {
-        cmd.arg(format!("--filename={}/", folder.display()));
-    }
     cmd.arg("--file-selection");
     match mode {
         "folder" => cmd.args(["--directory", "--title=Open Folder"]),
@@ -431,12 +469,7 @@ pub async fn note_command(
             return state.lock().unwrap().authorized_bridge(&arg);
         }
         if let Some(mode @ ("folder" | "file")) = arg["op"].as_str() {
-            let initial = if let Some(index) = arg["recent"].as_u64() {
-                state.lock().unwrap().recent()?.get(index as usize).cloned()
-            } else {
-                None
-            };
-            let Some(path) = pick_at(mode, initial)? else {
+            let Some(path) = picker(mode)? else {
                 return Ok(Value::Null);
             };
             return state.lock().unwrap().grant(path, mode == "file");

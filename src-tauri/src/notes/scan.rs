@@ -21,10 +21,10 @@ impl Scan {
                     if !s.is_empty() && !valid(s) {
                         return Err(invalid());
                     }
-                    if markdown(s) {
-                        files.push(s.into())
-                    } else {
+                    if Dir::open(root, Path::new(s)).is_ok() {
                         pending.push(s.into())
+                    } else {
+                        files.push(s.into())
                     }
                 }
             }
@@ -40,7 +40,7 @@ impl Scan {
         }
         let mut entries = vec![];
         let mut failed = vec![];
-        let mut skipped = vec![];
+        let mut skipped: Vec<String> = vec![];
         let mut current = String::new();
         let mut count = 0;
         for _ in 0..128 {
@@ -73,7 +73,6 @@ impl Scan {
                         format!("{prefix}/{name}")
                     };
                     if !valid(&path) {
-                        skipped.push(path);
                         continue;
                     }
                     match entry.file_type() {
@@ -81,8 +80,8 @@ impl Scan {
                             self.pending.push(path.clone());
                             entries.push(json!({"path":path,"dir":true}));
                         }
-                        Ok(t) if t.is_file() && markdown(&path) => self.files.push(path),
-                        Ok(_) => skipped.push(path),
+                        Ok(t) if t.is_file() => self.files.push(path),
+                        Ok(_) => continue,
                         Err(_) => failed.push(path),
                     }
                 }
@@ -101,7 +100,9 @@ impl Scan {
                     .and_then(|d| fs::symlink_metadata(d.path().join(p.file_name().unwrap())));
                 match result {
                     Ok(m) if m.is_file() => {
-                        entries.push(json!({"path":path,"size":m.len()}));
+                        let kind = classify_file(&path);
+                        let ext = file_ext(&path);
+                        entries.push(json!({"path":path,"size":m.len(),"kind":kind,"ext":ext}));
                         count += 1;
                     }
                     _ => failed.push(path),
@@ -134,6 +135,58 @@ fn scan_nested() {
     let page = scan.page(&root, "x", &start).unwrap();
     assert_eq!(page["total"], 2);
     assert!(scan.page(&root, "x", &json!({"jobId":"0"})).is_err());
+}
+
+#[test]
+fn scan_hides_dotfiles_silently_and_emits_non_markdown_kinds() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::create_dir(tmp.path().join(".git")).unwrap();
+    fs::write(tmp.path().join(".git/config"), "[core]").unwrap();
+    fs::create_dir(tmp.path().join(".obsidian")).unwrap();
+    fs::write(tmp.path().join(".obsidian/app.json"), "{}").unwrap();
+    fs::write(tmp.path().join(".gitignore"), "*.tmp").unwrap();
+    fs::write(tmp.path().join("desktop.ini"), "[x]").unwrap();
+    fs::write(tmp.path().join("note.md"), "# Hi").unwrap();
+    fs::write(tmp.path().join("photo.png"), [1, 2, 3]).unwrap();
+    fs::write(tmp.path().join("doc.pdf"), "%PDF").unwrap();
+    fs::write(tmp.path().join("script.py"), "print(1)").unwrap();
+    fs::write(tmp.path().join("sheet.xlsx"), "x").unwrap();
+    fs::write(tmp.path().join("book.epub"), "e").unwrap();
+
+    let root = File::open(tmp.path()).unwrap();
+    let mut scan = Scan::default();
+    let mut entries = vec![];
+    let mut skipped = vec![];
+    let mut page = scan
+        .page(&root, "w", &json!({"start":true,"jobId":"j1"}))
+        .unwrap();
+    loop {
+        if let Some(arr) = page["entries"].as_array() {
+            entries.extend(arr.iter().cloned());
+        }
+        if let Some(arr) = page["skipped"].as_array() {
+            skipped.extend(arr.iter().cloned());
+        }
+        if page["phase"] == "done" {
+            break;
+        }
+        page = scan.page(&root, "w", &json!({"jobId":"j1"})).unwrap();
+    }
+    assert!(skipped.is_empty(), "expected no skipped dotfiles, got {skipped:?}");
+    let by_path: std::collections::HashMap<_, _> = entries
+        .iter()
+        .filter(|e| e["dir"] != true)
+        .map(|e| (e["path"].as_str().unwrap(), e["kind"].as_str().unwrap_or("")))
+        .collect();
+    assert_eq!(by_path.len(), 6);
+    assert_eq!(by_path.get("note.md"), Some(&"markdown"));
+    assert_eq!(by_path.get("photo.png"), Some(&"image"));
+    assert_eq!(by_path.get("doc.pdf"), Some(&"pdf"));
+    assert_eq!(by_path.get("script.py"), Some(&"code"));
+    assert_eq!(by_path.get("sheet.xlsx"), Some(&"spreadsheet"));
+    assert_eq!(by_path.get("book.epub"), Some(&"epub"));
+    assert!(!by_path.contains_key(".gitignore"));
+    assert!(!by_path.contains_key("desktop.ini"));
 }
 
 #[test]
