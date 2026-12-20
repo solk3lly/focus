@@ -546,7 +546,12 @@ export function createFocusApp(deps = {}) {
         } else if (lastTimelineDay !== state.calendarDay && typeof schedule.getBoundingClientRect === "function") {
           const anchor = schedule.querySelector?.(".calendar-event") ?? schedule.querySelector?.(".calendar-now-line");
           if (anchor && typeof anchor.getBoundingClientRect === "function") {
-            const top = anchor.getBoundingClientRect().top - schedule.getBoundingClientRect().top + schedule.scrollTop - 28;
+            // Start with a complete time label above the first event.
+            const limit = anchor.getBoundingClientRect().top - 28;
+            const ticks = Array.from(schedule.querySelectorAll(".calendar-axis-tick"));
+            const tick = ticks.findLast(el => el.getBoundingClientRect().top <= limit);
+            const top = (tick ? tick.getBoundingClientRect().top - 2 : limit)
+              - schedule.getBoundingClientRect().top + schedule.scrollTop;
             if (Number.isFinite(top) && top > 0) schedule.scrollTop = top;
           }
         }

@@ -456,13 +456,6 @@ export function datesInPeriod(date, period, offset = 0) {
   return dateRange(shiftDay(date, step * 7 - 6), 7);
 }
 
-function legacyMinutes(startTime, durationSeconds) {
-  if (!startTime) return null;
-  const [h, m] = startTime.split(":").map(Number);
-  const raw = ((h - STUDY_DAY_START_HOUR + 24) % 24) * 60 + m;
-  return [raw, Math.min(1440, raw + Math.max(1, durationSeconds / 60))];
-}
-
 function segmentBlocks(session, origin, end, name, color) {
   const dayMinutes = Math.max(60, (end - origin) / 60000);
   const out = [];
@@ -496,8 +489,16 @@ export function timelineBlocks(data, day, index = null) {
       blocks.push(...segmentBlocks(session, origin, end, name, color));
       continue;
     }
-    const pair = legacyMinutes(session.startTime, session.durationSeconds);
-    if (pair) blocks.push({id: session.id, subjectName: name, color, startMin: pair[0], endMin: pair[1], durationSeconds: session.durationSeconds});
+    if (!session.startTime) continue;
+    const startMs = studyTimestamp(day.date, session.startTime);
+    if (!Number.isFinite(startMs) || startMs < origin || startMs >= end) continue;
+    const dayMinutes = (end - origin) / 60000;
+    const startMin = (startMs - origin) / 60000;
+    blocks.push({
+      id: session.id, subjectName: name, color, startMs, dayMinutes, startMin,
+      endMin: Math.min(dayMinutes, startMin + session.durationSeconds / 60),
+      durationSeconds: session.durationSeconds,
+    });
   }
   return blocks.sort((a, b) => a.startMin - b.startMin);
 }

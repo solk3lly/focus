@@ -1,4 +1,5 @@
 import {clockText, isValidIsoDate} from "../../shared/data.mjs";
+import {MAX_TIMER_SESSION_MS} from "../../shared/commands.mjs";
 import {studyTimestamp} from "../../shared/model.mjs";
 import {practiceMetricNames, validatePracticeResult} from "../../shared/practice-result.mjs";
 import {sessionDefaults} from "../views/views.mjs";
@@ -65,37 +66,41 @@ export function parseCustomTimerFields(fields) {
   return {customWork: work, customRest: rest};
 }
 
+function editedSegments(session, fields, calendarDay) {
+  const minutes = Number(fields.minutes);
+  const original = session && sessionDefaults(session, calendarDay);
+  const sameStart = original && fields.date === original.localDate && fields.startTime === original.startTime;
+  if (sameStart && minutes === Number(original.minutes)) return null;
+  if (!fields.startTime) throw new Error("Enter a start time to change the recorded time.");
+  // A minute on the clock can represent two instants when daylight saving ends.
+  const recordedStart = sameStart ? session.segments?.[0]?.[0] : null;
+  const at = recordedStart ?? studyTimestamp(fields.date, fields.startTime);
+  return [[at, at + Math.round(minutes * 60000)]];
+}
+
 export function buildSessionCommand(form, fields, {snapshot, calendarDay, randomId}) {
   const id = form.dataset.id;
-  const minutes = Number(fields.minutes);
   const session = snapshot.sessions.find(row => row.id === id);
-  if (session) {
-    const original = sessionDefaults(session, calendarDay);
-    const unchanged = fields.date === original.localDate
-      && fields.startTime === original.startTime
-      && minutes === Number(original.minutes);
-    if (unchanged) return {action: "session-edit", id, subjectId: fields.subjectId, preserveTime: true};
-  }
-  if (!fields.startTime) throw new Error("Enter a start time to change the recorded time.");
-  const at = studyTimestamp(fields.date, fields.startTime);
-  const end = at + Math.round(minutes * 60000);
+  const segments = editedSegments(session, fields, calendarDay);
+  if (!segments) return {action: "session-edit", id, subjectId: fields.subjectId, preserveTime: true};
   return {
     action: id ? "session-edit" : "session-save",
     id: id || randomId(),
     subjectId: fields.subjectId,
     kind: "manual",
-    segments: [[at, end]],
+    segments,
   };
 }
 
-export function buildPendingSessionPatch(fields) {
-  const minutes = Number(fields.minutes);
-  if (!fields.startTime || !Number.isFinite(minutes) || minutes < 1 || minutes > 720) {
+export function buildPendingSessionPatch(fields, command) {
+  if (!fields.subjectId) throw new Error("Select a subject before retrying.");
+  const ms = Math.round(Number(fields.minutes) * 60000);
+  if (!validDate(fields.date) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(fields.startTime)
+      || !Number.isFinite(ms) || ms < 1000 || ms > MAX_TIMER_SESSION_MS) {
     throw new Error("Enter a valid date, start time, and duration.");
   }
-  const at = studyTimestamp(fields.date, fields.startTime);
-  const end = at + Math.round(minutes * 60000);
-  return {subjectId: fields.subjectId, segments: [[at, end]]};
+  const segments = editedSegments(command, fields) ?? command.segments;
+  return {subjectId: fields.subjectId, segments};
 }
 
 export function buildOwnerCommand(formType, form, fields, randomId) {

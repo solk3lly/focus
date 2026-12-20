@@ -420,9 +420,12 @@ export function createAppHandlers(ctx) {
     subject: (form, fields) => change(buildOwnerCommand("subject", form, fields, randomId)),
     session: (form, fields) => change(buildSessionCommand(form, fields, {snapshot: state.snapshot, calendarDay: state.calendarDay, randomId})),
     "pending-session": (form, fields) => {
-      const patch = buildPendingSessionPatch(fields);
-      delete state.pendingErrors[form.dataset.id];
-      setDraft(state.timer, replacePendingSession(state.pending, form.dataset.id, patch));
+      const command = state.pending.find(row => row.id === form.dataset.id && row.action === "session-save");
+      if (!command) throw new Error("This session is no longer pending.");
+      if (state.syncing) throw new Error("Wait for the current sync to finish before editing.");
+      const patch = buildPendingSessionPatch(fields, command);
+      setDraft(state.timer, replacePendingSession(state.pending, command.id, patch));
+      delete state.pendingErrors[command.id];
       void syncPending();
     },
     consent: (form, fields) => change(buildDeleteCommand(form, fields)),

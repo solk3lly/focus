@@ -307,12 +307,16 @@ export function weekOverWeek(data, today, offset = 0, index = null) {
 
 function longestSessionIn(data, days, index = null) {
   let best = null;
+  // Only the daily slices inside this capsule's range count toward a session.
+  const totals = new Map();
   for (const day of days) {
     for (const session of day.sessions) {
-      if (!best || session.durationSeconds > best.seconds) {
+      const seconds = (totals.get(session.id) ?? 0) + session.durationSeconds;
+      totals.set(session.id, seconds);
+      if (!best || seconds > best.seconds) {
         best = {
           subject: displaySubject(data, session.subjectId, session.subjectName, index),
-          seconds: session.durationSeconds,
+          seconds,
         };
       }
     }
