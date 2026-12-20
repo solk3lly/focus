@@ -187,8 +187,335 @@
   display: block;
 }
 @media (prefers-reduced-motion: reduce) {
-  .meter > div {
+  .meter > div,
+  .meter > div::after,
+  .dd-radar-ring,
+  .dd-dash-pulse,
+  .dd-check-svg path,
+  .dd-pill-dot,
+  .dd-scan-ticker,
+  .dd-scan-modal,
+  .dd-scan-pill {
     animation: none !important;
-    transition: none;
+    transition: none !important;
   }
+}
+
+/* Signal Radar + Specular Shimmer + Auto-Close Open Folder modal & sidebar pill */
+.dd-tabular {
+  font-variant-numeric: tabular-nums;
+}
+.meter > div {
+  position: relative;
+  overflow: hidden;
+  transition: width 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.meter:not(.still) > div::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(105deg, transparent 20%, rgba(255, 255, 255, 0.38) 50%, transparent 80%);
+  transform: translateX(-100%);
+  animation: dd-shimmer 1.8s ease-in-out infinite;
+}
+@keyframes dd-shimmer {
+  to {
+    transform: translateX(100%);
+  }
+}
+.dd-scan-modal {
+  width: min(460px, 92vw);
+  padding: 20px;
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--ink);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.18);
+  animation: dd-modal-in 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.dd-scan-modal::backdrop {
+  background: rgba(18, 22, 30, 0.4);
+  backdrop-filter: blur(4px);
+}
+@keyframes dd-modal-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+.dd-scan-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+.dd-scan-header h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 650;
+}
+.dd-scan-stage {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  padding: 12px 0 8px;
+}
+.dd-radar {
+  position: relative;
+  width: 72px;
+  height: 72px;
+  display: grid;
+  place-items: center;
+}
+.dd-radar-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 1.5px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  opacity: 0;
+  animation: dd-radar-pulse 2.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+.dd-radar-ring.ring-2 {
+  animation-delay: 1.1s;
+}
+.dd-radar.is-indexing .dd-radar-ring {
+  animation-duration: 1.5s;
+}
+.dd-radar.is-success .dd-radar-ring,
+.dd-radar.is-error .dd-radar-ring {
+  animation: none;
+  opacity: 0;
+}
+@keyframes dd-radar-pulse {
+  0% {
+    transform: scale(0.58);
+    opacity: 0.7;
+  }
+  100% {
+    transform: scale(1.18);
+    opacity: 0;
+  }
+}
+.dd-radar-core {
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  background: var(--accent-tint);
+  color: var(--accent);
+  display: grid;
+  place-items: center;
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.25s ease, color 0.25s ease;
+}
+.dd-radar.is-success .dd-radar-core {
+  background: color-mix(in srgb, #16a34a 14%, transparent);
+  color: #16a34a;
+  animation: dd-pop 0.38s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.dd-radar.is-error .dd-radar-core {
+  background: color-mix(in srgb, #dc2626 14%, transparent);
+  color: #dc2626;
+}
+@keyframes dd-pop {
+  0% {
+    transform: scale(0.85);
+  }
+  60% {
+    transform: scale(1.06);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+.dd-signal-mark {
+  width: 28px;
+  height: 28px;
+}
+.dd-dash-pulse {
+  transform-origin: center;
+  animation: dd-morse 1.4s ease-in-out infinite;
+}
+@keyframes dd-morse {
+  0%, 100% {
+    opacity: 1;
+    transform: scaleX(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scaleX(0.82);
+  }
+}
+.dd-check-svg {
+  width: 26px;
+  height: 26px;
+}
+.dd-check-svg path {
+  stroke-dasharray: 28;
+  stroke-dashoffset: 28;
+  animation: dd-draw-check 0.35s 0.05s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+@keyframes dd-draw-check {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+.dd-scan-phase {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+.dd-scan-meter {
+  width: 100%;
+  display: grid;
+  gap: 8px;
+}
+.dd-scan-metrics {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.dd-scan-ticker {
+  width: 100%;
+  text-align: center;
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  animation: dd-ticker-in 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes dd-ticker-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.dd-scan-errors {
+  margin-top: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--canvas);
+  overflow: hidden;
+}
+.dd-scan-errors-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+}
+.dd-scan-error-list {
+  list-style: none;
+  margin: 0;
+  padding: 6px;
+  max-height: 180px;
+  overflow: auto;
+  display: grid;
+  gap: 2px;
+}
+.dd-scan-error-list li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 6px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: #dc2626;
+}
+.dd-scan-error-list li span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+}
+.dd-scan-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+.dd-scan-actions button,
+.dd-btn-primary,
+.dd-btn-secondary,
+.dd-btn-danger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 13px;
+  border-radius: 8px;
+  font: 600 13px var(--font-body);
+  cursor: pointer;
+}
+.dd-btn-primary {
+  background: var(--accent);
+  color: var(--accent-ink);
+  border: 1px solid transparent;
+}
+.dd-btn-secondary {
+  background: var(--raised);
+  color: var(--ink);
+  border: 1px solid var(--line);
+}
+.dd-btn-danger {
+  background: color-mix(in srgb, #dc2626 10%, transparent);
+  color: #dc2626;
+  border: 1px solid color-mix(in srgb, #dc2626 24%, transparent);
+}
+.dd-scan-pill {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  margin: 6px 0;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--raised);
+  animation: dd-modal-in 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.dd-scan-pill.is-success {
+  border-color: color-mix(in srgb, #16a34a 35%, transparent);
+  color: #16a34a;
+}
+.dd-scan-pill-main {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 6px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+}
+.dd-scan-pill-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.dd-scan-pill-label {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+.dd-pill-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: dd-morse 1.2s ease-in-out infinite;
 }
