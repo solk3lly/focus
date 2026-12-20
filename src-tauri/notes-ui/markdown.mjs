@@ -48,7 +48,7 @@ export async function withPrintPreview(source,{mount,ready,print}){
 }
 export function parseMarkdown(source,{indexOnly=false,legacyLinks=false}={}){
  const bom=source.startsWith("\ufeff")?1:0
- const ast=parser.parse(source.slice(bom)),outline=[],links=[],images=[],imageLinks=[],tasks=[],tags=new Set(),blocks=[]
+ const ast=parser.parse(source.slice(bom)),outline=[],links=[],images=[],imageLinks=[],tasks=[],openTasks=[],tags=new Set(),blocks=[]
  let meta={},yamlError=''
  const span=n=>[n.position.start.offset+bom,n.position.end.offset+bom]
  const definitions=new Map()
@@ -65,6 +65,10 @@ export function parseMarkdown(source,{indexOnly=false,legacyLinks=false}={}){
    }else if(n.type==='listItem'&&typeof n.checked==='boolean'){
      const pos=from+raw.search(/\[[ xX]\]/)+1
      tasks.push(pos);n.data={hProperties:{dataTask:pos}}
+     if(n.checked===false&&openTasks.length<6){
+       const label=toString(n).replace(/^\[[\sxX]\]\s*/,'').replace(/\s+/g,' ').trim()
+       if(label)openTasks.push(label)
+     }
    }else if(['linkReference','imageReference'].includes(n.type)){
      const def=definitions.get(n.identifier)
      if(def){n.type=n.type==='linkReference'?'link':'image';n.url=def.url}
@@ -99,7 +103,7 @@ export function parseMarkdown(source,{indexOnly=false,legacyLinks=false}={}){
    }
  })
  for(const tag of [].concat(meta.tags||[]))if(typeof tag==='string')tags.add(tag)
- const data={outline,links,images,imageLinks,tasks,meta,yamlError,tags:[...tags],blocks}
+ const data={outline,links,images,imageLinks,tasks,openTasks,meta,yamlError,tags:[...tags],blocks}
  if(indexOnly)return data
  const tree=renderer.runSync(ast)
  let h=0
