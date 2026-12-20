@@ -535,3 +535,14 @@ fn auto_rename_reports_pending_rename_journal_immediately() {
         .unwrap_err();
     assert!(err.to_string().to_lowercase().contains("pending rename"), "got: {err}");
 }
+
+#[test]
+fn single_file_identifies_viewer() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("main.rs");
+    fs::write(&file, "fn main() {}").unwrap();
+    let mut notes = Notes::new(dir.path().join("config"));
+    let grant = notes.grant(file, true).unwrap();
+    assert_eq!(grant["kind"], "code");
+    assert_eq!(grant["size"], 12);
+}

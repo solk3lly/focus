@@ -127,6 +127,14 @@ impl Notes {
         self.grant_inner(path, file, true)
     }
     fn grant_inner(&mut self, path: PathBuf, file: bool, persist: bool) -> Result<Value> {
+        if path
+            .file_name()
+            .and_then(|x| x.to_str())
+            .is_some_and(is_hidden_segment)
+            || fs::symlink_metadata(&path)?.is_symlink()
+        {
+            return Err(invalid());
+        }
         let path = path.canonicalize()?;
         let name = path
             .file_name()
@@ -151,6 +159,11 @@ impl Notes {
         let id = format!("{:x}", OsRng.next_u64());
         let key = hash(folder.as_os_str().as_encoded_bytes());
         let single = file.then(|| name.clone());
+        let size = if file {
+            Some(path.metadata()?.len())
+        } else {
+            None
+        };
         if !file && persist {
             let scope = self.scope_file();
             if let Some(parent) = scope.parent() {
@@ -169,7 +182,9 @@ impl Notes {
             name: name.clone(),
             auto_restored: !persist,
         });
-        Ok(json!({"id":id,"name":name,"single":single}))
+        Ok(
+            json!({"id":id,"name":name,"single":single,"kind":single.as_deref().map(classify_file),"size":size}),
+        )
     }
     // Only the native Save As dialog supplies the destination. Never give
     // a single-file workspace access to a sibling via a caller-supplied path.
@@ -184,7 +199,14 @@ impl Notes {
             .file_name()
             .and_then(|n| n.to_str())
             .ok_or_else(invalid)?;
-        if arg["path"] != source || !dest.is_absolute() || !valid(name) || !markdown(name) {
+        if arg["path"] != source
+            || !dest.is_absolute()
+            || !valid(name)
+            || !(markdown(source) && markdown(name)
+                || is_editable_text(source)
+                    && file_ext(source) == file_ext(name)
+                    && is_editable_text(name))
+        {
             return Err(invalid());
         }
         let draft = self
@@ -493,9 +515,8 @@ pub fn picker(mode: &str) -> Result<Option<PathBuf>> {
         "folder" => cmd.args(["--directory", "--title=Open Folder"]),
         "copy" => cmd.args([
             "--save",
-            "--title=Save a new Markdown copy",
+            "--title=Save a new text copy",
             "--filename=Copy.md",
-            "--file-filter=Markdown | *.md *.markdown *.MD",
         ]),
         "pdf" => cmd.args([
             "--save",
@@ -509,10 +530,7 @@ pub fn picker(mode: &str) -> Result<Option<PathBuf>> {
             "--confirm-overwrite",
             "--filename=focus-settings.json",
         ]),
-        _ => cmd.args([
-            "--title=Open Markdown",
-            "--file-filter=Markdown | *.md *.markdown *.MD",
-        ]),
+        _ => cmd.args(["--title=Open File"]),
     };
     let out = cmd.output()?;
     if out.status.code() == Some(1) {

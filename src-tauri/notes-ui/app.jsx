@@ -16,7 +16,7 @@ import {indexEntries,record} from './index.mjs'
 import {renamePlan} from '../ui/notes/links.mjs'
 import {parseMarkdown} from './markdown.mjs'
 import {attachContext,openDailyNote} from './context.mjs'
-import { useState, useRef, useEffect, useReducer } from 'react'
+import { lazy,Suspense,useState, useRef, useEffect, useReducer } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   FolderOpen,FileText,PanelLeft,Columns2,Maximize2,Minimize2,Save,MoreHorizontal,X,
@@ -28,6 +28,8 @@ import { documentWriter } from '../ui/notes/documents.mjs'
 import { command, chooseFolder, chooseFile, readNote, saveNote } from '../ui/notes/files.mjs'
 import { folderJob } from '../ui/notes/folder-job.mjs'
 
+const CodeEditor=lazy(()=>import('./viewers/code-editor.jsx'))
+const viewers={code:CodeEditor}
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms))
 const fileName = (path) => path.split('/').pop()
 const message = (e) => String(e?.message || e)
@@ -384,7 +386,7 @@ function App({ desktop }) {
     setSidebar(true)
     setFocus(false)
     if (next.single) {
-      s.files.set(next.single, { path: next.single })
+      s.files.set(next.single, { path: next.single,kind:next.kind,size:next.size })
       await open(next.single)
     } else void scan(null,!!s.intent)
   }
@@ -502,11 +504,11 @@ function App({ desktop }) {
               if (next) await enter(next)
               return
             }
-            ask('Save draft as', 'Copy.md', async (path) => {
+            ask('Save draft as', 'Copy '+fileName(doc.path), async (path) => {
               await op('create', path, { text: doc.writer.source() })
               await op('discard', doc.path)
               remove(doc)
-              s.files.set(path, { path })
+              s.files.set(path, { path,kind:doc.kind })
               await open(path)
             })
           },
@@ -816,6 +818,11 @@ function App({ desktop }) {
       <Button icon={FileText} label="Open File" action={run(() => choose('file'))} show />
     </>
   )
+  const Viewer=viewers[doc?.kind]
+  const external=(app='system')=>run(async()=>{
+    await flush(doc)
+    await op('open-external',doc.path,{app})
+  })()
   const font=prefs.notesFontSize||16
   return (
     <main className={'notes' + (focus ? ' focused' : '')} aria-busy={s.busy}>
@@ -871,7 +878,12 @@ function App({ desktop }) {
         {doc&&(doc.conflict||doc.error)&&<div className="notice" role="alert">
           <TriangleAlert/>{doc.error||'File changed externally'}<button onClick={run(compare)}>Compare</button>
         </div>}
-        {markdown ? <>
+        {Viewer?<Suspense fallback={<p role="status">Opening file…</p>}>
+          <Viewer key={doc.path} doc={doc} workspaceId={ws.id} path={doc.path} kind={doc.kind} size={s.files.get(doc.path)?.size}
+            files={s.files} zoom={zoom} autoFit={autoFit} onZoom={changeZoom} font={font}
+            wrap={prefs.notesWrap??true} changed={changed} onSave={run(()=>flush(doc))}
+            onOpenVSCode={()=>external('vscode')} onOpenExternal={()=>external()} onReveal={()=>external('reveal')}/>
+        </Suspense>:markdown ? <>
           {!minimal&&<header className="edit-tools">
             <input className="dd-title" key={doc.path} aria-label="Note title" readOnly={!library}
               defaultValue={fileName(doc.path).replace(/\.(md|markdown)$/i,'')}

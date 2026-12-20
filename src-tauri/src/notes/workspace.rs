@@ -269,7 +269,7 @@ impl Notes {
         let paired =
             !owner.is_empty() && fs::read_to_string(&pair).ok() == Some(hash(owner.as_bytes()));
         if arg["op"] == "current" {
-            return Ok(json!({"id":w.id,"single":w.single,"name":w.name,"paired":paired}));
+            return Ok(json!({"id":w.id,"single":w.single,"kind":w.single.as_deref().map(classify_file),"name":w.name,"paired":paired}));
         }
         if arg["id"] != w.id || w.single.is_some() {
             return Err(invalid());

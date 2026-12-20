@@ -399,3 +399,4 @@
  @keyframes scanPulse {to{transform:scale(1.55);opacity:0}}
  @keyframes drawCheck {from{stroke-dashoffset:24}}
 }
+.notes .dd-code .cm-content {font-family:var(--font-mono,monospace);padding:12px 8px 35vh}
