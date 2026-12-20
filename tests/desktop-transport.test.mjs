@@ -57,6 +57,56 @@ test("Native clock accounts for pauses, ordered IPC, idle and Spark rollover",as
 import {registerSettings} from "../src-tauri/ui/settings.mjs";
 import {clientStateSaved, patchClientState} from "../src/public/core/client-state.mjs";
 
+function settingsNodes() {
+  return {strong:{}, output:{}, section:{hidden:true}, p:{}, small:{},
+    ".desktop-update":{dataset:{}}, ".download-count":{},
+    progress:{setAttribute(){},removeAttribute(key){delete this[key];}}};
+}
+
+test("Update progress reports measured bytes, handles missing lengths and clears after verification", async ctx => {
+  const nodes = settingsNodes();
+  const controls = Array.from({length:7}, () => ({classList:{toggle(){}}}));
+  const state = {phase:"downloading", bytes:2500000, total:10000000};
+  let Settings;
+  globalThis.document = {documentElement:{lang:"en"}};
+  globalThis.customElements = {define(_, component){Settings = component;}};
+  globalThis.HTMLElement = class {
+    isConnected = true;
+    querySelectorAll(){return controls;}
+    querySelector(name){return nodes[name];}
+  };
+  registerSettings(async name => name==="update_status" ? state : "");
+  const settings = new Settings();
+  ctx.after(() => {
+    settings.disconnectedCallback();
+    delete globalThis.document;
+    delete globalThis.customElements;
+    delete globalThis.HTMLElement;
+  });
+  const tick = () => new Promise(resolve=>setImmediate(resolve));
+  settings.connectedCallback();
+  await tick();
+  assert.equal(nodes.progress.value / nodes.progress.max, .25);
+  assert.match(nodes[".download-count"].textContent,/25%/);
+  for(const total of [0, null, 1]) {
+    state.total = total;
+    settings.refreshLocale();
+    await tick();
+    assert.equal(nodes.progress.value, undefined);
+    assert.doesNotMatch(nodes[".download-count"].textContent, /%|NaN|Infinity/);
+  }
+  for(const phase of ["verifying","installing","restarting","installed","changed"]) {
+    Object.assign(state,{phase,next:"0.1.7",installable:false});
+    settings.refreshLocale();
+    await tick();
+    assert.equal(nodes[".desktop-update"].dataset.phase,phase);
+    assert.equal(nodes.progress.hidden,true);
+    assert.equal(nodes[".download-count"].textContent,"");
+    assert.ok(nodes.output.textContent);
+    assert.equal(controls[3].hidden,phase!=="installed");
+  }
+});
+
 test("Restart waits for client preferences to reach the database", async () => {
   const options = {sessionId:"member", delayMs:5, fetchFn:async () => new Response("{}")};
   const saving = patchClientState({appearance:"dark"}, options);
@@ -69,7 +119,7 @@ test("Shared Settings offers restart after installation and requires confirmatio
   const button = () => ({focus(){}, classList:{toggle(){}}});
   const controls = Array.from({length:7}, button);
   const [, ,install,restart,cancel,confirm] = controls;
-  const nodes = {strong:{}, output:{}, section:{hidden:true}, p:{}, small:{}};
+  const nodes = settingsNodes();
   let Settings, blocked = null, calls = 0;
   const state = {phase:"ready",version:"0.1.3",next:"0.1.4",installable:true};
   globalThis.document = {documentElement:{lang:"id-ID"}};
@@ -129,7 +179,7 @@ test("Desktop settings keeps failed update message visible and splits notificati
   const {registerPreferences} = await import("../src-tauri/ui/controls.mjs");
   const controls = Array.from({length:7}, () => ({focus(){}, classList:{toggle(){}}}));
   const [,,install] = controls;
-  const nodes = {strong:{}, output:{}, section:{hidden:true}, p:{}, small:{}};
+  const nodes = settingsNodes();
   const state = {phase:"ready",version:"0.1.4",next:"0.1.5",installable:true};
   let Settings, Preferences;
   const makeEl = () => ({children:[], listeners:{}, setAttribute(){}, append(...items){this.children.push(...items);}, replaceChildren(...items){this.children=items;}});

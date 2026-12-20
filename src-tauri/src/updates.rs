@@ -13,6 +13,7 @@ pub struct Updates {
     ready: Option<(Update, Vec<u8>)>,
     installed: Option<Update>,
     progress: u64,
+    total: Option<u64>,
 }
 type Store = Mutex<Updates>;
 fn appimage() -> bool {
@@ -31,13 +32,54 @@ fn trusted(url: &Url) -> bool {
         && url.password().is_none()
         && url.path().starts_with("/solk3lly/focus/releases/download/")
 }
+// A package replaced outside the running app may already be the verified update.
+// Only the original installation path is eligible. Never enable writes to a different inode.
+fn replacement_path(app: &AppHandle) -> Option<std::path::PathBuf> {
+    let path = native_update::install_location()?;
+    (tauri::process::current_binary(&app.env()).ok()? == path).then_some(path)
+}
+
+impl Updates {
+    fn begin_replacement_check(&mut self) -> Option<Update> {
+        if self.phase != "ready" {
+            return None;
+        }
+        let (update, _) = self.ready.take()?;
+        self.phase = "verifying";
+        Some(update)
+    }
+
+    fn finish_replacement_check(&mut self, update: Update, verified: bool) {
+        self.installed = verified.then_some(update);
+        self.phase = if self.installed.is_some() {
+            "installed"
+        } else {
+            "changed"
+        };
+    }
+}
+
 #[tauri::command]
-pub fn update_status(updates: State<Store>, timer: State<Mutex<Timer>>) -> Value {
-    let state = updates.lock().unwrap();
-    json!({"phase":state.phase,"bytes":state.progress,"version":env!("CARGO_PKG_VERSION"),
+pub fn update_status(app: AppHandle, updates: State<Store>, timer: State<Mutex<Timer>>) -> Value {
+    let mut state = updates.lock().unwrap();
+    let can_install = installable();
+    if !can_install && state.phase == "ready" {
+        if let Some(path) = replacement_path(&app) {
+            if let Some(update) = state.begin_replacement_check() {
+                tauri::async_runtime::spawn_blocking(move || {
+                    let verified = native_update::valid_replacement(&path, &update);
+                    app.state::<Store>()
+                        .lock()
+                        .unwrap()
+                        .finish_replacement_check(update, verified);
+                });
+            }
+        }
+    }
+    json!({"phase":state.phase,"bytes":state.progress,"total":state.total,"version":env!("CARGO_PKG_VERSION"),
         "next":state.installed.as_ref().or_else(||state.ready.as_ref().map(|(u,_)|u)).map(|u|&u.version),
         "timerActive":timer.lock().unwrap().has_session(),
-        "installable":installable()})
+        "installable":can_install})
 }
 #[tauri::command]
 pub fn check_updates(app: AppHandle) {
@@ -45,7 +87,13 @@ pub fn check_updates(app: AppHandle) {
     let mut state = shared.lock().unwrap();
     if matches!(
         state.phase,
-        "checking" | "downloading" | "installing" | "ready" | "installed" | "restarting"
+        "checking"
+            | "downloading"
+            | "verifying"
+            | "installing"
+            | "ready"
+            | "installed"
+            | "restarting"
     ) {
         return;
     }
@@ -67,6 +115,7 @@ pub fn check_updates(app: AppHandle) {
     };
     state.phase = "checking";
     state.progress = 0;
+    state.total = None;
     drop(state);
     tauri::async_runtime::spawn(async move {
         let shared = app.state::<Store>();
@@ -116,7 +165,14 @@ async fn download(
     state.lock().unwrap().phase = "downloading";
     // The plugin verifies the artifact and signed version before returning any bytes.
     let bytes = update
-        .download(|n, _| state.lock().unwrap().progress += n as u64, || {})
+        .download(
+            |n, total| {
+                let mut state = state.lock().unwrap();
+                state.progress += n as u64;
+                state.total = total.filter(|len| *len > 0 && *len >= state.progress);
+            },
+            || state.lock().unwrap().phase = "verifying",
+        )
         .await
         .map_err(|_| "rejected")?;
     if !appimage() && !native_update::compatible(&bytes) {
@@ -165,7 +221,7 @@ fn restart_allowed(phase: &str, timer_active: bool) -> Result<(), &'static str> 
     }
     if matches!(
         phase,
-        "checking" | "downloading" | "ready" | "installing" | "restarting"
+        "checking" | "downloading" | "verifying" | "ready" | "installing" | "restarting"
     ) {
         return Err("busy");
     }
@@ -210,6 +266,7 @@ fn restart_waits_for_installation_and_timer() {
     for phase in [
         "checking",
         "downloading",
+        "verifying",
         "ready",
         "installing",
         "restarting",
@@ -290,6 +347,21 @@ mod release_tests {
         assert!(updater.restore_update(wrong).is_err());
         let update = updater.restore_update(manifest("0.1.1")).unwrap().unwrap();
         assert!(update.verify(b"invalid").is_err());
+        let mut state = Updates {
+            phase: "ready",
+            ready: Some((update, vec![])),
+            ..Default::default()
+        };
+        let update = state.begin_replacement_check().unwrap();
+        assert!(state.begin_replacement_check().is_none());
+        assert!(state.ready.is_none());
+        assert_eq!(restart_allowed(state.phase, false), Err("busy"));
+        state.finish_replacement_check(update.clone(), false);
+        assert_eq!(state.phase, "changed");
+        assert!(state.installed.is_none());
+        state.finish_replacement_check(update, true);
+        assert_eq!(state.phase, "installed");
+        assert_eq!(state.installed.unwrap().version, "0.1.1");
     }
 
     #[test]
@@ -314,6 +386,32 @@ mod release_tests {
         update
             .verify(&bytes)
             .expect("Signature must match the configured public key");
+        // Exercise the external-replacement route with a real signed file, never the live install.
+        let trial = env::temp_dir().join(format!("focus-replacement-{}", std::process::id()));
+        fs::create_dir(&trial).unwrap();
+        let replacement = trial.join("focus");
+        fs::write(&replacement, &bytes).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&replacement, fs::Permissions::from_mode(0o700)).unwrap();
+        let mut state = Updates {
+            phase: "ready",
+            ready: Some((update.clone(), Vec::new())),
+            ..Default::default()
+        };
+        let candidate = state.begin_replacement_check().unwrap();
+        let valid = native_update::valid_replacement(&replacement, &candidate);
+        state.finish_replacement_check(candidate, valid);
+        assert_eq!(state.phase, "installed");
+        assert_eq!(state.installed.as_ref().unwrap().version, version);
+        assert!(restart_allowed(state.phase, false).is_ok());
+        assert_eq!(restart_allowed(state.phase, true), Err("timer"));
+        fs::write(&replacement, &bytes[..bytes.len() - 1]).unwrap();
+        assert!(!native_update::valid_replacement(
+            &replacement,
+            state.installed.as_ref().unwrap()
+        ));
+        fs::remove_file(&replacement).unwrap();
+        fs::remove_dir(trial).unwrap();
         assert!(client(version)
             .restore_update(manifest.clone())
             .unwrap()
@@ -333,14 +431,14 @@ mod release_tests {
     #[ignore = "requires the public GitHub release and local release directory"]
     fn verify_public_release() {
         let dir = PathBuf::from(env::var_os("FOCUS_RELEASE_DIR").expect("FOCUS_RELEASE_DIR"));
-        let updater = client("0.1.5");
+        let updater = client("0.1.6");
         let current = client(env!("CARGO_PKG_VERSION"));
         tauri::async_runtime::block_on(async {
             let mut update = updater
                 .check()
                 .await
                 .expect("check public manifest")
-                .expect("newer release for 0.1.5");
+                .expect("newer release for 0.1.6");
             assert_eq!(update.version, env!("CARGO_PKG_VERSION"));
             assert!(trusted(&update.download_url));
             let expected: Value =

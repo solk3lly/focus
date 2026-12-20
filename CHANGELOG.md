@@ -2,13 +2,29 @@
 
 Release history is organized by product, newest first. All publication timestamps use **UTC** (note that `v0.1.4` and `v0.1.5` fall on `2026-12-20` in `UTC+08:00`).
 
-GitHub branches have separate histories. `main` tracks the Web app, `desktop` tracks Focus Desktop (`v0.1.2`–`v0.1.6`), and `improvements/study-workflows` points to `v0.1.4` (`88921a2`).
+GitHub branches have separate histories. `main` tracks the Web app, `desktop` tracks Focus Desktop (`v0.1.2`–`v0.1.7`), and `improvements/study-workflows` points to `v0.1.4` (`88921a2`).
 
 ## Focus Desktop
 
 Desktop release assets (`focus-linux-x86_64`, `focus-linux-x86_64.sig`, `latest.json`) are updates for **existing Linux x86-64 installations** requiring local PostgreSQL. They are not first-time installers. Automatic GitHub source archives are repository snapshots, not Desktop installers.
 
-### v0.1.6 — 2026-12-20 UTC
+### v0.1.7 — 2026-12-20 UTC
+
+**Follow updates from download through restart in Focus and Odd Subject.**
+
+#### Upgrade notes
+- Open **Settings → Desktop app & updates** and choose **Check for Updates**. The new indicators appear on subsequent updates once v0.1.7 is running.
+- If an older window says to open your installed copy, save your work, choose **Quit Focus** from the tray and reopen Focus Desktop first.
+- Upgrading from v0.1.6 keeps the existing database and requires no migration.
+
+#### New
+- A download bar shows the percentage and transferred size. If the server omits the file size, Focus shows the amount received and a moving indicator.
+- A small ring accompanies the status while Focus checks, verifies, installs and restarts. The indicators respect the system's reduced motion setting.
+
+#### Fixed
+- **Restart now** appears when the latest signed release has already replaced the running executable at its original installation path. Focus verifies the file again before restarting and keeps the existing safeguards for active timers and pending saves.
+
+### v0.1.6 — 2026-12-20 03:10:23 UTC
 
 **Focus fits smaller windows and preserves recorded study intervals when you retry a save.**
 

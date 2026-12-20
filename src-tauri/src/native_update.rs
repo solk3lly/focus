@@ -13,13 +13,19 @@ use tauri_plugin_updater::Update;
 pub const TARGET: &str = "linux-x86_64-native";
 const NAME: &str = "io.github.solk3lly.focus";
 
-pub fn installed_path() -> Option<PathBuf> {
+pub fn install_location() -> Option<PathBuf> {
     if cfg!(debug_assertions) || !cfg!(target_arch = "x86_64") {
         return None;
     }
-    let path = PathBuf::from(env::var_os("HOME")?)
-        .join(".local/bin")
-        .join(NAME);
+    Some(
+        PathBuf::from(env::var_os("HOME")?)
+            .join(".local/bin")
+            .join(NAME),
+    )
+}
+
+pub fn installed_path() -> Option<PathBuf> {
+    let path = install_location()?;
     if env::current_exe().ok()? != path {
         return None;
     }

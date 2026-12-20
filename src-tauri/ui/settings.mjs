@@ -1,5 +1,10 @@
 const t = (id, en) => document.documentElement.lang.startsWith("id") ? id : en;
 export const releaseNotes = {
+  "0.1.7": () => [
+    t("Pantau unduhan di Pengaturan. Persentase muncul jika ukuran berkas diketahui.", "Track downloads in Settings. You’ll see a percentage when the file size is known."),
+    t("Indikator berputar saat Focus memeriksa tanda tangan, memasang pembaruan, dan memulai ulang. Animasi mengikuti pengaturan gerakan sistem.", "A ring shows when Focus is verifying, installing or restarting. It stays still if you prefer reduced motion."),
+    t("Jika pembaruan sudah terpasang di luar aplikasi, tombol Mulai ulang sekarang muncul setelah Focus memverifikasi berkas tersebut.", "If the latest update was installed outside the app, Restart now appears once Focus verifies the file.")
+  ],
   "0.1.6": () => [
     t("Tombol timer tetap terlihat di jendela pendek. Petunjuk pintasan tidak lagi menutupi status jeda.", "Timer controls fit shorter windows, and shortcut hints leave the pause status visible."),
     t("Tampilan Kalender, Statistik, Progres, dan Pengaturan lebih rapi di jendela sempit.", "Calendar tasks, Stats charts, Progress filters and Settings now fit narrow windows more comfortably."),
@@ -61,23 +66,55 @@ export async function whatsNew(invoke, first = false) {
   dialog.showModal();
 }
 
-function statusText({phase,bytes,next,installable}) {
+function statusText({phase,next,installable}) {
   return ({
     unconfigured:t("Kunci publik pembaruan belum dikonfigurasi.", "The update public key has not been configured."),
     configuration:t("Konfigurasi pembaruan tidak valid.", "Invalid update configuration."),
     offline:t("Rilis belum tersedia atau koneksi gagal.", "Release unavailable or connection failed."),
     checking:t("Memeriksa pembaruan…","Checking for updates…"),
     current:t("Versi terbaru sudah digunakan.", "Focus is up to date."),
-    downloading:t("Mengunduh… ", "Downloading… ") + (bytes/1048576).toFixed(1) + " MB",
+    downloading:t("Mengunduh…", "Downloading…"),
+    verifying:t("Memeriksa tanda tangan…", "Verifying signature…"),
+    changed:t("Berkas Focus berubah dan tidak cocok dengan pembaruan terverifikasi. Periksa kembali sebelum memulai ulang.", "The installed file changed and could not be verified. Check for updates again before restarting."),
     ready:t("Tanda tangan terverifikasi untuk ", "Signature verified for ") + next + (installable ? "" : t(". Jalankan Focus yang terpasang untuk memperbarui.", ". Open your installed copy of Focus to update.")),
-    installing:t("Memasang…","Installing…"),
+    installing:t("Memperbarui Focus…","Updating Focus…"),
     installed:t(`Versi ${next} sudah terpasang. Mulai ulang untuk menggunakannya.`, `Version ${next} is installed. Restart to use it.`),
-    restarting:t("Memulai ulang…", "Restarting…"),
+    restarting:t("Memulai ulang Focus…", "Restarting Focus…"),
     incompatible:t("Rilis ini tidak mendukung instalasi Linux Anda.", "This release is incompatible with your Linux installation."),
     missing:t("Belum ada rilis publik. Coba lagi nanti.", "No public release is available yet. Try again later."),
     failed:t("Pemasangan gagal. Versi lama tetap tersedia.", "Installation failed. Your previous version is still available."),
     rejected:t("Unduhan atau verifikasi gagal. Versi saat ini tetap digunakan.","Download or verification failed. Your current version is unchanged.")
   })[phase] || "";
+}
+
+const activePhases = ["checking","downloading","verifying","installing","restarting"];
+
+function renderProgress(panel, output, count, bar, state, message) {
+  const {phase, bytes = 0, total} = state;
+  panel.dataset.phase = phase;
+  panel.hidden = !message;
+  if (output.textContent !== message) output.textContent = message;
+  bar.hidden = count.hidden = phase !== "downloading";
+  if (bar.hidden) {
+    count.textContent = "";
+    return;
+  }
+  bar.setAttribute("aria-label", t("Unduhan pembaruan", "Update download"));
+  const mb = n => (n / 1e6).toFixed(1);
+  if (total > 0 && bytes <= total) {
+    bar.max = total;
+    bar.value = bytes;
+    count.textContent = `${Math.floor(bytes * 100 / total)}% · ${mb(bytes)} / ${mb(total)} MB`;
+  } else {
+    bar.removeAttribute("value");
+    count.textContent = `${mb(bytes)} MB`;
+  }
+}
+
+// Keep the short action label readable even on a fast local install.
+function showActionBriefly() {
+  if (document.hidden || !globalThis.matchMedia?.("(prefers-reduced-motion: no-preference)").matches) return;
+  return new Promise(resolve => setTimeout(resolve, 550));
 }
 
 function restartMessage(reason) {
@@ -95,12 +132,16 @@ export function registerSettings(invoke, restartBlock = () => null) {
       this.innerHTML = `
         <h4 data-heading="updates"></h4>
         <strong></strong>
+        <div class="desktop-update" hidden>
+          <output role="status" aria-atomic="true"></output>
+          <span class="download-count" aria-hidden="true" hidden></span>
+          <progress hidden></progress>
+        </div>
         <div>
           <button type="button"></button><button type="button"></button>
           <button type="button" hidden class="desktop-primary"></button>
           <button type="button" hidden></button>
         </div>
-        <output role="status"></output>
         <section hidden>
           <p role="status"></p>
           <div><button type="button"></button><button type="button" class="desktop-primary"></button></div>
@@ -109,8 +150,12 @@ export function registerSettings(invoke, restartBlock = () => null) {
         <div><button type="button"></button></div><small></small>`;
       const [check,news,install,restart,cancel,confirm,keys] = this.querySelectorAll("button");
       const output = this.querySelector("output");
+      const panel = this.querySelector(".desktop-update");
+      const count = this.querySelector(".download-count");
+      const bar = this.querySelector("progress");
+      const display = (state, message = statusText(state)) => renderProgress(panel, output, count, bar, state, message);
       const prompt = this.querySelector("section");
-      let pending = false, error = "", generation = 0;
+      let pending = false, error = "", generation = 0, action = "";
       const applyCopy = () => {
         const updatesHeading = this.querySelector('[data-heading="updates"]');
         const shortcutsHeading = this.querySelector('[data-heading="shortcuts"]');
@@ -131,11 +176,12 @@ export function registerSettings(invoke, restartBlock = () => null) {
         clearTimeout(this.timeout);
         if (!this.isConnected) return;
         const current = ++generation;
-        const [state, shortcuts] = await Promise.all([invoke("update_status"),invoke("shortcut_status")]);
+        const [reported, shortcuts] = await Promise.all([invoke("update_status"),invoke("shortcut_status")]);
         if (!this.isConnected || generation !== current) return;
+        const state = action ? {...reported,phase:action} : reported;
         this.querySelector("strong").textContent = "Focus Desktop · " + state.version;
         const installed = state.phase === "installed";
-        const busy = ["checking","downloading","installing","ready","restarting"].includes(state.phase);
+        const busy = activePhases.includes(state.phase) || state.phase === "ready";
         check.disabled = busy || installed || !prompt.hidden;
         install.hidden = state.phase !== "ready" || !state.installable;
         restart.hidden = busy || (!installed && !state.installable);
@@ -144,8 +190,7 @@ export function registerSettings(invoke, restartBlock = () => null) {
         restart.classList.toggle("desktop-primary", installed);
         if (restart.hidden) prompt.hidden = true;
         const hint = state.timerActive && installed ? " " + restartMessage("timer") : "";
-        const message = error || statusText(state) + hint;
-        if (output.textContent !== message) output.textContent = message;
+        display(state, error || statusText(state) + hint);
         const enabled = shortcuts && shortcuts !== "unavailable";
         keys.disabled = ["pending","stopping"].includes(shortcuts);
         keys.textContent = enabled ? t("Nonaktifkan pintasan global","Disable global shortcuts") : t("Aktifkan pintasan global","Enable global shortcuts");
@@ -155,7 +200,7 @@ export function registerSettings(invoke, restartBlock = () => null) {
           stopping:"…", unavailable:t("Portal pintasan tidak tersedia atau izin ditolak.", "Shortcut portal unavailable or permission denied.")
         })[shortcuts] ?? shortcuts;
         keys.onclick = () => run("shortcuts_enable", {enable:!enabled});
-        if (this.isConnected) this.timeout = setTimeout(refresh, 1200);
+        if (this.isConnected) this.timeout = setTimeout(refresh, activePhases.includes(state.phase) ? 200 : 1200);
         return state;
       };
       this.refreshLocale = () => {
@@ -165,18 +210,26 @@ export function registerSettings(invoke, restartBlock = () => null) {
       const run = async (command,args) => {
         error = "";
         let failed = false;
-        try { await invoke(command,args); }
+        try {
+          const request = invoke(command,args);
+          if (command === "install_update") await Promise.all([request, showActionBriefly()]);
+          else await request;
+        }
         catch { failed = true; }
+        if (command === "install_update") action = "";
         const state = await refresh();
         if (failed && state?.phase !== "failed") {
           error = t("Operasi gagal.", "Action failed.");
-          if (output.textContent !== error) output.textContent = error;
+          display({phase:"failed"},error);
         }
       };
       check.onclick = () => run("check_updates");
       news.onclick = () => whatsNew(invoke);
       install.onclick = async () => {
-        install.disabled = true;
+        if (install.disabled) return;
+        install.disabled = install.hidden = true;
+        action = "installing";
+        display({phase:action});
         try { await run("install_update"); }
         finally { install.disabled = false; }
         if (!restart.hidden && check.disabled) restart.focus();
@@ -197,13 +250,17 @@ export function registerSettings(invoke, restartBlock = () => null) {
         if (pending || prompt.hidden) return;
         pending = confirm.disabled = cancel.disabled = true;
         try {
+          action = "restarting";
+          prompt.hidden = restart.hidden = true;
+          display({phase:action});
+          await showActionBriefly();
           const reason = await restartBlock();
           if (reason) throw reason;
           if (!this.isConnected) return;
           await invoke("restart_desktop");
-          error = statusText({phase:"restarting"});
         } catch (reason) {
           pending = confirm.disabled = cancel.disabled = false;
+          action = "";
           error = restartMessage(reason);
         }
         prompt.hidden = true;
