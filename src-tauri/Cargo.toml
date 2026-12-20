@@ -8,6 +8,8 @@ publish = false
 tauri-build = "2"
 
 [dependencies]
+calamine = "0.40"
+zip = {version="9",default-features=false,features=["deflate"]}
 base64 = "0.21"
 gtk = "0.19"
 webkit2gtk = "3.1"

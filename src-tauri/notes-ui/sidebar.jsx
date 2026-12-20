@@ -1,4 +1,4 @@
-import {matchesNote} from './search.mjs'
+import { matchesNote } from './search.mjs'
 import { useMemo, useState } from 'react'
 import {
   PanelLeft,
@@ -64,7 +64,7 @@ export function Sidebar({
   const allEntries = useMemo(() => {
     const list = files instanceof Map ? [...files.values()] : Object.values(files || {})
     return sortTreeEntries(list)
-  }, [files,files?.size])
+  }, [files, files?.size])
 
   const fileCount = useMemo(
     () => allEntries.filter((e) => !e.dir && (e.kind || 'markdown') === 'markdown').length,
@@ -80,12 +80,12 @@ export function Sidebar({
       }
     }
     return [...map.entries()].sort((a, b) => b[1] - a[1]).slice(0, 12)
-  }, [docs,docs?.size,files])
+  }, [docs, docs?.size, files])
 
   const visibleEntries = useMemo(() => {
     const q = query.trim().toLowerCase()
     if (q) {
-      return allEntries.filter((e) => !e.dir && matchesNote(e,docs.get(e.path),q))
+      return allEntries.filter((e) => !e.dir && matchesNote(e, docs.get(e.path), q))
     }
     return allEntries.filter((e) => {
       const parts = e.path.split('/')
@@ -95,7 +95,7 @@ export function Sidebar({
       }
       return true
     })
-  }, [allEntries, query, collapsedDirs,docs,docs?.size])
+  }, [allEntries, query, collapsedDirs, docs, docs?.size])
 
   function toggleDir(path) {
     setCollapsedDirs((prev) => {
@@ -162,7 +162,8 @@ export function Sidebar({
         <button
           type="button"
           className={'dd-nav-item' + (activeView === 'trash' ? ' active' : '')}
-          disabled={!onOpenTrash} onClick={onOpenTrash}
+          disabled={!onOpenTrash}
+          onClick={onOpenTrash}
         >
           <Trash2 aria-hidden="true" />
           <span>Trash</span>
@@ -176,12 +177,7 @@ export function Sidebar({
             <span title={workspace.name}>{workspace.name}</span>
             {!workspace.single && (
               <div className="dd-side-section-actions">
-                <button
-                  type="button"
-                  aria-label="New folder"
-                  title="New folder"
-                  onClick={onNewFolder}
-                >
+                <button type="button" aria-label="New folder" title="New folder" onClick={onNewFolder}>
                   <FolderPlus aria-hidden="true" />
                 </button>
                 <button type="button" aria-label="Rescan" title="Rescan" onClick={onRescan}>
@@ -210,7 +206,12 @@ export function Sidebar({
                 return (
                   <button
                     key={entry.path}
-                    onContextMenu={e=>{if(onMenu){e.preventDefault();onMenu(entry.path)}}}
+                    onContextMenu={(e) => {
+                      if (onMenu) {
+                        e.preventDefault()
+                        onMenu(entry.path)
+                      }
+                    }}
                     type="button"
                     role="treeitem"
                     aria-expanded={!collapsed}
@@ -233,7 +234,12 @@ export function Sidebar({
               return (
                 <button
                   key={entry.path}
-                    onContextMenu={e=>{if(onMenu){e.preventDefault();onMenu(entry.path)}}}
+                  onContextMenu={(e) => {
+                    if (onMenu) {
+                      e.preventDefault()
+                      onMenu(entry.path)
+                    }
+                  }}
                   type="button"
                   role="treeitem"
                   aria-selected={active}

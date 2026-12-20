@@ -26,6 +26,11 @@ use timer::Timer;
 pub struct AuthState(pub Arc<Mutex<Option<String>>>);
 
 pub fn navigation_allowed(url: &url::Url, authenticated: bool) -> bool {
+    // WebKit reports sandboxed inline preview frames as navigation actions.
+    // Only accept the exact internal srcdoc URL, never a general blob: or data: URL.
+    if url.as_str() == "about:srcdoc" {
+        return true;
+    }
     if url.scheme() != "tauri" || url.host_str() != Some("localhost") {
         return false;
     }

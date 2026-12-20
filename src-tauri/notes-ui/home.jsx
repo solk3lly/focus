@@ -132,7 +132,7 @@ export function HomePage({
       }
     }
     return [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 14)
-  }, [docs,docs?.size,files])
+  }, [docs, docs?.size, files])
 
   const mdNotes = useMemo(
     () => fileList.filter((e) => (e.kind || 'markdown') === 'markdown'),
@@ -144,19 +144,14 @@ export function HomePage({
   )
   const favorites = useMemo(
     () =>
-      (library?.favorites || [])
-        .filter((p) => (files instanceof Map ? files.has(p) : true))
-        .slice(0, 6),
+      (library?.favorites || []).filter((p) => (files instanceof Map ? files.has(p) : true)).slice(0, 6),
     [library, files],
   )
   const inboxItems = useMemo(
     () => mdNotes.filter((e) => e.path.startsWith('Inbox/')).slice(0, 5),
     [mdNotes],
   )
-  const inboxCount = useMemo(
-    () => mdNotes.filter((e) => e.path.startsWith('Inbox/')).length,
-    [mdNotes],
-  )
+  const inboxCount = useMemo(() => mdNotes.filter((e) => e.path.startsWith('Inbox/')).length, [mdNotes])
   const recent = useMemo(() => {
     const seen = new Set()
     const items = []
@@ -191,7 +186,7 @@ export function HomePage({
       }
     }
     return out
-  }, [docs,docs?.size,files])
+  }, [docs, docs?.size, files])
 
   const searchResults = useMemo(() => {
     const q = query.trim()
@@ -223,7 +218,9 @@ export function HomePage({
     if (searchResults.length) {
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault()
-        setActiveIdx((i) => (i + (e.key === 'ArrowDown' ? 1 : -1) + searchResults.length) % searchResults.length)
+        setActiveIdx(
+          (i) => (i + (e.key === 'ArrowDown' ? 1 : -1) + searchResults.length) % searchResults.length,
+        )
         return
       }
       if (e.key === 'Enter') {
@@ -248,12 +245,7 @@ export function HomePage({
     const dir = folderOf(path)
     const fav = library?.favorites?.includes?.(path)
     return (
-      <button
-        key={path}
-        type="button"
-        className="homeNoteCard"
-        onClick={() => onOpenFile?.(path, kind)}
-      >
+      <button key={path} type="button" className="homeNoteCard" onClick={() => onOpenFile?.(path, kind)}>
         <div className="homeNoteTop">
           <Icon aria-hidden="true" />
           <strong className="clip">{stemOf(path)}</strong>
@@ -365,19 +357,15 @@ export function HomePage({
           <div className="homeWarningBanner" role="alert">
             <AlertTriangle aria-hidden="true" />
             <span>
-              {scanFailedCount} {scanFailedCount === 1 ? 'file could not' : 'files could not'} be
-              read during the last scan.
+              {scanFailedCount} {scanFailedCount === 1 ? 'file could not' : 'files could not'} be read
+              during the last scan.
             </span>
             {onOpenScanReport && (
               <button type="button" className="link" onClick={onOpenScanReport}>
                 View details
               </button>
             )}
-            <button
-              type="button"
-              aria-label="Dismiss warning"
-              onClick={() => setDismissedError(true)}
-            >
+            <button type="button" aria-label="Dismiss warning" onClick={() => setDismissedError(true)}>
               <X aria-hidden="true" />
             </button>
           </div>
@@ -514,8 +502,8 @@ export function HomePage({
                       <span>
                         <strong>Open Inbox</strong>
                         <small>
-                          {inboxCount.toLocaleString('en-US')}{' '}
-                          {inboxCount === 1 ? 'note' : 'notes'} waiting
+                          {inboxCount.toLocaleString('en-US')} {inboxCount === 1 ? 'note' : 'notes'}{' '}
+                          waiting
                         </small>
                       </span>
                     </button>
@@ -577,11 +565,7 @@ export function HomePage({
                       Inbox
                     </h2>
                     <div className="homeWidgetHeadRight">
-                      <button
-                        type="button"
-                        className="link"
-                        onClick={() => onOpenFolderView?.('Inbox')}
-                      >
+                      <button type="button" className="link" onClick={() => onOpenFolderView?.('Inbox')}>
                         View all ({inboxCount})
                       </button>
                       {widgetControls(w.id, visIndex)}
@@ -671,9 +655,7 @@ export function HomePage({
                       ))}
                     </div>
                   ) : (
-                    <p className="homeEmptyHint">
-                      Add tags to notes to group related ideas here.
-                    </p>
+                    <p className="homeEmptyHint">Add tags to notes to group related ideas here.</p>
                   )}
                 </section>
               )
@@ -711,9 +693,7 @@ export function HomePage({
                       ))}
                     </div>
                   ) : (
-                    <p className="homeEmptyHint">
-                      Create a folder in the sidebar to organize files.
-                    </p>
+                    <p className="homeEmptyHint">Create a folder in the sidebar to organize files.</p>
                   )}
                 </section>
               )

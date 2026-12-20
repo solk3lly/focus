@@ -3,6 +3,7 @@ pub(crate) mod files;
 mod index;
 mod pdf;
 mod recovery;
+mod spreadsheet;
 pub mod stream;
 mod workspace;
 use workspace::ensure_dir;
@@ -34,6 +35,7 @@ struct Workspace {
     root: File,
     key: String,
     single: Option<String>,
+    sheets: std::sync::Arc<Mutex<spreadsheet::Cache>>,
     scan: scan::Scan,
     index: index::Index,
     name: String,
@@ -177,6 +179,7 @@ impl Notes {
             root,
             key,
             single: single.clone(),
+            sheets: Default::default(),
             scan: Default::default(),
             index: Default::default(),
             name: name.clone(),
@@ -595,6 +598,26 @@ pub async fn note_command(
                 return Ok(Value::Null);
             };
             return state.lock().unwrap().save_copy(&arg, dest);
+        }
+        if matches!(
+            arg["op"].as_str(),
+            Some("spreadsheet-meta" | "spreadsheet-rows")
+        ) {
+            // Release the notes lock before parsing, so autosave and range requests can continue.
+            let (root, cache) = {
+                let notes = state.lock().unwrap();
+                let w = notes
+                    .active
+                    .as_ref()
+                    .filter(|w| arg["id"] == w.id)
+                    .ok_or_else(invalid)?;
+                if w.single.as_ref().is_some_and(|p| arg["path"] != *p) {
+                    return Err(invalid());
+                }
+                (w.root.try_clone()?, w.sheets.clone())
+            };
+            let mut sheets = cache.lock().map_err(|_| invalid())?;
+            return sheets.request(&root, &arg);
         }
         let mut notes = state.lock().unwrap();
         notes.run(arg)

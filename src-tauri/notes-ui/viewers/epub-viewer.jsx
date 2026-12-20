@@ -6,31 +6,15 @@ import { useViewerKeys } from './viewer-hooks.jsx'
 import { ZoomControls } from '../zoom.jsx'
 
 function protectSections(book, signal) {
-  const urls = new Set()
-  signal.addEventListener('abort', () => {
-    for (const url of urls) URL.revokeObjectURL(url)
-  })
   for (const section of book.sections) {
-    const { load, unload } = section
-    let previous
+    const { load } = section
     section.load = async () => {
       const source = await load.call(section)
       if (!source.startsWith('blob:')) throw Error('External book resource blocked')
       const raw = await readBlob(source, signal)
       const html = raw.type.startsWith('image/') ? '<img src="' + source + '">' : await raw.text()
       signal.throwIfAborted()
-      const safe = safeDocument(sanitizeOfficeHtml(html, true), 'img{max-width:100%;max-height:100vh}')
-      const url = URL.createObjectURL(new Blob([safe], { type: 'text/html' }))
-      urls.add(url)
-      previous = url
-      return url
-    }
-    section.unload = () => {
-      if (previous) {
-        URL.revokeObjectURL(previous)
-        urls.delete(previous)
-      }
-      unload?.call(section)
+      return safeDocument(sanitizeOfficeHtml(html, true), 'img{max-width:100%;max-height:100vh}')
     }
   }
 }

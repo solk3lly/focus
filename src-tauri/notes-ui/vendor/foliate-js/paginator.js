@@ -270,7 +270,7 @@ class View {
 
                 resolve()
             }, { once: true })
-            this.#iframe.src = src
+            this.#iframe.srcdoc = src
         })
     }
     render(layout) {
@@ -351,6 +351,7 @@ class View {
         }
     }
     expand() {
+        if (!this.document?.documentElement || !this.#iframe.isConnected) return
         const { documentElement } = this.document
         if (this.#column) {
             const side = this.#vertical ? 'height' : 'width'
@@ -657,7 +658,7 @@ export class Paginator extends HTMLElement {
     }
     #createView() {
         if (this.#view) {
-            this.#view.destroy()
+            this.#view?.destroy()
             this.#container.removeChild(this.#view.element)
         }
         this.#view = new View({
@@ -1148,14 +1149,14 @@ export class Paginator extends HTMLElement {
         })
 
         // needed because the resize observer doesn't work in Firefox
-        this.#view?.document?.fonts?.ready?.then(() => this.#view.expand())
+        this.#view?.document?.fonts?.ready?.then(() => this.#view?.expand())
     }
     focusView() {
         this.#view.document.defaultView.focus()
     }
     destroy() {
         this.#observer.unobserve(this)
-        this.#view.destroy()
+        this.#view?.destroy()
         this.#view = null
         this.sections[this.#index]?.unload?.()
         this.#mediaQuery.removeEventListener('change', this.#mediaQueryListener)

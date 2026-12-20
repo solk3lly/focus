@@ -250,6 +250,10 @@ fn navigation_allowed_gates_focus_and_odd_subject() {
     assert!(!crate::navigation_allowed(&u("/dot-dash/..%2ffocus/"), false));
     assert!(!crate::navigation_allowed(&u("/dot-dash/..%5cfocus/"), false));
     assert!(!crate::navigation_allowed(&u("/dot-dash/../focus/"), false));
+    assert!(crate::navigation_allowed(&url::Url::parse("about:srcdoc").unwrap(), false));
+    for raw in ["about:srcdoc?next=/focus/", "blob:tauri://localhost/example", "data:text/html,hi"] {
+        assert!(!crate::navigation_allowed(&url::Url::parse(raw).unwrap(), false));
+    }
     // External origins are always blocked regardless of auth.
     let ext = url::Url::parse("https://example.com/dot-dash/").unwrap();
     assert!(!crate::navigation_allowed(&ext, false));

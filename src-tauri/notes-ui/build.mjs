@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 const cwd = fileURLToPath(new URL('.', import.meta.url))
 const result = await build({
   absWorkingDir: cwd,
-  entryPoints: ['app.jsx', 'progress.jsx', 'capture.jsx'],
+  entryPoints: ['app.jsx', 'progress.jsx', 'capture.jsx', 'viewers/grid-worker.mjs'],
   outdir: '../web/dot-dash',
   bundle: true,
   jsx: 'automatic',

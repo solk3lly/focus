@@ -410,3 +410,16 @@
 .dd-pdf,.dd-paper foliate-view {position:absolute;inset:0;display:block;overflow:auto}
 .dd-pdf {background:var(--canvas);color:black}
 .dd-pdf .page {box-sizing:content-box}
+.dd-office,.dd-slides {flex:1;min-width:0;border:0;overflow:auto}
+.dd-slides {position:relative;background:#181818}
+.dd-slides>button {position:absolute;right:8px;top:8px;background:var(--panel);color:var(--ink)}
+.dd-grid {min-height:0;overflow:auto;flex:1;font-variant-numeric:tabular-nums}
+.dd-grid [role=row] {display:flex;border-bottom:1px solid var(--line)}
+.dd-grid [role=row]>* {border-right:1px solid var(--line);box-sizing:border-box;flex:none}
+.dd-grid button {display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-radius:0}
+.dd-grid .dd-head {position:sticky;top:0;z-index:1;background:var(--canvas)}
+.dd-grid .dd-head :is(input,button) {width:100%;box-sizing:border-box}
+.dd-grid .dd-head input {border-radius:0;border:none;padding:4px 8px}
+.dd-resize {position:absolute;right:-2px;top:0;width:6px;height:100%;cursor:col-resize;z-index:2}
+.dd-resize:hover {background:var(--accent)}
+.dd-query {padding:6px 12px}
