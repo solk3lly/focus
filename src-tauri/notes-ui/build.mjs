@@ -28,6 +28,7 @@ const packages = new Set(
     ),
 )
 const notices = []
+notices.push('foliate-js 1.0.1\n' + readFileSync(cwd + 'vendor/foliate-js/LICENSE', 'utf8'))
 for (const name of packages) {
   for (const file of ['LICENSE', 'LICENSE.md', 'LICENSE.txt', 'LICENCE']) {
     try {
@@ -40,5 +41,20 @@ for (const name of packages) {
 }
 writeFileSync(cwd + '../web/dot-dash/notices.txt', notices.join('\n\n'))
 
-for(const file of ['katex.min.css','fonts'])cpSync(cwd+'node_modules/katex/dist/'+file,cwd+'../web/dot-dash/'+file,{recursive:true})
-cpSync(cwd+'print.css',cwd+'../web/dot-dash/print.css')
+for (const file of ['katex.min.css', 'fonts'])
+  cpSync(cwd + 'node_modules/katex/dist/' + file, cwd + '../web/dot-dash/' + file, { recursive: true })
+cpSync(cwd + 'print.css', cwd + '../web/dot-dash/print.css')
+
+const pdfDir = cwd + 'node_modules/pdfjs-dist/'
+const pdfOut = cwd + '../web/dot-dash/pdfjs/'
+for (const file of [
+  'cmaps',
+  'standard_fonts',
+  'wasm',
+  'iccs',
+  'legacy/web/images',
+  'legacy/web/pdf_viewer.css',
+  'legacy/build/pdf.worker.mjs',
+]) {
+  cpSync(pdfDir + file, pdfOut + file.split('/').pop(), { recursive: true })
+}

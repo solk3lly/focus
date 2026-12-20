@@ -253,6 +253,7 @@ impl Notes {
                         | "version"
                         | "stat"
                         | "open-external"
+                        | "session"
                 )
             {
                 return Err(invalid());
@@ -297,7 +298,14 @@ impl Notes {
                 return Ok(data);
             }
             "session" => {
-                let file = store.join("session.json");
+                let file = if w.single.is_some() {
+                    if classify_file(path) != "epub" {
+                        return Err(invalid());
+                    }
+                    store.join(format!("book-{}.json", hash(path.as_bytes())))
+                } else {
+                    store.join("session.json")
+                };
                 if let Some(value) = arg.get("data") {
                     let bytes = serde_json::to_vec(value)?;
                     if bytes.len() > 131_072 {

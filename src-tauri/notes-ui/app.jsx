@@ -11,6 +11,7 @@ import {CommandPalette,LinkDialog} from './command-palette.jsx'
 import {COMMAND_DEFS} from './commands.mjs'
 import {QuickOpen} from './quick-open.jsx'
 import {ZoomControls} from './zoom.jsx'
+import {rememberPosition} from './viewers/books.mjs'
 import {clampZoom} from './zoom.mjs'
 import {indexEntries,record} from './index.mjs'
 import {renamePlan} from '../ui/notes/links.mjs'
@@ -30,7 +31,7 @@ import { folderJob } from '../ui/notes/folder-job.mjs'
 
 const CodeEditor=lazy(()=>import('./viewers/code-editor.jsx'))
 const MediaPlayer=lazy(()=>import('./viewers/media-player.jsx'))
-const viewers={code:CodeEditor,image:lazy(()=>import('./viewers/image-viewer.jsx')),audio:MediaPlayer,video:MediaPlayer}
+const viewers={pdf:lazy(()=>import('./viewers/pdf-viewer.jsx')),epub:lazy(()=>import('./viewers/epub-viewer.jsx')),code:CodeEditor,image:lazy(()=>import('./viewers/image-viewer.jsx')),audio:MediaPlayer,video:MediaPlayer}
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms))
 const fileName = (path) => path.split('/').pop()
 const message = (e) => String(e?.message || e)
@@ -126,11 +127,11 @@ function App({ desktop }) {
     desktop.profile.saveDirect({notesZoom:clampZoom(value)}).catch(fail)
   }
   function saveSession(){
-    if(!s.workspace||s.workspace.single||s.startup)return
+    if(!s.workspace||s.startup||s.workspace.single&&s.workspace.kind!=="epub")return
     const data={...s.session,...s.nav,recentPaths:s.recent}
     s.session=data
-    const id=s.workspace.id
-    s.saving=(s.saving||Promise.resolve()).then(()=>command('session',{id,data})).catch(fail)
+    const {id,single}=s.workspace
+    s.saving=(s.saving||Promise.resolve()).then(()=>command('session',{id,path:single||'',data})).catch(fail)
   }
   function select(nav){
     s.nav=nav
@@ -387,7 +388,7 @@ function App({ desktop }) {
     s.files = new Map()
     s.nav=applyStartup()
     s.startup=!next.single
-    s.session=next.single?{}:await op('session')||{}
+    s.session=next.single&&next.kind!=='epub'?{}:await op('session',next.single||'')||{}
     s.recent=s.session.recentPaths||[]
     close()
     setSidebar(true)
@@ -889,6 +890,11 @@ function App({ desktop }) {
           <Viewer key={doc.path} doc={doc} workspaceId={ws.id} path={doc.path} kind={doc.kind} size={s.files.get(doc.path)?.size}
             files={s.files} zoom={zoom} autoFit={autoFit} onZoom={changeZoom} font={font}
             wrap={prefs.notesWrap??true} changed={changed} onSave={run(()=>flush(doc))}
+            position={s.session?.positions?.[doc.path]} onPosition={cfi=>{
+              if(s.workspace!==ws)return
+              s.session.positions=rememberPosition(s.session.positions,doc.path,cfi)
+              saveSession()
+            }}
             onOpenVSCode={()=>external('vscode')} onOpenExternal={()=>external()} onReveal={()=>external('reveal')}/>
         </Suspense>:markdown ? <>
           {!minimal&&<header className="edit-tools">

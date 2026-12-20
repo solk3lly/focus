@@ -403,3 +403,10 @@
 .dd-stage {position:relative;display:grid;grid-template: minmax(0,1fr)/minmax(0,1fr);place-items:center;flex:1;min-height:0;overflow:hidden;background:var(--canvas)}
 .dd-stage.checker {background:repeating-conic-gradient(#8883 0 25%, transparent 0 50%) 0/24px 24px}
 .dd-stage :is(video,audio) {max-width:100%;max-height:100%}
+.dd-reader {display:flex;min-height:0;flex:1}
+.dd-drawer {width:min(230px,36%);overflow:auto;background:var(--canvas);overflow-wrap:anywhere}
+.dd-drawer button {width:100%;flex-wrap:wrap}
+.dd-paper {min-width:0;flex:1;position:relative}
+.dd-pdf,.dd-paper foliate-view {position:absolute;inset:0;display:block;overflow:auto}
+.dd-pdf {background:var(--canvas);color:black}
+.dd-pdf .page {box-sizing:content-box}
