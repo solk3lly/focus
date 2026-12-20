@@ -1,5 +1,10 @@
 const t = (id, en) => document.documentElement.lang.startsWith("id") ? id : en;
 export const releaseNotes = {
+  "0.1.8": () => [
+    t("Preferensi tampilan, Timer, Statistik, Kalender, pintasan, dan batas awal hari belajar kini diterapkan secara konsisten di seluruh aplikasi.", "Appearance, Timer, Stats, Calendar, shortcut, and study day-start preferences now apply consistently across the app."),
+    t("Perbaikan pemulihan cadangan lama, penanganan pergantian waktu musim panas (DST) di SQL, kuota pembekuan streak, batas sorotan bacaan, dan perlindungan cadangan manual.", "Fixed legacy backup restores, SQL daylight-saving boundary splits, streak-freeze quotas, reading highlight limits, and manual backup pruning protection."),
+    t("Kode CSS/JS lama yang tidak terpakai telah dibersihkan, serta pengujian regresi sinkronisasi klien diperketat.", "Removed unused legacy CSS/JS files and added focused client-state sync regression tests.")
+  ],
   "0.1.7": () => [
     t("Pantau unduhan di Pengaturan. Persentase muncul jika ukuran berkas diketahui.", "Track downloads in Settings. You’ll see a percentage when the file size is known."),
     t("Indikator berputar saat Focus memeriksa tanda tangan, memasang pembaruan, dan memulai ulang. Animasi mengikuti pengaturan gerakan sistem.", "A ring shows when Focus is verifying, installing or restarting. It stays still if you prefer reduced motion."),

@@ -8,6 +8,23 @@ GitHub branches have separate histories. `main` tracks the Web app, `desktop` tr
 
 Desktop release assets (`focus-linux-x86_64`, `focus-linux-x86_64.sig`, `latest.json`) are updates for **existing Linux x86-64 installations** requiring local PostgreSQL. They are not first-time installers. Automatic GitHub source archives are repository snapshots, not Desktop installers.
 
+### v0.1.8 — 2026-12-20 UTC
+
+**Apply saved customization preferences across Focus and harden backup, DST, and sync integrity.**
+
+#### Upgrade notes
+- Upgrading from v0.1.7 automatically creates a validated `pg_dump` backup before applying migrations `20261225`–`20261229` in a single transaction.
+- Existing accounts, study sessions, subjects, and tasks are preserved.
+
+#### New
+- Wired user customization across Timer (style, custom presets, warm-up length, strict mode, overtime, required notes, minimum duration, long breaks, count-up, favicon off), Stats (hidden cards, decimal durations, comparison windows, privacy masking, custom arc labels, focus locale), Calendar (week start, week view, weekday goals, 12-hour clock, subject visuals, recurring tasks), navigation (default tab, hidden tabs), custom shortcuts, and study day-start hour.
+- Added safe-mode initialization flag (`--safe-mode`) and desktop tray/compact/shortcut validation helpers.
+
+#### Fixed
+- Defaulted `day_start_hour` for legacy writers and pre-column backup restores; aligned SQL `focus_split_at` fall-back DST resolution with JS; included `streak_freezes` in SQL streak calculation; enforced monthly freeze quotas and the 1,000-row `reading_highlights` cap.
+- Protected manual backups from auto-backup pruning, enforced fail-closed export areas and RFC 4180 CRLF CSV output, prevented UTBK deterministic UUID collisions, aligned review Hard/Good multipliers with the registry, validated clock times and overnight profile schedules, and fixed heatmap preview cleanup and `.calendar-page` CSS overrides.
+- Removed 8 unreferenced legacy files in `src/public/study/` (6,299 lines) and added focused client-state/duration/recurrence regression tests.
+
 ### v0.1.7 — 2026-12-20 UTC
 
 **Follow updates from download through restart in Focus and Odd Subject.**
