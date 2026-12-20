@@ -240,6 +240,8 @@ impl Notes {
             "ensure" => {
                 return workspace::ensure(&w.root, path, arg["text"].as_str().unwrap_or(""))
             }
+            "create-untitled" => return workspace::create_inbox_untitled(&w.root),
+            "auto-rename" => return workspace::auto_rename_inbox(&w.root, &store, &arg),
             "rename" | "resume-rename" => return workspace::rename(&w.root, &store, &arg),
             "library" => {
                 let file = store.join("library.json");

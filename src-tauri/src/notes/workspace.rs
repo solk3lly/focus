@@ -34,6 +34,94 @@ pub fn ensure(root: &File, path: &str, text: &str) -> Result<Value> {
         Err(e) => Err(e),
     }
 }
+pub fn sanitize_file_stem(title: &str) -> String {
+    let cleaned: String = title
+        .chars()
+        .map(|c| {
+            if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control() {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect();
+    let collapsed = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    let lower = collapsed.to_ascii_lowercase();
+    let no_ext = if lower.ends_with(".markdown") {
+        &collapsed[..collapsed.len() - 9]
+    } else if lower.ends_with(".md") {
+        &collapsed[..collapsed.len() - 3]
+    } else {
+        &collapsed
+    };
+    let trimmed = no_ext
+        .trim_start_matches('.')
+        .trim_end_matches(|c: char| c == '.' || c.is_whitespace())
+        .trim();
+    let mut out = String::new();
+    for ch in trimmed.chars().take(120) {
+        out.push(ch);
+    }
+    out.trim_end_matches(|c: char| c == '.' || c.is_whitespace())
+        .to_string()
+}
+pub fn create_inbox_untitled(root: &File) -> Result<Value> {
+    let dir = ensure_dir(root, "Inbox")?;
+    for n in 1..10_000usize {
+        let name = format!("Untitled {n}.md");
+        let target = dir.path().join(&name);
+        match atomic(&target, b"", true) {
+            Ok(()) => {
+                return Ok(json!({
+                    "path": format!("Inbox/{name}"),
+                    "revision": hash(b"")
+                }));
+            }
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(Error::other("Too many untitled notes in Inbox"))
+}
+pub fn auto_rename_inbox(root: &File, store: &Path, arg: &Value) -> Result<Value> {
+    let from = arg["path"].as_str().ok_or_else(invalid)?;
+    let Some(rest) = from.strip_prefix("Inbox/") else {
+        return Err(invalid());
+    };
+    if !valid(from) || rest.contains('/') || !markdown(from) {
+        return Err(invalid());
+    }
+    let stem = sanitize_file_stem(arg["title"].as_str().unwrap_or(""));
+    if stem.is_empty() {
+        return Ok(json!({ "path": from }));
+    }
+    let dir = ensure_dir(root, "Inbox")?;
+    let edits = arg.get("edits").cloned().unwrap_or_else(|| json!([]));
+    for suffix in 1..=999usize {
+        let name = if suffix == 1 {
+            format!("{stem}.md")
+        } else {
+            format!("{stem} {suffix}.md")
+        };
+        let to = format!("Inbox/{name}");
+        if to == from {
+            return Ok(json!({ "path": from }));
+        }
+        if !valid(&to) {
+            return Err(invalid());
+        }
+        if fs::symlink_metadata(dir.path().join(&name)).is_ok() {
+            continue;
+        }
+        let req = json!({"op":"rename","path":from,"to":to,"edits":edits});
+        match rename(root, store, &req) {
+            Ok(_) => return Ok(json!({ "path": to })),
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(Error::other("Unable to find free note name in Inbox"))
+}
 fn at(root: &File, path: &str) -> Result<(Dir, PathBuf)> {
     if !valid(path) {
         return Err(invalid());

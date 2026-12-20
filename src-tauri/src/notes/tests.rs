@@ -405,3 +405,72 @@ fn editable_text_ops_support_code_and_reject_hidden_or_binary() {
         .run(json!({"op":"open-external","id":id,"path":"run.sh","app":"system"}))
         .is_err());
 }
+
+#[test]
+fn create_inbox_untitled_picks_smallest_free_integer() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = vault(&tmp, "vault");
+    let cfg = tempfile::tempdir().unwrap();
+    let mut n = Notes::new(cfg.path().into());
+    let id = n.grant(root.clone(), false).unwrap()["id"].clone();
+
+    let r1 = n.run(json!({"op":"create-untitled","id":id})).unwrap();
+    let r2 = n.run(json!({"op":"create-untitled","id":id})).unwrap();
+    let r3 = n.run(json!({"op":"create-untitled","id":id})).unwrap();
+    assert_eq!(r1["path"], "Inbox/Untitled 1.md");
+    assert_eq!(r2["path"], "Inbox/Untitled 2.md");
+    assert_eq!(r3["path"], "Inbox/Untitled 3.md");
+    assert!(root.join("Inbox/Untitled 1.md").exists());
+    assert_eq!(fs::read(root.join("Inbox/Untitled 1.md")).unwrap(), b"");
+    assert_eq!(r1["revision"], hash(b""));
+
+    fs::remove_file(root.join("Inbox/Untitled 2.md")).unwrap();
+    let r4 = n.run(json!({"op":"create-untitled","id":id})).unwrap();
+    assert_eq!(r4["path"], "Inbox/Untitled 2.md");
+}
+
+#[test]
+fn auto_rename_inbox_deduplicates_without_clobber() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = vault(&tmp, "vault");
+    let cfg = tempfile::tempdir().unwrap();
+    let mut n = Notes::new(cfg.path().into());
+    let id = n.grant(root.clone(), false).unwrap()["id"].clone();
+
+    let r1 = n.run(json!({"op":"create-untitled","id":id})).unwrap();
+    let r2 = n.run(json!({"op":"create-untitled","id":id})).unwrap();
+    fs::write(root.join("Inbox/Untitled 1.md"), "# Rencana Belajar\n").unwrap();
+    fs::write(root.join("Inbox/Untitled 2.md"), "# Rencana Belajar\n").unwrap();
+
+    let out1 = n
+        .run(json!({"op":"auto-rename","id":id,"path":r1["path"],"title":"Rencana Belajar","edits":[]}))
+        .unwrap();
+    assert_eq!(out1["path"], "Inbox/Rencana Belajar.md");
+
+    let out2 = n
+        .run(json!({"op":"auto-rename","id":id,"path":r2["path"],"title":"Rencana Belajar","edits":[]}))
+        .unwrap();
+    assert_eq!(out2["path"], "Inbox/Rencana Belajar 2.md");
+    assert!(root.join("Inbox/Rencana Belajar.md").exists());
+    assert!(root.join("Inbox/Rencana Belajar 2.md").exists());
+
+    // Rejects renaming notes outside Inbox/.
+    fs::write(root.join("Outside.md"), "stay").unwrap();
+    assert!(n
+        .run(json!({"op":"auto-rename","id":id,"path":"Outside.md","title":"Moved","edits":[]}))
+        .is_err());
+
+    // Sanitizes illegal characters & leading dots.
+    let r3 = n.run(json!({"op":"create-untitled","id":id})).unwrap();
+    let out3 = n
+        .run(json!({"op":"auto-rename","id":id,"path":r3["path"],"title":".hidden: a/b? *c*","edits":[]}))
+        .unwrap();
+    assert_eq!(out3["path"], "Inbox/hidden a b c.md");
+
+    // Empty title leaves Untitled N.md untouched.
+    let r4 = n.run(json!({"op":"create-untitled","id":id})).unwrap();
+    let out4 = n
+        .run(json!({"op":"auto-rename","id":id,"path":r4["path"],"title":"   ","edits":[]}))
+        .unwrap();
+    assert_eq!(out4["path"], r4["path"]);
+}
