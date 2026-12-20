@@ -10,7 +10,15 @@ struct Geometry {
 pub struct View(Mutex<Option<Geometry>>);
 
 #[tauri::command]
-pub fn timer_view(window: WebviewWindow, view: State<View>, mode: String) -> Result<(), String> {
+pub fn timer_view(
+    window: WebviewWindow,
+    view: State<View>,
+    auth: State<crate::AuthState>,
+    mode: String,
+) -> Result<(), String> {
+    if mode != "normal" && auth.0.lock().unwrap().is_none() {
+        return Err("Sign in required".into());
+    }
     let mut saved = view.0.lock().unwrap();
     let mut apply = || -> tauri::Result<()> {
         if mode == "normal" {

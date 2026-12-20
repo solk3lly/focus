@@ -52,7 +52,14 @@ export function projectMark(id) {
 }
 
 class ProjectSwitcher extends HTMLElement {
+  static get observedAttributes() {
+    return ["sign-in", "project"];
+  }
+  attributeChangedCallback(name, oldValue, newValue) {
+    if (oldValue !== newValue && this.isConnected) this.connectedCallback();
+  }
   connectedCallback() {
+    this.tracking?.abort();
     const active = projects.find(project => project.id === this.getAttribute("project")) ?? projects[0];
     const lang = productLanguage();
     this.lang = lang;

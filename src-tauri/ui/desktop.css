@@ -1,3 +1,4 @@
+html[data-auth-gate="pending"] body { visibility: hidden; }
 focus-desktop-settings {
   display: grid;
   gap: 10px;

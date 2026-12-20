@@ -227,3 +227,32 @@ fn desktop_account_flow() {
     assert_eq!(session.body["state"]["locale"], "en-GB");
     call(app, "DELETE", "/auth/session", json!({}), 204);
 }
+
+#[test]
+fn navigation_allowed_gates_focus_and_odd_subject() {
+    let u = |p: &str| url::Url::parse(&format!("tauri://localhost{p}")).unwrap();
+    // Unauthenticated users may only open Dot & Dash and Auth pages.
+    assert!(crate::navigation_allowed(&u("/dot-dash/"), false));
+    assert!(crate::navigation_allowed(&u("/dot-dash/?launch=1"), false));
+    assert!(crate::navigation_allowed(&u("/dot-dash/index.html"), false));
+    assert!(crate::navigation_allowed(&u("/auth"), false));
+    assert!(crate::navigation_allowed(&u("/auth.html"), false));
+    assert!(crate::navigation_allowed(&u("/auth?next=%2Ffocus%2F"), false));
+    assert!(!crate::navigation_allowed(&u("/"), false));
+    assert!(!crate::navigation_allowed(&u("/focus/"), false));
+    assert!(!crate::navigation_allowed(&u("/focus"), false));
+    assert!(!crate::navigation_allowed(&u("/focus/index.html"), false));
+    assert!(!crate::navigation_allowed(&u("/odd-subject/"), false));
+    assert!(!crate::navigation_allowed(&u("/odd-subject"), false));
+    assert!(!crate::navigation_allowed(&u("/odd-subject/index.html"), false));
+    // External origins are always blocked regardless of auth.
+    let ext = url::Url::parse("https://example.com/dot-dash/").unwrap();
+    assert!(!crate::navigation_allowed(&ext, false));
+    assert!(!crate::navigation_allowed(&ext, true));
+    // Authenticated users can navigate all internal routes.
+    assert!(crate::navigation_allowed(&u("/"), true));
+    assert!(crate::navigation_allowed(&u("/focus/"), true));
+    assert!(crate::navigation_allowed(&u("/odd-subject/"), true));
+    assert!(crate::navigation_allowed(&u("/dot-dash/"), true));
+    assert!(crate::navigation_allowed(&u("/auth"), true));
+}

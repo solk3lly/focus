@@ -92,6 +92,15 @@ function appearance() {
   root.dataset.appearance = state.appearance || 'auto'
   root.dataset.accent = state.accent || 'spruce'
 }
+function syncSwitchers() {
+  const signedOut = !host.info
+  for (const el of document.querySelectorAll('project-switcher')) {
+    if (signedOut) el.setAttribute('sign-in', '')
+    else el.removeAttribute('sign-in')
+  }
+}
+desktop.owner = () => host.info?.user || null
+window.addEventListener('study-state', syncSwitchers)
 async function connect(info) {
   if (!info || connected) return
   const { fetchUserSettingsAndSubjects, saveUserSettingsDirect } =
@@ -105,10 +114,16 @@ async function connect(info) {
     const result = await fetchUserSettingsAndSubjects()
     return result.settingsAvailable ? result.userSettings : null
   }
+  const offlinePrefs = { ...profile.values }
+  await profile.load()
+  const seedState =
+    !profile.hasFile && Object.keys(offlinePrefs).length
+      ? overlay(info.state || {}, offlinePrefs)
+      : info.state || {}
   const userSettings = await loadGoals()
   await profile.bind(
     info.user,
-    info.state || {},
+    seedState,
     userSettings,
     async (values, owner) => {
       if (owner !== window.focusMemberId) throw Error('Account changed')
@@ -119,6 +134,8 @@ async function connect(info) {
   stateClient.resetClientState(info.state)
   appearance()
   root.dataset.signedIn = 'true'
+  delete root.dataset.authGate
+  syncSwitchers()
   const readClockPrefs = () => {
     const cs = stateClient.getClientState()
     return {
@@ -168,11 +185,14 @@ async function boot() {
   if (url.searchParams.has('launch')) {
     url.searchParams.delete('launch')
     history.replaceState(null, '', url.pathname + url.search + url.hash)
-    const desired = resolveDefaultProductHref({
-      defaultProduct: profile.values.defaultProduct || 'focus',
-      lastProduct: await profileIO('recent'),
-    })
-    if (desired !== home) return location.replace(desired)
+    await host.retry()
+    if (host.info) {
+      const desired = resolveDefaultProductHref({
+        defaultProduct: profile.values.defaultProduct || 'focus',
+        lastProduct: await profileIO('recent'),
+      })
+      if (desired !== home) return location.replace(desired)
+    }
   }
   if (home && home !== url.pathname) return location.replace(home + url.search + url.hash)
   if (!home && !auth) throw Error('Unknown project')
@@ -249,7 +269,9 @@ async function boot() {
     desktop.openSettings = () => settings.open()
     const { mount } = await import('/dot-dash/app.js')
     mount(desktop)
+    syncSwitchers()
     await retry()
+    syncSwitchers()
     if (!settings.isOpen()) {
       paint()
       style.clearPreview()
@@ -257,6 +279,7 @@ async function boot() {
     return
   }
   await host.retry()
+  syncSwitchers()
   if (host.status === 'failed') return location.replace(NOTES_HOME)
   if (auth) return import('/auth.mjs')
   if (!host.info)
@@ -264,6 +287,7 @@ async function boot() {
   await profileIO('recent', { id: home === FOCUS_HOME ? 'focus' : 'odd-subject' })
   await connect(host.info)
   await import(home === FOCUS_HOME ? '/app.mjs' : '/study/app.mjs')
+  syncSwitchers()
   if (!host.info.seen) await whatsNew(invoke, true)
 }
 boot().catch((error) => {
@@ -281,5 +305,6 @@ boot().catch((error) => {
   }
   const picker = document.createElement('project-switcher')
   picker.setAttribute('project', 'focus')
+  if (!host.info) picker.setAttribute('sign-in', '')
   document.body.replaceChildren(picker, 'Focus could not open this workspace.', retry)
 })

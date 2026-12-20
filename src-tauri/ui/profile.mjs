@@ -88,7 +88,8 @@ export function profileStore(io) {
     damaged = false,
     seeded = false
   let queue = Promise.resolve(),
-    account = ''
+    account = '',
+    hasFile = false
   const fileIO = (op, args) => io(op, { ...args, account })
   const serial = (fn) => {
     const result = queue.then(fn)
@@ -107,6 +108,7 @@ export function profileStore(io) {
     values = clean
     revision = result.revision
     damaged = false
+    hasFile = true
   }
   async function retry(fn = project) {
     if (!pending || !fn || !owner) return
@@ -145,6 +147,9 @@ export function profileStore(io) {
     get damaged() {
       return damaged
     },
+    get hasFile() {
+      return hasFile
+    },
     settled: () => queue,
     saveDirect(patch) {
       return serial(async () => {
@@ -159,6 +164,7 @@ export function profileStore(io) {
     async load() {
       const state = await fileIO('read', {})
       revision = state.revision
+      hasFile = Boolean(state.text)
       if (state.text)
         try {
           const raw = JSON.parse(state.text)

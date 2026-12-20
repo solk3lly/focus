@@ -37,7 +37,12 @@ export function projectHost(start, prepareLeave, navigate, reconnect) {
         if (id !== 'dot-dash' && attempt) await attempt
         if (id !== 'dot-dash' && host.status === 'failed') return false
         if (!(await prepareLeave('switch'))) return false
-        navigate(routes[id] + (context.search || '') + (context.hash || ''))
+        const target = routes[id] + (context.search || '') + (context.hash || '')
+        if (id !== 'dot-dash' && host.status === 'signed-out') {
+          navigate('/auth?next=' + encodeURIComponent(target))
+          return true
+        }
+        navigate(target)
         return true
       } finally {
         switching = false

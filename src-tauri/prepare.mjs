@@ -52,7 +52,9 @@ cpSync("web/odd-subject/favicon.svg","web/study/favicon.svg");
 mkdirSync("web/focus");
 await import("./notes-ui/build.mjs");
 for (const [file,target] of [["notes/index.html","dot-dash/index.html"],["index.html","focus/index.html"],["odd-subject/index.html","index.html"],["auth.html","auth.html"]]) {
-  const html = read("web/"+file).replace(/<script\b[^>]*><\/script>/g,"")
+  const gate = target === "focus/index.html" || target === "index.html";
+  const base = read("web/"+file).replace(/<script\b[^>]*><\/script>/g,"");
+  const html = (gate ? base.replace("<html","<html data-auth-gate=\"pending\"") : base)
     .replace("</head>",'<link rel="stylesheet" href="/desktop.css"><link rel="stylesheet" href="/folder-progress.css"><script type="module" src="/desktop.mjs"></script></head>');
   writeFileSync("web/"+target,html);
 }

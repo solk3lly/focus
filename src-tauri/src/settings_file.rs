@@ -79,6 +79,12 @@ fn profile(dir: &std::path::Path, op: &str, args: &Value) -> Result<Value> {
     }
     Ok(json!({"revision":hash(text.as_bytes())}))
 }
+pub fn resolve_profile_dir(base: &std::path::Path, verified_account: Option<&str>) -> PathBuf {
+    match verified_account.filter(|a| !a.is_empty()) {
+        Some(account) => base.join("profiles").join(hash(account.as_bytes())),
+        None => base.to_path_buf(),
+    }
+}
 #[tauri::command]
 pub async fn settings_profile(
     app: tauri::AppHandle,
@@ -89,12 +95,10 @@ pub async fn settings_profile(
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<Profile>();
         let dir = state.0.lock().unwrap();
-        let account = args["account"].as_str().unwrap_or("");
-        let directory = if account.is_empty() {
-            dir.clone()
-        } else {
-            dir.join("profiles").join(hash(account.as_bytes()))
-        };
+        let verified = app
+            .try_state::<crate::AuthState>()
+            .and_then(|s| s.0.lock().unwrap().clone());
+        let directory = resolve_profile_dir(&dir, verified.as_deref());
         profile(&directory, &op, &args).map_err(|e| e.to_string())
     })
     .await
@@ -130,4 +134,16 @@ fn settings_file_revisions() {
         profile(target, "read", &Value::Null).unwrap()["text"],
         first["text"]
     );
+}
+
+#[test]
+fn resolve_profile_dir_uses_verified_account_only() {
+    let base = PathBuf::from("/tmp/focus-cfg");
+    assert_eq!(resolve_profile_dir(&base, None), base);
+    assert_eq!(resolve_profile_dir(&base, Some("")), base);
+    let alice = resolve_profile_dir(&base, Some("alice-uuid"));
+    let bob = resolve_profile_dir(&base, Some("bob-uuid"));
+    assert_eq!(alice, base.join("profiles").join(hash(b"alice-uuid")));
+    assert_ne!(alice, bob);
+    assert_ne!(alice, base);
 }

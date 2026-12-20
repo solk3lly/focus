@@ -110,3 +110,17 @@ test('unavailable study routes leave the active editor mounted and can be retrie
   assert.equal(await host.switchProject('odd-subject'), true)
   assert.deepEqual(visits, ['/'])
 })
+test('signed-out users switching to Focus or Odd Subject are routed to /auth', async () => {
+  const visits = []
+  const host = projectHost(
+    async () => null,
+    async () => true,
+    (href) => visits.push(href),
+  )
+  await host.retry()
+  assert.equal(host.status, 'signed-out')
+  assert.equal(await host.switchProject('focus'), true)
+  assert.equal(await host.switchProject('odd-subject'), true)
+  assert.equal(await host.switchProject('dot-dash'), true)
+  assert.deepEqual(visits, ['/auth?next=%2Ffocus%2F', '/auth?next=%2F', '/dot-dash/'])
+})

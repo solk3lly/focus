@@ -14,13 +14,27 @@ mod window_controls;
 mod workspace;
 
 use backend::{Backend, Reply, Request};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use tauri::{
     menu::{Menu, MenuItem},
     tray::TrayIconBuilder,
     AppHandle, Manager,
 };
 use timer::Timer;
+
+#[derive(Default)]
+pub struct AuthState(pub Arc<Mutex<Option<String>>>);
+
+pub fn navigation_allowed(url: &url::Url, authenticated: bool) -> bool {
+    if url.scheme() != "tauri" || url.host_str() != Some("localhost") {
+        return false;
+    }
+    if authenticated {
+        return true;
+    }
+    let path = url.path();
+    matches!(path, "/auth" | "/auth.html") || path == "/dot-dash" || path.starts_with("/dot-dash/")
+}
 
 #[tauri::command]
 async fn request(app: AppHandle, request: Request) -> Result<Reply, String> {
@@ -30,6 +44,10 @@ async fn request(app: AppHandle, request: Request) -> Result<Reply, String> {
             .ok_or_else(|| "Study service unavailable".to_string())?;
         let mut backend = state.lock().unwrap();
         let reply = backend.handle(request).unwrap_or_else(|failure| failure);
+        {
+            let auth = app.state::<AuthState>();
+            *auth.0.lock().unwrap() = backend.account.clone();
+        }
         let clock = app.state::<Mutex<Timer>>();
         let mut timer = clock.lock().unwrap();
         if timer.session != backend.session {
@@ -181,6 +199,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .build(),
         )
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(AuthState::default())
         .manage(window_controls::View::default())
         .manage(Mutex::new(Timer::default()))
         .manage(Mutex::new(updates::Updates::default()))
@@ -212,13 +231,40 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             app.manage(settings_file::Profile(Mutex::new(
                 app.path().app_config_dir()?,
             )));
+            let auth_guard = app.state::<AuthState>().0.clone();
+            let nav_app = app.handle().clone();
             tauri::WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
                 .initialization_script(if std::env::args().any(|a| a == "--safe-mode") {
                     "window.focusSafeMode = true;"
                 } else {
                     ""
                 })
-                .on_navigation(|url| url.scheme() == "tauri" && url.host_str() == Some("localhost"))
+                .on_navigation(move |url| {
+                    let authed = auth_guard.lock().unwrap().is_some();
+                    if navigation_allowed(url, authed) {
+                        return true;
+                    }
+                    if url.scheme() == "tauri" && url.host_str() == Some("localhost") {
+                        let mut next = url.path().to_string();
+                        if let Some(q) = url.query() {
+                            next.push('?');
+                            next.push_str(q);
+                        }
+                        if let Some(f) = url.fragment() {
+                            next.push('#');
+                            next.push_str(f);
+                        }
+                        let mut redirect = url::Url::parse("tauri://localhost/auth").unwrap();
+                        redirect.query_pairs_mut().append_pair("next", &next);
+                        let handle = nav_app.clone();
+                        tauri::async_runtime::spawn(async move {
+                            if let Some(w) = handle.get_webview_window("main") {
+                                let _ = w.navigate(redirect);
+                            }
+                        });
+                    }
+                    false
+                })
                 .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
                 .on_document_title_changed(|window, title| {
                     if !title.is_empty() {
