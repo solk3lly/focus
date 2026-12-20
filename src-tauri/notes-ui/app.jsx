@@ -29,7 +29,8 @@ import { command, chooseFolder, chooseFile, readNote, saveNote } from '../ui/not
 import { folderJob } from '../ui/notes/folder-job.mjs'
 
 const CodeEditor=lazy(()=>import('./viewers/code-editor.jsx'))
-const viewers={code:CodeEditor}
+const MediaPlayer=lazy(()=>import('./viewers/media-player.jsx'))
+const viewers={code:CodeEditor,image:lazy(()=>import('./viewers/image-viewer.jsx')),audio:MediaPlayer,video:MediaPlayer}
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms))
 const fileName = (path) => path.split('/').pop()
 const message = (e) => String(e?.message || e)
@@ -313,6 +314,12 @@ function App({ desktop }) {
     const entry=s.files.get(path)
     const kind=entry?.kind||'markdown'
     const handle = { id: s.workspace.id, path }
+    if(kind!=='markdown'&&kind!=='code'){
+      const d={handle,path,kind}
+      s.tabs.push(d)
+      if(!restoring)activate(d)
+      return
+    }
     let data
     try {
       data = await readNote(handle)

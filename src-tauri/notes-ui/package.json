@@ -31,11 +31,13 @@
     "@codemirror/state": "^6.5.0",
     "@codemirror/view": "^6.36.0",
     "@replit/codemirror-indentation-markers": "^6.5.3",
+    "heic-to": "^1.6.7",
     "katex": "^0.19.1",
     "lucide-react": "^0.577.0",
     "mdast-util-to-string": "^4.0.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
+    "react-zoom-pan-pinch": "^4.4.0",
     "rehype-stringify": "^10.0.1",
     "remark-frontmatter": "^5.0.0",
     "remark-gfm": "^4.0.1",
@@ -44,6 +46,7 @@
     "remark-rehype": "^11.1.2",
     "unified": "^11.0.5",
     "unist-util-visit": "^5.2.0",
+    "utif": "^3.1.0",
     "yaml": "^2.9.1"
   },
   "devDependencies": {

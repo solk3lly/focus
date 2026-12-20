@@ -400,3 +400,6 @@
  @keyframes drawCheck {from{stroke-dashoffset:24}}
 }
 .notes .dd-code .cm-content {font-family:var(--font-mono,monospace);padding:12px 8px 35vh}
+.dd-stage {position:relative;display:grid;grid-template: minmax(0,1fr)/minmax(0,1fr);place-items:center;flex:1;min-height:0;overflow:hidden;background:var(--canvas)}
+.dd-stage.checker {background:repeating-conic-gradient(#8883 0 25%, transparent 0 50%) 0/24px 24px}
+.dd-stage :is(video,audio) {max-width:100%;max-height:100%}

@@ -55,6 +55,7 @@ pub fn mime_type(path: &str) -> &'static str {
         "ods" => "application/vnd.oasis.opendocument.spreadsheet",
         "pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
         "parquet" => "application/vnd.apache.parquet",
+        "vtt" => "text/vtt",
         "mp3" => "audio/mpeg",
         "wav" => "audio/wav",
         "ogg" | "opus" => "audio/ogg",
@@ -306,6 +307,8 @@ pub fn handle_protocol(
                 let mut builder = http::Response::builder()
                     .status(payload.status)
                     .header(http::header::CONTENT_TYPE, payload.content_type)
+                    .header(http::header::ACCESS_CONTROL_ALLOW_ORIGIN, "tauri://localhost")
+                    .header(http::header::ACCESS_CONTROL_EXPOSE_HEADERS, "Accept-Ranges, Content-Length, Content-Range")
                     .header(http::header::ACCEPT_RANGES, "bytes")
                     .header("X-Content-Type-Options", "nosniff")
                     .header(http::header::CONTENT_LENGTH, payload.content_len.to_string());
