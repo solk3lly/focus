@@ -11,3 +11,10 @@ export function projectHome({pathname, searchParams, hash}) {
   if (!searchParams.has("view") && /^#(timer|calendar|stats|progress)$/i.test(hash)) return FOCUS_HOME;
   return ODD_HOME;
 }
+
+export function resolveDefaultProductHref({defaultProduct = "odd-subject", explicitNext = "", lastProduct = ""} = {}) {
+  if (typeof explicitNext === "string" && explicitNext.trim()) return explicitNext.trim();
+  if (defaultProduct === "focus") return FOCUS_HOME;
+  if (defaultProduct === "last-used" && lastProduct === "focus") return FOCUS_HOME;
+  return ODD_HOME;
+}

@@ -11,15 +11,6 @@ export const DEFAULT_READING_PREFERENCES = Object.freeze({
   width: 'medium',
   align: 'left',
   readerTheme: 'match',
-  highlightColor: '#fde68a',
-  highlightStyle: 'background',
-  readingRuler: 'off',
-  readingRulerOpacity: 0.25,
-  autoScrollWpm: 0,
-  renderMath: true,
-  ttsVoice: '',
-  ttsRate: 1,
-  ttsPitch: 1,
 });
 export const DYSLEXIA_READING_PRESET = Object.freeze({
   fontFamily: 'dyslexic',
@@ -86,15 +77,6 @@ export function normalizeReadingPreferences(value = {}) {
     width: choice(value.width, ['narrow', 'medium', 'wide'], d.width),
     align: choice(value.align, ['left', 'justify'], d.align),
     readerTheme: choice(value.readerTheme, ['match', 'paper', 'sepia', 'night', 'high-contrast'], d.readerTheme),
-    highlightColor: typeof value.highlightColor === 'string' && /^#[0-9a-f]{6}$/i.test(value.highlightColor) ? value.highlightColor.toLowerCase() : d.highlightColor,
-    highlightStyle: choice(value.highlightStyle, ['background', 'underline', 'border'], d.highlightStyle),
-    readingRuler: choice(value.readingRuler, ['off', 'line', 'band'], d.readingRuler),
-    readingRulerOpacity: clamp(value.readingRulerOpacity ?? d.readingRulerOpacity, 0.05, 1, d.readingRulerOpacity),
-    autoScrollWpm: clamp(value.autoScrollWpm ?? d.autoScrollWpm, 0, 600, d.autoScrollWpm),
-    renderMath: typeof value.renderMath === 'boolean' ? value.renderMath : d.renderMath,
-    ttsVoice: typeof value.ttsVoice === 'string' ? value.ttsVoice.slice(0, 120) : d.ttsVoice,
-    ttsRate: clamp(value.ttsRate ?? d.ttsRate, 0.5, 2.0, d.ttsRate),
-    ttsPitch: clamp(value.ttsPitch ?? d.ttsPitch, 0.5, 2.0, d.ttsPitch),
   };
 }
 export function loadReadingPreferences(storage = null) {

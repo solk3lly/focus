@@ -175,40 +175,47 @@ test("Shared Settings offers restart after installation and requires confirmatio
   assert.equal(calls, 1);
 });
 
-test("Desktop settings keeps failed update message visible and splits notifications from startup", async ctx => {
-  const {registerPreferences} = await import("../src-tauri/ui/controls.mjs");
+test("Desktop settings keeps failed update message visible and manages launch at login cleanly in 6 languages", async ctx => {
   const controls = Array.from({length:7}, () => ({focus(){}, classList:{toggle(){}}}));
   const [,,install] = controls;
-  const nodes = settingsNodes();
-  const state = {phase:"ready",version:"0.1.4",next:"0.1.5",installable:true};
-  let Settings, Preferences;
-  const makeEl = () => ({children:[], listeners:{}, setAttribute(){}, append(...items){this.children.push(...items);}, replaceChildren(...items){this.children=items;}});
-  globalThis.document = {
-    documentElement:{lang:"en-GB"},
-    createElement: () => makeEl(),
+  const loginInput = {checked:false, disabled:true, onchange:null};
+  const loginStatus = {textContent:""};
+  const nodes = {
+    ...settingsNodes(),
+    '[data-control="launch-at-login"]': loginInput,
+    "[data-autostart-status]": loginStatus,
+    '[data-label="autostart"]': {},
+    '[data-desc="autostart"]': {},
+    '[data-heading="updates"]': {},
+    '[data-heading="shortcuts"]': {},
   };
+  const state = {phase:"ready",version:"0.1.4",next:"0.1.5",installable:true};
+  let Settings;
+  let autostartChecks = 0, autostartWrites = [];
+  globalThis.document = {documentElement:{lang:"en-GB"}};
   globalThis.HTMLElement = class {
     isConnected = true;
-    attrs = {};
-    children = [];
+    attrs = {"data-locale":"en-GB"};
     getAttribute(name) { return this.attrs[name] ?? null; }
-    append(...items) { this.children.push(...items); }
-    replaceChildren(...items) { this.children = items; }
     querySelectorAll() { return controls; }
     querySelector(name) { return nodes[name]; }
   };
   globalThis.customElements = {define(name, component) {
     if (name === "focus-desktop-settings") Settings = component;
-    if (name === "focus-preferences") Preferences = component;
   }};
   ctx.after(() => {
     delete globalThis.document;
     delete globalThis.HTMLElement;
     delete globalThis.customElements;
   });
-  registerSettings(async command => {
+  registerSettings(async (command, args) => {
     if (command === "update_status") return state;
     if (command === "shortcut_status") return "";
+    if (command === "launch_at_login") {
+      if (args?.enabled === null) { autostartChecks++; return true; }
+      autostartWrites.push(args.enabled);
+      return args.enabled;
+    }
     if (command === "install_update") { state.phase = "failed"; throw Error("failed"); }
     assert.fail(command);
   });
@@ -216,24 +223,50 @@ test("Desktop settings keeps failed update message visible and splits notificati
   ctx.after(() => settings.disconnectedCallback());
   settings.connectedCallback();
   await new Promise(resolve => setImmediate(resolve));
+  assert.equal(autostartChecks, 1);
+  assert.equal(loginInput.checked, true);
+  assert.equal(loginInput.disabled, false);
+  assert.equal(nodes['[data-label="autostart"]'].textContent, "Launch automatically at system login");
   await install.onclick();
   assert.match(nodes.output.textContent, /Installation failed/);
 
-  let autostartChecks = 0;
-  registerPreferences(async command => {
-    if (command === "launch_at_login") { autostartChecks++; return false; }
-    assert.fail(command);
-  }, {getClientState: () => ({study_options:{desktop:{}}}), patchClientState: async () => false});
-  const notif = new Preferences();
-  notif.attrs.section = "notifications";
-  await notif.connectedCallback();
-  assert.equal(autostartChecks, 0);
-  // Four inputs (study toggle+text, break toggle+text) plus status output.
-  assert.equal(notif.children.length, 5);
-  const startup = new Preferences();
-  startup.attrs.section = "startup";
-  await startup.connectedCallback();
-  assert.equal(autostartChecks, 1);
-  // One login checkbox plus status output.
-  assert.equal(startup.children.length, 2);
+  loginInput.checked = false;
+  await loginInput.onchange();
+  assert.deepEqual(autostartWrites, [false]);
+  assert.equal(loginStatus.textContent, "Saved");
+
+  settings.attrs["data-locale"] = "es-ES";
+  settings.refreshLocale();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(nodes['[data-label="autostart"]'].textContent, "Abrir automáticamente al iniciar sesión en el sistema");
+});
+
+test("Native clock forwards trayMode, quiet hours, overtime deadline, and localized defaults", async () => {
+  const calls = [];
+  const sync = desktopClock(
+    async (command, args) => { calls.push({command, ...args}); },
+    "session-2",
+    timer,
+    () => "fr-FR",
+    () => ({
+      desktop: {studyEnabled: true, breakEnabled: false, studyText: "", breakText: "Custom break"},
+      ui: {
+        trayMode: "time-only",
+        overtimeMode: "notify",
+        quietHours: {enabled: true, start: "22:30", end: "06:15"},
+      },
+      timeZone: "UTC",
+    }),
+  );
+  await sync({preset: "focus25", active: {id: "run-ot", started: 10000, segments: []}});
+  assert.equal(calls.length, 1);
+  const sent = calls[0];
+  assert.equal(sent.active.overtimeAt, 10000 + 25 * 60000);
+  assert.equal(sent.options.trayMode, "time-only");
+  assert.equal(sent.options.quietEnabled, true);
+  assert.equal(sent.options.quietStartMinutes, 22 * 60 + 30);
+  assert.equal(sent.options.quietEndMinutes, 6 * 60 + 15);
+  assert.equal(sent.options.tzOffsetMinutes, 0);
+  assert.match(sent.options.studyDefaultText, /session/i);
+  assert.ok(sent.options.overtimeDefaultText.length > 0);
 });

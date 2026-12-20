@@ -2,11 +2,28 @@
 
 Release history is organized by product, newest first. All publication timestamps use **UTC** (note that `v0.1.4` and `v0.1.5` fall on `2026-12-20` in `UTC+08:00`).
 
-GitHub branches have separate histories. `main` tracks the Web app, `desktop` tracks Focus Desktop (`v0.1.2`–`v0.1.7`), and `improvements/study-workflows` points to `v0.1.4` (`88921a2`).
+GitHub branches have separate histories. `main` tracks the Web app, `desktop` tracks Focus Desktop (`v0.1.2`–`v0.1.9`), and `improvements/study-workflows` points to `v0.1.4` (`88921a2`).
 
 ## Focus Desktop
 
 Desktop release assets (`focus-linux-x86_64`, `focus-linux-x86_64.sig`, `latest.json`) are updates for **existing Linux x86-64 installations** requiring local PostgreSQL. They are not first-time installers. Automatic GitHub source archives are repository snapshots, not Desktop installers.
+
+### v0.1.9 — 2026-12-20 UTC
+
+**Unified Settings overhaul across Focus, Odd Subject, and Focus Desktop with human-usable controls, full 6-language copy, end-to-end logic fixes, and complete dead-code removal.**
+
+#### Upgrade notes
+- Upgrading from v0.1.8 automatically creates a validated `pg_dump` backup before applying migration `20261230_settings_overhaul.sql` (relaxes `user_client_state.timer_preset` to accept custom preset IDs, honors `streakRestDays` in SQL streak calculation, and loads the full 7-day calendar week in `workspace_base`).
+- Existing accounts, study sessions, subjects, tasks, and active preferences are preserved; retired v0.1.8 keys in imported settings bundles are cleanly skipped with a notice.
+
+#### New
+- Unified `settings-controller.mjs`, `settings-controls.mjs`, `settings-modal.mjs`, and `settings-modal.css` shared identically across Focus, Odd Subject, and Focus Desktop with draft state, live preview, exact dirty tracking, inline validation, step-by-step undo, inline discard/reset-all confirmations, live category reset counts, and responsive desktop sidebar + mobile horizontal pill navigation using Lucide icons (`src/public/icons.svg`).
+- Dedicated human-usable controls for every complex setting (visual theme gallery and Theme Studio color editor, per-mode 4-color overrides, rest-day toggle chips, interactive shortcut key recorder with live conflict detection, native quiet-hours time pickers, 7-day weekday goal grid, searchable time zone picker, custom timer preset builder, subject color/icon editor, metric card & navigation tab visibility/reorder managers, reader surface swatches, and 4-grade spaced repetition multiplier grid).
+- Complete 6-language localization (`en-GB`, `en-US`, `id-ID`, `es-ES`, `fr-FR`, `ru-RU`) with zero abbreviations across all 12 Settings categories, Desktop update/autostart/shortcut controls, and default notification messages.
+- Recorded all 40 retired unimplemented settings and 3 unexposed reader fields in `docs/settings-backlog.md` before removing dead settings and 17 dead modules/tests.
+
+#### Fixed
+- End-to-end wiring for custom `timerPresets` selection and persistence, live active session note input and `sessionDetailMarkup` display, `autoStartNextFocus`, `overtimeMode = "notify"`, Web & Desktop quiet hours (honoring Focus time zone and overnight windows), Desktop `trayMode`, `navOrder` DOM reordering, Day/Week Calendar switching and `calendarStartHour` scroll anchoring, `defaultTaskEstimateMinutes`, `dayStartHour` preservation in `goalForm`, `arcLabel`, `durationFormat`/`timeFormat`, `streakRestDays` in both JS and SQL, Odd Subject default classic palette preservation + separate `oddThemeMode`/`oddThemeId`, `defaultProduct` cold-boot routing, and `client-state.mjs` `safePart` TDZ hydration when loading saved `ui_preferences`.
 
 ### v0.1.8 — 2026-12-20 UTC
 

@@ -47,6 +47,21 @@ const MAX_CACHE_ENTRIES = 4096;
 
 let activeTimeZone = DEFAULT_TIMEZONE;
 let activeDayStartHour = STUDY_DAY_START_HOUR;
+let activeFormatLocale = "en-US";
+
+export function getActiveFormatLocale() {
+  return activeFormatLocale;
+}
+
+export function setActiveFormatLocale(locale) {
+  const next = typeof locale === "string" && locale.trim() && locale !== "follow" ? locale.trim() : "en-US";
+  if (next !== activeFormatLocale) {
+    activeFormatLocale = next;
+    dateLabelFormatters.clear();
+    dateLabelCache.clear();
+  }
+  return activeFormatLocale;
+}
 
 export function getActiveDayStartHour() {
   return activeDayStartHour;
@@ -287,10 +302,10 @@ export function shiftDay(date, step) {
 }
 
 function getDateLabelFormatter(fields) {
-  const key = `${fields.weekday ?? ""}|${fields.year ?? ""}|${fields.month ?? ""}|${fields.day ?? ""}`;
+  const key = `${activeFormatLocale}|${fields.weekday ?? ""}|${fields.year ?? ""}|${fields.month ?? ""}|${fields.day ?? ""}`;
   let entry = dateLabelFormatters.get(key);
   if (!entry) {
-    entry = {key, fmt: new Intl.DateTimeFormat("en-US", {...fields, timeZone: "UTC"})};
+    entry = {key, fmt: new Intl.DateTimeFormat(activeFormatLocale, {...fields, timeZone: "UTC"})};
     dateLabelFormatters.set(key, entry);
   }
   return entry;
@@ -361,8 +376,11 @@ export function duration(seconds, format = "compact") {
 
 export function clockLabel(timestamp, format = "24h", tz = activeTimeZone) {
   const safeTz = resolveZone(tz);
-  const hour12 = format === "12h";
-  return new Intl.DateTimeFormat("en-US", {timeZone: safeTz, hour: "2-digit", minute: "2-digit", hour12}).format(new Date(timestamp));
+  const options = {timeZone: safeTz, hour: "2-digit", minute: "2-digit"};
+  if (format === "12h") options.hour12 = true;
+  else if (format === "24h") options.hour12 = false;
+  const locale = format === "system" ? (activeFormatLocale || undefined) : activeFormatLocale;
+  return new Intl.DateTimeFormat(locale, options).format(new Date(timestamp));
 }
 
 export function studyDuration(seconds) {

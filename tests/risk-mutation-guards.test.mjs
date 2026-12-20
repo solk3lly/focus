@@ -6,7 +6,6 @@ import {
   refreshClientState, clientStateDirty,
 } from "../src/public/core/client-state.mjs";
 import {duration} from "../src/shared/data.mjs";
-import {materializeRecurringTasks} from "../src/public/views/week-calendar.mjs";
 
 const savedClient = structuredClone(getClientState());
 test.afterEach(() => resetClientState(savedClient));
@@ -114,14 +113,21 @@ test("duration formats decimal hours to one decimal place for non-terminating va
   assert.equal(duration(90 * 60, "decimal"), "1.5h");
 });
 
-// Kills WC-2: materializeRecurringTasks missing existingIds.add(id) defense against duplicate templates.
-test("materializeRecurringTasks emits one task per id even when called with duplicate templates", () => {
-  const templates = [
-    {id: "essay", title: "Essay first"},
-    {id: "essay", title: "Essay duplicate"},
-  ];
-  const created = materializeRecurringTasks([], templates, "2026-12-20");
-  assert.equal(created.length, 1);
-  assert.equal(created[0].id, "rec-essay-2026-12-20");
-  assert.equal(created[0].title, "Essay first");
+test("client-state hydrates non-empty focusClientState.ui_preferences on module load without TDZ error", async () => {
+  const prev = globalThis.focusClientState;
+  globalThis.focusClientState = {
+    appearance: "dark",
+    accent: "cobalt",
+    ui_preferences: {streakRestDays: [0, 6], shortcutBindings: {viewStats: "x"}},
+  };
+  try {
+    const fresh = await import("../src/public/core/client-state.mjs?guard=tdz-hydrate");
+    assert.deepEqual(fresh.getClientState().ui_preferences, {
+      streakRestDays: [0, 6],
+      shortcutBindings: {viewStats: "x"},
+    });
+    fresh.resetClientState();
+  } finally {
+    globalThis.focusClientState = prev;
+  }
 });

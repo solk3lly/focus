@@ -68,7 +68,7 @@ const focusCodecs = {
   customWork: integer(1, 240),
   customRest: integer(0, 180),
   order: normalizeOrder,
-  timerPreset: choice(Object.keys(presets)),
+  timerPreset: value => (typeof value === "string" && validateSettingValue("timerPreset", value).valid ? value : undefined),
 };
 
 function collect(codecs, candidate) {

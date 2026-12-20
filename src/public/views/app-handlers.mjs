@@ -1,9 +1,7 @@
-import {settingsEditor} from "./settings-view.mjs";
 import {dateLabel, shiftDay, shiftMonth} from "../../shared/data.mjs";
 import {findSubject} from "../../shared/model.mjs";
 import {historySlice} from "./views.mjs";
 import {arcDateSpan, buildFocusCapsule, capsuleSvg, dateInSpan} from "../core/insights.mjs";
-import {defaultPreferences, settings} from "../core/preferences.mjs";
 import {presets} from "../core/timer.mjs";
 import {removePendingEntry, replacePendingSession} from "../core/timer-session.mjs";
 import {
@@ -11,29 +9,34 @@ import {
   escapeAttr, parseCustomTimerFields,
 } from "../core/app-forms.mjs";
 import {
-  attemptDetail, consentForm, customTimerForm, ddayForm, goalForm, metricOrderMarkup,
+  attemptDetail, consentForm, customTimerForm, ddayForm, goalForm,
   ownerForm, pendingSessionForm, practiceResultForm, sessionForm, subjectForm, subjectManagementMarkup,
-  taskForm, themeForm,
+  taskForm,
 } from "./views.mjs";
 import {sessionDetailMarkup} from "./planner-views.mjs";
 import {arcForm, renderArcsDialog, renderFocusCapsule, syllabusForm} from "./insights-views.mjs";
 import {openRecovery} from "../core/recovery.mjs";
-import {flushClientState,createUserBackup,getClientState,patchClientState} from "../core/client-state.mjs";
+import {flushClientState, createUserBackup} from "../core/client-state.mjs";
 import {loadOwnedOddTopics, saveFocusSubjectMapping} from "../core/odd-bridge.mjs";
 
 export function createAppHandlers(ctx) {
   const {
     doc, win, loc, hist, ui, state, randomId, page, render, refresh, request, storage, getSnapshotIndex = () => null,
     issueConfirmation, verifyOwner, signIn, signUp, setAuthMode, signOut,
-    change, syncPending, setDraft, savePref, notify, showDialog, revertThemePreview,
-    appearance, shortcuts, selectTimerSubject, startOrToggleSubject, startSpark5,
+    change, syncPending, setDraft, savePref, notify, showDialog, openSettings,
+    selectTimerSubject, startOrToggleSubject, startSpark5,
     finishTimer, discardTimer, discardTimerDraft, startRest, endRest, resolveIdleGap,
   } = ctx;
 
   const renderMastery = ctx.renderMastery ?? render;
+  const currentArcLabel = () => {
+    const raw = state.settings?.arcLabel;
+    return typeof raw === "string" && raw.trim() ? raw.trim() : "Focus arc";
+  };
+
   function historyPage(delta = 0) {
-    const page = delta ? historySlice(state.snapshot, state, getSnapshotIndex()).page + delta : 0;
-    state.historyPage = Math.max(0, page);
+    const pageNum = delta ? historySlice(state.snapshot, state, getSnapshotIndex()).page + delta : 0;
+    state.historyPage = Math.max(0, pageNum);
     state.historyAnchor = null;
     render();
   }
@@ -84,24 +87,24 @@ export function createAppHandlers(ctx) {
   }
 
   let openCapsule;
-  const currentHistory = () => ({data:state.snapshot, index:getSnapshotIndex()});
+  const currentHistory = () => ({data: state.snapshot, index: getSnapshotIndex()});
   const details = view => ctx.dialogHistory ? ctx.dialogHistory(view) : currentHistory();
 
   async function showArcs() {
-    const {data,index} = await details("arcs");
-    showDialog("Focus arcs", renderArcsDialog(data,state,index));
+    const {data, index} = await details("arcs");
+    showDialog(`${currentArcLabel()}s`, renderArcsDialog(data, state, index));
   }
 
   function displayCapsule() {
-    const {data,index} = openCapsule ?? currentHistory();
-    showDialog("Focus capsule", renderFocusCapsule(data,state,index));
+    const {data, index} = openCapsule ?? currentHistory();
+    showDialog("Focus capsule", renderFocusCapsule(data, state, index));
   }
 
   function downloadCapsule() {
-    const {data,index} = openCapsule ?? currentHistory();
+    const {data, index} = openCapsule ?? currentHistory();
     const arc = (data.seasons ?? []).find(row => row.id === state.arcId) ?? null;
     const accent = state.preferences?.accent ?? "spruce";
-    const svg = capsuleSvg(buildFocusCapsule(data, state.today, state.capsuleScope, arc, index), accent);
+    const svg = capsuleSvg(buildFocusCapsule(data, state.today, state.capsuleScope, arc, index, state.settings), accent);
     const url = URL.createObjectURL(new Blob([svg], {type: "image/svg+xml;charset=utf-8"}));
     const link = doc.createElement("a");
     link.href = url;
@@ -110,90 +113,7 @@ export function createAppHandlers(ctx) {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
-  const editor=settingsEditor(ctx);
-  function settingsContext() {
-    const client = getClientState();
-    return {
-      resolved: state.source==="postgres"?editor.open():null,
-      email: state.userEmail,
-      accountMode: state.source === "postgres",
-      locale: client.locale,
-      shortcutsEnabled: shortcuts?.enabled?.() ?? Boolean(client.shortcuts_enabled),
-      autoBreak: Boolean(client.study_options?.autoBreak),
-      desktop: Boolean(win?.focusDesktop),
-      customWork: state.preferences?.customWork ?? 45,
-      customRest: state.preferences?.customRest ?? 10,
-      settings: state.snapshot?.settings ?? null,
-    };
-  }
-
-  function syncThemeDraftControls(draft) {
-    const form = ui.body.querySelector?.('form[data-form="theme"]');
-    if (!form) return false;
-    const appearanceInput = form.querySelector('input[name="appearance"]');
-    const accentInput = form.querySelector('input[name="accent"]');
-    if (appearanceInput) appearanceInput.value = draft.appearance;
-    if (accentInput) accentInput.value = draft.accent;
-    for (const btn of form.querySelectorAll?.('[data-action="appearance-mode"]') ?? []) {
-      const active = btn.dataset.appearance === draft.appearance;
-      btn.setAttribute("aria-checked", active ? "true" : "false");
-      btn.setAttribute("tabindex", active ? "0" : "-1");
-    }
-    for (const btn of form.querySelectorAll?.('[data-action="accent-choice"]') ?? []) {
-      const active = btn.dataset.accent === draft.accent;
-      btn.setAttribute("aria-checked", active ? "true" : "false");
-      btn.setAttribute("tabindex", active ? "0" : "-1");
-    }
-    const pace = form.querySelector('[data-control="pace-echo-draft"]');
-    if (pace) pace.checked = draft.paceEcho !== false;
-    const warn = form.querySelector('[data-control="warn-on-close"]');
-    if (warn) warn.checked = Boolean(draft.warnOnClose);
-    const list = form.querySelector('[data-theme-order]');
-    if (list) list.innerHTML = metricOrderMarkup(draft.order);
-    return true;
-  }
-
-  function moveCard(id, direction) {
-    if (!state.themeDraft) return;
-    const order = state.themeDraft.order;
-    const index = order.indexOf(id);
-    const other = index + direction;
-    if (index < 0 || other < 0 || other >= order.length) return;
-    [order[index], order[other]] = [order[other], order[index]];
-    // Update the card list in place so mounted desktop controls keep their live state.
-    if (!syncThemeDraftControls(state.themeDraft)) {
-      showDialog("Settings", themeForm(state.themeDraft, settingsContext()));
-    }
-    const moved = ui.body.querySelector?.(`[data-action="${direction < 0 ? "card-up" : "card-down"}"][data-id="${escapeAttr(id)}"]`);
-    if (moved && !moved.disabled) moved.focus?.();
-    else ui.body.querySelector?.(`[data-action="${direction < 0 ? "card-down" : "card-up"}"][data-id="${escapeAttr(id)}"]`)?.focus?.();
-    render();
-  }
-
-  function previewTheme(draft) {
-    if (appearance.preview) appearance.preview({appearance: draft.appearance, accent: draft.accent});
-    else {
-      appearance.setAppearance(draft.appearance);
-      appearance.setAccent(draft.accent);
-    }
-  }
-
-  const radioActions = {
-    "appearance-mode": el => {
-      if (!state.themeDraft) return;
-      state.themeDraft = settings({...state.themeDraft, appearance: el.dataset.appearance});
-      const input = ui.body.querySelector?.('input[name="appearance"]');
-      if (input) input.value = el.dataset.appearance;
-      previewTheme(state.themeDraft);
-    },
-    "accent-choice": el => {
-      if (!state.themeDraft) return;
-      state.themeDraft = settings({...state.themeDraft, accent: el.dataset.accent});
-      const input = ui.body.querySelector?.('input[name="accent"]');
-      if (input) input.value = el.dataset.accent;
-      previewTheme(state.themeDraft);
-    },
-  };
+  const radioActions = {};
 
   const timerActions = {
     skip: () => ui.content.focus?.(),
@@ -216,9 +136,7 @@ export function createAppHandlers(ctx) {
     },
     close: el => {
       const dialog = el?.closest?.("dialog") ?? ui.dialog;
-      const reverted = dialog === ui.dialog && Boolean(revertThemePreview?.());
       dialog?.close?.();
-      if (reverted) render();
     },
     refresh, "sync-pending": syncPending,
     "pending-edit": el => {
@@ -262,19 +180,24 @@ export function createAppHandlers(ctx) {
     "subject-play": el => startOrToggleSubject(el.dataset.id),
     "custom-timer": () => showDialog("Custom timer durations", customTimerForm(state.preferences)),
     "timer-preset": el => {
-      if (!Object.hasOwn(presets, el.dataset.preset) || state.timer.active || state.timer.rest) return;
-      setDraft({...state.timer, preset: el.dataset.preset, nextRest: 0, recoveryReason: ""});
+      const presetId = el.dataset.preset;
+      const isBuiltIn = Object.hasOwn(presets, presetId);
+      const isCustom = Array.isArray(state.settings?.timerPresets) && state.settings.timerPresets.some(p => p?.id === presetId);
+      if ((!isBuiltIn && !isCustom) || state.timer.active || state.timer.rest) return;
+      setDraft({...state.timer, preset: presetId, nextRest: 0, recoveryReason: ""});
       render();
       ui.content.querySelector?.(".mode-picker summary")?.focus?.();
     },
   };
 
-  async function editTask(el,task) {
-    const topics = globalThis.focusSession ? await loadOwnedOddTopics({storage,fetch:win?.fetch?.bind(win)}).catch(()=>[]) : [];
-    showDialog(task ? "Edit task" : "Add study task",taskForm(state.snapshot,el?.dataset?.subjectId || state.subjectId,el?.dataset?.day || state.calendarDay,task,topics));
+  async function editTask(el, task) {
+    const topics = globalThis.focusSession ? await loadOwnedOddTopics({storage, fetch: win?.fetch?.bind(win)}).catch(() => []) : [];
+    const defaultEstimate = state.settings?.defaultTaskEstimateMinutes ?? null;
+    showDialog(task ? "Edit task" : "Add study task", taskForm(state.snapshot, el?.dataset?.subjectId || state.subjectId, el?.dataset?.day || state.calendarDay, task, topics, defaultEstimate));
   }
+
   const catalogAndPlannerActions = {
-    "restore-backup": () => openRecovery(()=>state.pending.length || state.timer.active || state.timer.rest || state.syncing),
+    "restore-backup": () => openRecovery(() => state.pending.length || state.timer.active || state.timer.rest || state.syncing),
     "subject-create": () => showDialog("Add subject", subjectForm()),
     "subject-manage": el => { const s = findSubject(state.snapshot, el.dataset.id); if (s) showDialog(s.name, subjectManagementMarkup(state.snapshot, state, s)); },
     "subject-pin": async el => {
@@ -311,8 +234,8 @@ export function createAppHandlers(ctx) {
     "history-newer": () => historyPage(-1),
     "history-clear": () => { state.historyMonth = ""; historyPage(); },
     "arcs-manage": showArcs,
-    "arc-create": () => showDialog("New Focus arc", arcForm(null, state.today)),
-    "arc-edit": el => { const a = (state.snapshot.seasons ?? []).find(r => r.id === el.dataset.id); if (a) showDialog("Edit Focus arc", arcForm(a, state.today)); },
+    "arc-create": () => showDialog(`New ${currentArcLabel()}`, arcForm(null, state.today, currentArcLabel())),
+    "arc-edit": el => { const a = (state.snapshot.seasons ?? []).find(r => r.id === el.dataset.id); if (a) showDialog(`Edit ${currentArcLabel()}`, arcForm(a, state.today, currentArcLabel())); },
     "arc-delete": async el => { await change({action: "season-delete", id: el.dataset.id}); render(); await showArcs(); },
     "pace-echo-toggle": () => { savePref({paceEcho: !state.preferences.paceEcho}); render(); },
     "stats-prev": () => { state.statsOffset = (state.statsOffset ?? 0) - 1; render(); },
@@ -320,7 +243,16 @@ export function createAppHandlers(ctx) {
     "capsule-open": async () => { openCapsule = await details("capsule"); displayCapsule(); },
     "capsule-scope": el => { state.capsuleScope = el.dataset.scope; displayCapsule(); },
     "capsule-download": downloadCapsule,
-    "calendar-day": el => calendar(el.dataset.day, {section: el.dataset.calendarSection}),
+    "calendar-view": el => {
+      state.calendarView = el.dataset.calendarView === "week" ? "week" : "day";
+      render();
+    },
+    "calendar-day": el => {
+      if (state.calendarView === "week" && el.closest?.(".week-calendar")) {
+        state.calendarView = "day";
+      }
+      calendar(el.dataset.day, {section: el.dataset.calendarSection});
+    },
     "previous-day": () => calendar(shiftDay(state.calendarDay ?? state.today, -1)),
     "next-day": () => calendar(shiftDay(state.calendarDay ?? state.today, 1)),
     "calendar-picker": () => { state.calendarPickerOpen = !state.calendarPickerOpen; render(); },
@@ -330,11 +262,11 @@ export function createAppHandlers(ctx) {
     "dayoff-toggle": el => runOwnerMutation({action: "dayoff-toggle", date: el.dataset.day}),
     "break-delete": el => runOwnerMutation({action: "break-delete", id: el.dataset.id}),
     "session-create": () => showDialog("Add study session", sessionForm(state.snapshot, state.subjectId, state.calendarDay, null)),
-    "session-detail": el => { const m = sessionDetailMarkup(state.snapshot, state.calendarDay, el.dataset.id, getSnapshotIndex()); if (m) showDialog("Session details", m); },
+    "session-detail": el => { const m = sessionDetailMarkup(state.snapshot, state.calendarDay, el.dataset.id, getSnapshotIndex(), state.settings); if (m) showDialog("Session details", m); },
     "session-edit": el => { const s = state.snapshot.sessions.find(r => r.id === el.dataset.id); showDialog(s ? "Edit session" : "Add study session", sessionForm(state.snapshot, state.subjectId, state.calendarDay, s)); },
     "session-delete": el => runOwnerMutation({action: "session-delete", id: el.dataset.id}, true),
-    "task-create": el => editTask(el,null),
-    "task-edit": el => editTask(el,state.snapshot.tasks.find(r=>r.id===el.dataset.id)),
+    "task-create": el => editTask(el, null),
+    "task-edit": el => editTask(el, state.snapshot.tasks.find(r => r.id === el.dataset.id)),
     "task-reschedule": async el => {
       if (el.hasAttribute("aria-disabled")) return;
       const {id, day: fromDate} = el.dataset;
@@ -357,7 +289,7 @@ export function createAppHandlers(ctx) {
         el.removeAttribute("aria-disabled");
       }
     },
-    "task-toggle": el => runOwnerMutation({action: "task-toggle", id: el.dataset.id, ...(el.dataset.status && {status:el.dataset.status})}),
+    "task-toggle": el => runOwnerMutation({action: "task-toggle", id: el.dataset.id, ...(el.dataset.status && {status: el.dataset.status})}),
     "task-delete": el => runOwnerMutation({action: "task-delete", id: el.dataset.id}),
     "dday-create": el => { const d = (state.snapshot.ddays ?? []).find(r => r.id === el.dataset.id); showDialog(d ? "Edit D-Day target" : "Add D-Day target", ddayForm(d, state.today)); },
     "dday-delete": el => runOwnerMutation({action: "dday-delete", id: el.dataset.id}, true),
@@ -372,37 +304,16 @@ export function createAppHandlers(ctx) {
       }
     },
     "shortcuts-open": () => {
-      if (ui.dialog?.open) {
-        const reverted = Boolean(revertThemePreview?.());
-        ui.dialog.close?.();
-        if (reverted) render();
-      }
+      if (ui.dialog?.open) ui.dialog.close?.();
       if (ui.shortcutsDialog && !ui.shortcutsDialog.open) ui.shortcutsDialog.showModal?.();
     },
-    "theme": () => {
-      state.themeDraft = structuredClone(state.preferences);
-      showDialog("Settings", themeForm(state.themeDraft, settingsContext()));
-    },
-    "card-up": el => moveCard(el.dataset.id, -1), "card-down": el => moveCard(el.dataset.id, 1),
-    "theme-reset": () => {
-      const defaults = defaultPreferences();
-      state.themeDraft = settings({
-        ...state.themeDraft,
-        appearance: defaults.appearance,
-        accent: defaults.accent,
-        order: defaults.order,
-        paceEcho: defaults.paceEcho,
-        warnOnClose: defaults.warnOnClose,
-      });
-      previewTheme(state.themeDraft);
-      if (!syncThemeDraftControls(state.themeDraft)) {
-        showDialog("Settings", themeForm(state.themeDraft, settingsContext()));
-      }
-      render();
+    "theme": el => {
+      if (ui.dialog?.open) ui.dialog.close?.();
+      openSettings?.(el?.dataset?.section || null);
     },
   };
 
-  const actions = {...editor.actions,...timerActions, ...catalogAndPlannerActions};
+  const actions = {...timerActions, ...catalogAndPlannerActions};
 
   const formActions = {
     "practice-save": async (form, fields) => {
@@ -442,23 +353,7 @@ export function createAppHandlers(ctx) {
       const {customWork, customRest} = parseCustomTimerFields(fields);
       savePref({customWork, customRest}, {throwOnFail: true});
       if (!state.timer.active && !state.timer.rest) setDraft({...state.timer, preset: "custom", customWork, customRest});
-      if (!storage) return flushClientState().then(ok=>{ if (!ok) throw Error("Changes unsaved. Retry before closing."); });
-    },
-    theme: async () => {
-      if (!state.themeDraft) return;
-      const {appearance: mode, accent, order, warnOnClose, paceEcho} = state.themeDraft;
-      const display={appearance:mode,accent,order,warnOnClose:Boolean(warnOnClose),paceEcho:Boolean(paceEcho)};
-      const diff=Object.fromEntries(Object.entries(display).filter(([k,v])=>JSON.stringify(v)!==JSON.stringify(state.preferences[k])));
-      if (Object.keys(diff).length) savePref(diff,{throwOnFail:true});
-      if (editor.dirty) await editor.save();
-      if (!storage && !await flushClientState()) throw Error("Changes unsaved. Retry before closing.");
-      state.themeDraft = null;
-      ctx.clearPreview?.();
-      if (appearance.commit) appearance.commit({appearance: mode, accent});
-      else {
-        appearance.setAppearance(mode);
-        appearance.setAccent(accent);
-      }
+      if (!storage) return flushClientState().then(ok => { if (!ok) throw Error("Changes unsaved. Retry before closing."); });
     },
     owner: async (_, fields) => {
       const previous = state.token;
@@ -479,7 +374,12 @@ export function createAppHandlers(ctx) {
   };
 
   const controlHandlers = {
-    ...editor.controls,
+    "session-note": el => {
+      if (!state.timer.active) return;
+      const nextTimer = structuredClone(state.timer);
+      nextTimer.active.note = String(el.value ?? "").slice(0, 240);
+      setDraft(nextTimer, state.pending, {syncRemote: true});
+    },
     subject: el => {
       if (state.timer.rest) return;
       const chosen = findSubject(state.snapshot, el.value);
@@ -495,39 +395,6 @@ export function createAppHandlers(ctx) {
       }
       selectTimerSubject(chosen.id);
       render();
-    },
-    "warn-on-close": el => {
-      if (!state.themeDraft) return;
-      state.themeDraft = settings({...state.themeDraft, warnOnClose: Boolean(el.checked)});
-    },
-    "pace-echo-draft": el => {
-      if (!state.themeDraft) return;
-      state.themeDraft = settings({...state.themeDraft, paceEcho: Boolean(el.checked)});
-    },
-    "auto-break": async el => {
-      if (storage) return;
-      el.disabled = true;
-      try {
-        const ok = await patchClientState({study_options: {autoBreak: Boolean(el.checked)}}, {immediate: true});
-        if (!ok) notify("Auto-break preference unsaved. Use Retry to try again.", true);
-      } finally { el.disabled = false; }
-    },
-    "shortcuts-enabled-settings": el => {
-      shortcuts?.setEnabled?.(Boolean(el.checked));
-    },
-    "settings-locale": async el => {
-      if (storage) return;
-      const locale = el.value;
-      el.disabled = true;
-      try {
-        doc.documentElement.lang = locale;
-        state.locale = locale.toLowerCase().startsWith("id") ? "id" : "en";
-        const ok = await patchClientState({locale}, {immediate: true});
-        if (!ok) notify("Language preference unsaved. Use Retry to try again.", true);
-        for (const node of ui.body.querySelectorAll?.("focus-preferences, focus-desktop-settings") ?? []) {
-          node.refreshLocale?.();
-        }
-      } finally { el.disabled = false; }
     },
     "mastery-subject": el => { state.masterySubjectId = el.value; renderMastery(); },
     "mastery-filter": el => { state.masteryFilter = el.value; renderMastery(); },

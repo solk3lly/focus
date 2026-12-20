@@ -57,9 +57,6 @@ export function resolveShortcut(event, {
   enabled = true, dialogOpen = false, shortcutsDialogOpen = false,
   customBindings = null, safeMode = false,
 } = {}) {
-  if (!event.defaultPrevented && !event.isComposing && !event.repeat && (event.ctrlKey || event.metaKey) && !event.altKey && event.key?.toLowerCase() === "k") {
-    return {action: "openPalette"};
-  }
   if (skipKey(event)) return null;
   if (event.key === "Escape") {
     if (event.repeat) return null;
@@ -156,8 +153,6 @@ export function installShortcuts({
 
   function refresh() {
     if (checkbox) checkbox.checked = enabled;
-    const settingsToggle = document.querySelector?.('[data-control="shortcuts-enabled-settings"]');
-    if (settingsToggle) settingsToggle.checked = enabled;
     if (list) list.dataset.disabled = String(!enabled);
     document.documentElement.dataset.shortcuts = enabled ? "enabled" : "disabled";
     for (const control of document.querySelectorAll("[aria-keyshortcuts]")) {

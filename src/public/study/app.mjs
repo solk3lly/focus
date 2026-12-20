@@ -1,4 +1,7 @@
 import {getEffectiveSettings} from '../core/preferences.mjs';
+import {installCustomization} from '../core/customization.mjs';
+import {fetchUserSettingsAndSubjects, saveUserSettingsDirect} from '../core/settings-controller.mjs';
+import {mountSettingsModal} from '../views/settings-modal.mjs';
 import { studyDuration } from "../../shared/data.mjs";
 import { gradeReview, scheduleReview, todayLocal } from './reviews.mjs';
 import { openRecovery } from '../core/recovery.mjs';
@@ -340,7 +343,11 @@ function getTab() {
   };
   if (projectHome(url) === FOCUS_HOME) location.replace(FOCUS_HOME + url.search + url.hash);
   else if (Object.hasOwn(focus, view)) location.replace(FOCUS_HOME + '#' + focus[view]);
-  if (!view && (data.subjects.length || data.collections.length)) return 'library';
+  if (!view) {
+    const defaultOddTab = getEffectiveSettings().values.defaultOddTab;
+    if (tabs.includes(defaultOddTab)) return defaultOddTab;
+    if (data.subjects.length || data.collections.length) return 'library';
+  }
   return tabs.includes(view) ? view : Object.hasOwn(old, view) ? old[view] : 'explore';
 }
 function path(tabName) {
@@ -691,7 +698,104 @@ function visitDetail(next) {
   const origin = trigger && app.querySelectorAll(trigger.selector)[trigger.index];
   (origin || app.querySelector('#catalog-main')).focus({ preventScroll: true });
 }
+let oddUserSettings = {};
+let oddFocusSubjects = [];
+let oddLastProductTracked = false;
+const oddCustomization = installCustomization({
+  root: document.documentElement,
+  product: 'odd-subject',
+  getSettings: () => getEffectiveSettings({userSettings: oddUserSettings}).values,
+});
+
+function applyOddSurfaceMode(appearanceVal, accentVal) {
+  const mode = appearanceVal === 'auto'
+    ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+    : appearanceVal;
+  document.documentElement.dataset.appearance = appearanceVal;
+  document.documentElement.dataset.accent = accentVal;
+  document.documentElement.dataset.resolvedMode = mode;
+  document.body.dataset.resolvedMode = mode;
+  const themeMeta = document.querySelector('meta[name="theme-color"]');
+  if (themeMeta) themeMeta.setAttribute('content', mode === 'dark' ? '#131715' : '#f5f4ee');
+  const tokens = getAppearanceTokens(mode);
+  for (const [k, v] of Object.entries(tokens)) {
+    document.documentElement.style.setProperty('--' + k.replace(/[A-Z]/g, m => '-' + m.toLowerCase()), v);
+  }
+  return mode;
+}
+
+const oddSettingsDialog = document.querySelector('#settings-dialog');
+const oddSettingsModal = oddSettingsDialog
+  ? mountSettingsModal({
+      dialog: oddSettingsDialog,
+      getClient: () => getClientState(),
+      getUserSettings: () => oddUserSettings,
+      getContext: () => ({
+        subjects: oddFocusSubjects,
+        userEmail: cloud.enabled ? createAccountAuth().getUserEmail() : '',
+        canSignOut: Boolean(cloud.enabled),
+      }),
+      saveUserSettings: async values => {
+        await saveUserSettingsDirect(values);
+        oddUserSettings = {
+          daily_goal_minutes: values.dailyGoalMinutes,
+          streak_min_minutes: values.streakMinMinutes,
+          time_zone: values.timeZone,
+          day_start_hour: values.dayStartHour,
+          dailyGoalMinutes: values.dailyGoalMinutes,
+          streakMinMinutes: values.streakMinMinutes,
+          timeZone: values.timeZone,
+          dayStartHour: values.dayStartHour,
+        };
+      },
+      isDesktop: () => Boolean(globalThis.focusDesktop),
+      onPreview: values => {
+        applyOddSurfaceMode(values.appearance, values.accent);
+        oddCustomization.preview(values);
+        reader.syncPreferences({
+          contentLanguage: values['reading.contentLanguage'],
+          readerTheme: values['reading.readerTheme'],
+          fontFamily: values['reading.fontFamily'],
+          fontSize: values['reading.fontSize'],
+          lineHeight: values['reading.lineHeight'],
+          letterSpacing: values['reading.letterSpacing'],
+          wordSpacing: values['reading.wordSpacing'],
+          fontWeight: values['reading.fontWeight'],
+          width: values['reading.width'],
+          align: values['reading.align'],
+        });
+      },
+      onRevert: () => {
+        oddCustomization.clearPreview();
+        reader.syncPreferences();
+        render();
+      },
+      onSaved: values => {
+        if (values.locale) setLocale(values.locale, {persist: false});
+        oddCustomization.clearPreview();
+        reader.syncPreferences();
+        render();
+      },
+      onCreateBackup: async () => {
+        const result = await createUserBackup('full', 'Odd Subject manual backup');
+        notice(t(`Cadangan database tersimpan (${String(result.checksum || '').slice(0, 10)}).`, `Database backup saved (${String(result.checksum || '').slice(0, 10)}).`));
+      },
+      onRestoreBackup: () => openRecovery(() => writing),
+      onSignOut: async () => {
+        if (writing || !await flushClientState()) throw Error(t('Simpan perubahan terlebih dahulu.', 'Save pending changes before signing out.'));
+        await cloud.signOut();
+      },
+      onNotify: msg => notice(msg),
+    })
+  : null;
+
 function render(previous = captureCatalogPage(app.querySelector('#catalog-main'))) {
+  if (!oddLastProductTracked && globalThis.focusSession) {
+    oddLastProductTracked = true;
+    if (getClientState().study_options?.lastProduct !== 'odd-subject') {
+      void patchClientState({study_options: {lastProduct: 'odd-subject'}});
+    }
+  }
   const routeView = new URLSearchParams(location.search).get('view') || '';
   const readerRoute = routeView.startsWith('materi/baca/');
   if (tab !== 'explore' && catalogSearchTimer !== null) {
@@ -702,16 +806,9 @@ function render(previous = captureCatalogPage(app.querySelector('#catalog-main')
   document.title = (detail ? catalogTitle(detail) : text(tab)) + ' — Odd Subject';
   const clientState = getClientState();
   renderedState = clientState;
-  const {appearance,accent} = getEffectiveSettings({clientState}).values;
-  const mode = appearance === 'auto' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : appearance;
-  document.documentElement.dataset.appearance = appearance;
-  document.documentElement.dataset.accent = accent;
-  document.documentElement.dataset.resolvedMode = mode;
-  document.body.dataset.resolvedMode = mode;
-  const themeMeta = document.querySelector('meta[name="theme-color"]');
-  if (themeMeta) themeMeta.setAttribute('content', mode === 'dark' ? '#131715' : '#f5f4ee');
-  const tokens = getAppearanceTokens(mode);
-  for (const [k, v] of Object.entries(tokens)) document.documentElement.style.setProperty('--' + k.replace(/[A-Z]/g, m => '-' + m.toLowerCase()), v);
+  const {appearance,accent} = getEffectiveSettings({clientState, userSettings: oddUserSettings}).values;
+  const mode = applyOddSurfaceMode(appearance, accent);
+  oddCustomization.refresh();
   if (readerRoute) {
     reader.beforeRender();
     app.innerHTML = `<div class="odd-reader-shell"><div class="view-content">${reader.render('reader')}</div></div>`;
@@ -786,8 +883,9 @@ document.addEventListener('click', async e => {
       await saveCollection(entry);
       notice(text('saved'));
     } else if (a === 'grade') {
-      await update(s=>gradeReview(s,el.dataset.topic,el.dataset.grade));
-      notice(text('review')+' · '+data.reviews.find(r=>r.topicId===el.dataset.topic).due);
+      const reviewOpts = getEffectiveSettings().values;
+      await update(s => gradeReview(s, el.dataset.topic, el.dataset.grade, todayLocal(), reviewOpts));
+      notice(text('review') + ' · ' + data.reviews.find(r => r.topicId === el.dataset.topic).due);
     } else if (a === 'schedule-now') {
       await update(s=>scheduleReview(s,el.dataset.topic,todayLocal()));
       document.querySelector('#reviews')?.scrollIntoView();
@@ -905,73 +1003,10 @@ document.addEventListener('click', async e => {
       const result = await createUserBackup('full', 'Odd Subject manual backup');
       notice(t(`Cadangan database tersimpan (${String(result.checksum || '').slice(0, 10)}).`, `Database backup saved (${String(result.checksum || '').slice(0, 10)}).`));
     } else if (a === 'settings') {
-      const modal = document.createElement('dialog');
-      modal.className = 'odd-recovery-dialog odd-settings-dialog';
-      const paint = () => {
-        const current = getClientState();
-        const heading = t('Pengaturan', 'Settings');
-        const desktop = Boolean(globalThis.focusDesktop);
-        modal.innerHTML = `<form method="dialog">
-          <div class="odd-settings-header"><h2>${esc(heading)}</h2><button class="btn quiet" type="submit" aria-label="${esc(t('Tutup', 'Close'))}">${icon('x')}</button></div>
-          <fieldset class="odd-settings-section">
-            <legend>${esc(t('Tampilan & bahasa', 'Appearance & language'))}</legend>
-            <label>${esc(text('theme'))}<select id="modal-theme"><option value="auto">${esc(t('Otomatis', 'Auto'))}</option><option value="light">${esc(text('light'))}</option><option value="dark">${esc(text('dark'))}</option></select></label>
-            <label>${esc(t('Warna aksen Focus', 'Focus accent color'))}<select id="modal-accent"><option value="spruce">${esc(t('Hijau', 'Green'))}</option><option value="cobalt">${esc(t('Biru', 'Blue'))}</option><option value="ochre">${esc(t('Okre', 'Ochre'))}</option></select><span class="small muted">${esc(t('Berlaku untuk Focus dan tombol utama desktop.', 'Applies to Focus and primary desktop buttons.'))}</span></label>
-            <label>${esc(text('language'))}<select id="modal-locale">${LANGUAGES.map(l => `<option value="${esc(l.code)}">${esc(l.name)}</option>`).join('')}</select></label>
-          </fieldset>
-          ${desktop ? `
-          <fieldset class="odd-settings-section">
-            <legend>${esc(t('Notifikasi', 'Notifications'))}</legend>
-            <focus-preferences section="notifications"></focus-preferences>
-          </fieldset>
-          <fieldset class="odd-settings-section">
-            <legend>${esc(t('Aplikasi desktop & pembaruan', 'Desktop app & updates'))}</legend>
-            <focus-preferences section="startup"></focus-preferences>
-            <focus-desktop-settings></focus-desktop-settings>
-          </fieldset>` : ''}
-          <fieldset class="odd-settings-section">
-            <legend>${esc(t('Data & cadangan', 'Data & backup'))}</legend>
-            <div class="dialog-actions">
-              <button type="button" class="btn quiet" data-action="backup-db">${esc(t('Cadangkan ke database', 'Backup to database'))}</button>
-              <button type="button" class="btn quiet" data-action="restore-backup">${esc(t('Pulihkan cadangan', 'Restore backup'))}</button>
-            </div>
-          </fieldset>
-          <fieldset class="odd-settings-section">
-            <legend>${esc(text('account'))}</legend>
-            <p class="small muted">${esc(cloud.enabled ? createAccountAuth().getUserEmail() : t('Pengembangan lokal', 'Local development'))}</p>
-            <div class="dialog-actions">
-              <button type="button" class="btn quiet" data-action="signout">${esc(text('signout'))}</button>
-            </div>
-          </fieldset>
-          <div class="dialog-actions"><button class="btn strong">${esc(t('Selesai', 'Done'))}</button></div>
-        </form>`;
-        const themeSelect = modal.querySelector('#modal-theme');
-        const accentSelect = modal.querySelector('#modal-accent');
-        const localeSelect = modal.querySelector('#modal-locale');
-        themeSelect.value = current.appearance || 'auto';
-        accentSelect.value = current.accent || 'spruce';
-        localeSelect.value = getLocale();
-        themeSelect.onchange = async ev => {
-          const ok = await patchClientState({ appearance: ev.target.value }, { immediate: true });
-          if (!ok) notice(t('Tema belum tersimpan. Gunakan Coba lagi.', 'Theme not saved. Use Retry to try again.'));
-          render();
-        };
-        accentSelect.onchange = async ev => {
-          const ok = await patchClientState({ accent: ev.target.value }, { immediate: true });
-          if (!ok) notice(t('Warna aksen belum tersimpan. Gunakan Coba lagi.', 'Accent color not saved. Use Retry to try again.'));
-          render();
-        };
-        localeSelect.onchange = ev => {
-          setLocale(ev.target.value, { immediate: true });
-          document.documentElement.lang = getLocale();
-          paint();
-          modal.querySelector('#modal-locale')?.focus();
-        };
-      };
-      paint();
-      document.body.append(modal);
-      modal.showModal();
-      modal.addEventListener('close', () => modal.remove());
+      const loaded = await fetchUserSettingsAndSubjects().catch(() => ({userSettings: oddUserSettings, subjects: oddFocusSubjects}));
+      oddUserSettings = loaded.userSettings;
+      oddFocusSubjects = loaded.subjects;
+      oddSettingsModal?.open({userSettings: oddUserSettings});
     } else if (a === 'signout') {
       if (writing || !await flushClientState()) throw Error(t("Simpan perubahan terlebih dahulu.","Save pending changes before signing out."));
       await cloud.signOut();
@@ -1094,7 +1129,13 @@ onClientStateChange((state, source) => {
   const previous = renderedState.recent_topics;
   const changedRecents = tab === 'library' && !detail && (previous.length !== state.recent_topics.length ||
     state.recent_topics.some(({ id, at }, i) => id !== previous[i].id || at !== previous[i].at));
-  if (changedRecents || state.appearance !== renderedState.appearance || state.accent !== renderedState.accent) render();
+  const changedVisuals = state.appearance !== renderedState.appearance
+    || state.accent !== renderedState.accent
+    || JSON.stringify(state.ui_preferences) !== JSON.stringify(renderedState.ui_preferences);
+  reader.syncPreferences();
+  oddCustomization.refresh();
+  oddSettingsModal?.refreshExternal(oddUserSettings);
+  if (changedRecents || changedVisuals) render();
 });
 let selectedOrder = 0;
 app.addEventListener('change', event => {

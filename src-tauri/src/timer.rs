@@ -6,17 +6,26 @@ use std::{
 };
 use tauri::{AppHandle, Manager, State};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NotifyKind {
+    Study,
+    Break,
+    Overtime,
+}
+
 #[derive(Default, Deserialize)]
-#[serde(default)]
+#[serde(default, rename_all = "camelCase")]
 pub struct Alarm {
     id: String,
     at: Option<u64>,
+    overtime_at: Option<u64>,
     kind: String,
     since: Option<u64>,
     paused: Option<u64>,
     warmup: Option<u64>,
 }
 impl Alarm {
+    #[cfg(test)]
     fn label(&self, now: u64) -> String {
         self.label_with_mode(now, "label-time")
     }
@@ -60,20 +69,58 @@ pub struct Options {
     break_enabled: Option<bool>,
     study_text: String,
     break_text: String,
+    study_default_text: String,
+    break_default_text: String,
+    overtime_default_text: String,
     tray_mode: String,
+    quiet_enabled: bool,
+    quiet_start_minutes: Option<u16>,
+    quiet_end_minutes: Option<u16>,
+    tz_offset_minutes: i32,
 }
+
 #[derive(Default)]
 pub struct Timer {
     pub session: Option<String>,
     active: Option<Alarm>,
     notified: Option<String>,
+    overtime_notified: Option<String>,
     indonesian: bool,
     options: Options,
-    break_due: bool,
 }
+
+fn current_epoch_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
 impl Timer {
     pub fn has_session(&self) -> bool {
         self.active.is_some()
+    }
+
+    fn is_quiet_at(&self, now_ms: u64) -> bool {
+        if !self.options.quiet_enabled {
+            return false;
+        }
+        let (Some(start), Some(end)) = (
+            self.options.quiet_start_minutes,
+            self.options.quiet_end_minutes,
+        ) else {
+            return false;
+        };
+        if start == end || start >= 1440 || end >= 1440 {
+            return false;
+        }
+        let total_minutes = (now_ms / 60_000) as i64 + i64::from(self.options.tz_offset_minutes);
+        let minute_of_day = total_minutes.rem_euclid(1440) as u16;
+        if start < end {
+            minute_of_day >= start && minute_of_day < end
+        } else {
+            minute_of_day >= start || minute_of_day < end
+        }
     }
 
     // Both the native deadline and the webview's successful completion can arrive first.
@@ -84,7 +131,8 @@ impl Timer {
         self.notified = Some(id);
         true
     }
-    fn poll(&mut self, ms: u64) -> bool {
+
+    fn poll(&mut self, ms: u64) -> Option<NotifyKind> {
         if self
             .active
             .as_ref()
@@ -92,45 +140,80 @@ impl Timer {
             .is_some_and(|at| at <= ms)
         {
             let alarm = self.active.take().unwrap();
-            self.break_due = alarm.kind == "break";
-            return self.finish(alarm.id);
+            let kind = if alarm.kind == "break" {
+                NotifyKind::Break
+            } else {
+                NotifyKind::Study
+            };
+            return self.finish(alarm.id).then_some(kind);
         }
-        false
+        if let Some(alarm) = self.active.as_ref() {
+            if alarm.overtime_at.is_some_and(|at| at <= ms)
+                && self.overtime_notified.as_ref() != Some(&alarm.id)
+            {
+                self.overtime_notified = Some(alarm.id.clone());
+                return Some(NotifyKind::Overtime);
+            }
+        }
+        None
     }
-    fn notify(&self) {
-        let (enabled, custom, default) = if self.break_due {
-            (
-                self.options.break_enabled,
-                &self.options.break_text,
-                if self.indonesian {
-                    "Jeda selesai."
-                } else {
-                    "Break complete."
-                },
-            )
-        } else {
-            (
-                self.options.study_enabled,
-                &self.options.study_text,
-                if self.indonesian {
-                    "Sesi belajar selesai."
-                } else {
-                    "Study session complete."
-                },
-            )
-        };
-        if enabled == Some(false) {
-            return;
+
+    fn resolve_notification_message(&self, kind: NotifyKind, now_ms: u64) -> Option<String> {
+        if self.is_quiet_at(now_ms) {
+            return None;
         }
-        let message: String = if custom.trim().is_empty() {
-            default.into()
-        } else {
-            custom.trim().chars().take(180).collect()
+        let raw = match kind {
+            NotifyKind::Break => {
+                if self.options.break_enabled == Some(false) {
+                    return None;
+                }
+                if !self.options.break_text.trim().is_empty() {
+                    self.options.break_text.trim().to_string()
+                } else if !self.options.break_default_text.trim().is_empty() {
+                    self.options.break_default_text.trim().to_string()
+                } else if self.indonesian {
+                    "Jeda selesai.".into()
+                } else {
+                    "Break complete.".into()
+                }
+            }
+            NotifyKind::Study => {
+                if self.options.study_enabled == Some(false) {
+                    return None;
+                }
+                if !self.options.study_text.trim().is_empty() {
+                    self.options.study_text.trim().to_string()
+                } else if !self.options.study_default_text.trim().is_empty() {
+                    self.options.study_default_text.trim().to_string()
+                } else if self.indonesian {
+                    "Sesi belajar selesai.".into()
+                } else {
+                    "Study session complete.".into()
+                }
+            }
+            NotifyKind::Overtime => {
+                if !self.options.overtime_default_text.trim().is_empty() {
+                    self.options.overtime_default_text.trim().to_string()
+                } else if self.indonesian {
+                    "Durasi fokus target tercapai. Timer berlanjut ke waktu tambahan.".into()
+                } else {
+                    "Target focus duration reached. Timer is continuing in overtime.".into()
+                }
+            }
         };
-        let message = message
-            .replace('&', "&amp;")
-            .replace('<', "&lt;")
-            .replace('>', "&gt;");
+        let truncated: String = raw.chars().take(180).collect();
+        Some(
+            truncated
+                .replace('&', "&amp;")
+                .replace('<', "&lt;")
+                .replace('>', "&gt;"),
+        )
+    }
+
+    fn notify(&self, kind: NotifyKind, now_ms: u64) {
+        let Some(message) = self.resolve_notification_message(kind, now_ms) else {
+            return;
+        };
         std::thread::spawn(move || {
             if !Command::new("/usr/bin/notify-send")
                 .args(["--app-name=Focus", "--", "Focus", &message])
@@ -142,6 +225,7 @@ impl Timer {
         });
     }
 }
+
 #[tauri::command]
 pub fn sync_timer(
     timer: State<Mutex<Timer>>,
@@ -158,14 +242,19 @@ pub fn sync_timer(
     }
     t.indonesian = indonesian;
     t.options = options;
-    t.break_due = completed_kind == "break";
+    let kind = if completed_kind == "break" {
+        NotifyKind::Break
+    } else {
+        NotifyKind::Study
+    };
     if let Some(id) = completed {
         if t.finish(id) {
-            t.notify()
+            t.notify(kind, current_epoch_ms())
         }
     }
     t.active = active;
 }
+
 pub fn watch(app: AppHandle) {
     std::thread::spawn(move || {
         let mut n = 0;
@@ -173,19 +262,24 @@ pub fn watch(app: AppHandle) {
         loop {
             std::thread::sleep(Duration::from_secs(1));
             n = (n + 1) % 10;
-            let now = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_millis() as u64;
+            let now = current_epoch_ms();
             let store = app.state::<Mutex<Timer>>();
             let mut t = store.lock().unwrap();
             let due = t.poll(now);
-            if due {
-                t.notify()
+            if let Some(kind) = due {
+                t.notify(kind, now);
             }
-            let tick = due || (t.active.is_some() && n == 0);
-            let mode = if t.options.tray_mode.is_empty() { "label-time" } else { t.options.tray_mode.as_str() };
-            let label = t.active.as_ref().map(|a| a.label_with_mode(now, mode)).unwrap_or_default();
+            let tick = due.is_some() || (t.active.is_some() && n == 0);
+            let mode = if t.options.tray_mode.is_empty() {
+                "label-time"
+            } else {
+                t.options.tray_mode.as_str()
+            };
+            let label = t
+                .active
+                .as_ref()
+                .map(|a| a.label_with_mode(now, mode))
+                .unwrap_or_default();
             drop(t);
             if label != last {
                 if let Some(tray) = app.tray_by_id("focus") {
@@ -228,6 +322,7 @@ fn tray_clock_tracks_deadlines_and_pauses() {
     assert_eq!(alarm.label_with_mode(63000, "phase"), "Focus");
     assert_eq!(alarm.label_with_mode(63000, "hidden"), "");
 }
+
 #[test]
 fn deadline_and_completion_notify_once() {
     let mut timer = Timer {
@@ -238,18 +333,83 @@ fn deadline_and_completion_notify_once() {
         }),
         ..Default::default()
     };
-    assert!(!timer.poll(29));
+    assert_eq!(timer.poll(29), None);
     assert!(timer.has_session());
-    assert!(timer.poll(30));
+    assert_eq!(timer.poll(30), Some(NotifyKind::Study));
     assert!(!timer.has_session());
-    assert!(!timer.poll(31));
+    assert_eq!(timer.poll(31), None);
     assert!(!timer.finish("first".into()));
     timer.active = Some(Alarm {
         id: "second".into(),
         at: None,
         ..Default::default()
     });
-    assert!(!timer.poll(1000));
+    assert_eq!(timer.poll(1000), None);
     assert!(timer.has_session());
     assert!(timer.finish("second".into()));
+}
+
+#[test]
+fn quiet_hours_respects_timezone_and_overnight_windows() {
+    let mut timer = Timer::default();
+    // Overnight window: 22:00 (1320) to 07:00 (420) in UTC+7 (+420 min)
+    timer.options.quiet_enabled = true;
+    timer.options.quiet_start_minutes = Some(22 * 60);
+    timer.options.quiet_end_minutes = Some(7 * 60);
+    timer.options.tz_offset_minutes = 7 * 60;
+    timer.options.study_default_text = "Session complete.".into();
+
+    // 15:30 UTC == 22:30 UTC+7 -> quiet!
+    let at_2230_wib = (15 * 60 + 30) * 60_000;
+    assert!(timer.is_quiet_at(at_2230_wib));
+    assert_eq!(timer.resolve_notification_message(NotifyKind::Study, at_2230_wib), None);
+
+    // 23:30 UTC == 06:30 UTC+7 -> still quiet!
+    let at_0630_wib = (23 * 60 + 30) * 60_000;
+    assert!(timer.is_quiet_at(at_0630_wib));
+
+    // 00:00 UTC == 07:00 UTC+7 -> end boundary is exclusive -> NOT quiet!
+    let at_0700_wib = 0;
+    assert!(!timer.is_quiet_at(at_0700_wib));
+    assert_eq!(
+        timer.resolve_notification_message(NotifyKind::Study, at_0700_wib),
+        Some("Session complete.".into())
+    );
+
+    // Same-day window: 13:00 to 15:00 in UTC-5 (-300 min)
+    timer.options.quiet_start_minutes = Some(13 * 60);
+    timer.options.quiet_end_minutes = Some(15 * 60);
+    timer.options.tz_offset_minutes = -5 * 60;
+    // 18:30 UTC == 13:30 UTC-5 -> quiet
+    assert!(timer.is_quiet_at((18 * 60 + 30) * 60_000));
+    // 17:30 UTC == 12:30 UTC-5 -> not quiet
+    assert!(!timer.is_quiet_at((17 * 60 + 30) * 60_000));
+}
+
+#[test]
+fn overtime_notification_fires_once_without_clearing_active_session() {
+    let mut timer = Timer {
+        active: Some(Alarm {
+            id: "ot-1".into(),
+            at: Some(500_000),
+            overtime_at: Some(100_000),
+            kind: "study".into(),
+            ..Default::default()
+        }),
+        options: Options {
+            overtime_default_text: "Target reached.".into(),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    assert_eq!(timer.poll(99_999), None);
+    assert_eq!(timer.poll(100_000), Some(NotifyKind::Overtime));
+    assert!(timer.has_session());
+    assert_eq!(
+        timer.resolve_notification_message(NotifyKind::Overtime, 100_000),
+        Some("Target reached.".into())
+    );
+    // Subsequent polls must not re-fire overtime notification
+    assert_eq!(timer.poll(100_500), None);
+    assert!(timer.has_session());
 }

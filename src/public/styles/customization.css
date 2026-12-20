@@ -1,22 +1,10 @@
-[data-registry], .setting-row, .theme-picker, [data-import-summary] { min-width:0; overflow-wrap:anywhere; }
-[data-registry] { display:grid; gap:1rem; }
-.setting-row:not([hidden]) { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:.3rem .6rem; align-items:center; }
-.setting-row :is(output,small) { grid-column:1/-1; }
-.setting-row :is(output,small):empty, .settings-section[hidden], .setting-row[hidden] { display:none; }
-.setting-row label:has(input[type=checkbox]) { display:flex; justify-content:space-between; align-items:center; }
-.setting-row input[type=checkbox] { width:1.2rem; height:1.2rem; accent-color:var(--accent); }
-.setting-row output, [data-color-warning] { color:var(--danger); }
-.theme-gallery { display:grid; grid-template-columns:repeat(auto-fill,minmax(118px,1fr)); gap:.5rem; max-height:20rem; overflow:auto; padding:.4rem; }
-.theme-gallery button { border:1px solid var(--line); background:var(--canvas); padding:.6rem; border-radius:var(--r-control); }
-.theme-gallery button[aria-pressed=true] { outline:2px solid var(--accent); }
-.theme-gallery span { display:inline-block; width:50%; margin-bottom:.25rem; padding:.35rem; font-weight:700; }
-.theme-picker summary { cursor:pointer; padding:.5rem 0; }
 @font-face { font-family:"Instrument Sans"; font-weight:400 700; font-display:swap; src:url("/fonts/instrument-sans-latin.woff2"); }
 @font-face { font-family:"Instrument Sans"; font-weight:400 700; font-display:swap; src:url("/fonts/instrument-sans-latin-ext.woff2"); unicode-range:U+0100-02BA,U+1E00-1EFF; }
 @font-face { font-family:"Nunito"; font-weight:400 700; font-display:swap; src:url("/study/reader-assets/fonts/Nunito-latin.woff2"); }
-@font-face { font-family:"ReaderLiterata"; font-weight:400; font-display:swap; src:url("/study/reader-assets/fonts/Literata-400.woff2"); }
-@font-face { font-family:"ReaderOldStandard"; font-weight:400; font-display:swap; src:url("/study/reader-assets/fonts/OldStandard-400.woff2"); }
-@font-face { font-family:"OpenDyslexic"; font-weight:400; font-display:swap; src:url("/study/reader-assets/fonts/OpenDyslexic-400.woff"); }
+@font-face { font-family:"ReaderLiterata"; font-weight:400 700; font-display:swap; src:url("/study/reader-assets/fonts/Literata-400.woff2"); }
+@font-face { font-family:"ReaderOldStandard"; font-weight:400 700; font-display:swap; src:url("/study/reader-assets/fonts/OldStandard-400.woff2"); }
+@font-face { font-family:"OpenDyslexic"; font-weight:400 700; font-display:swap; src:url("/study/reader-assets/fonts/OpenDyslexic-400.woff"); }
+
 :root[data-density] { font-size:calc(100% * var(--ui-scale,1)); }
 :root[data-density=compact] { --control-height:36px; --space:12px; }
 :root[data-density=spacious] { --control-height:50px; --space:28px; }
@@ -28,9 +16,11 @@
 :root[data-motion=on] *::before, :root[data-motion=on] *::after { animation:none!important; transition:none!important; }
 :root[data-density] :is(.view-content,.panel-body,.plan-entry) { font-family:var(--content-font,var(--font-body)); font-size:calc(1em * var(--content-scale,1)); }
 :root[data-density] [data-timer-clock] { font-family:var(--timer-font,var(--font-display)); font-variant-numeric:tabular-nums; font-size:min(15vw,calc(clamp(3rem,7.4vw,6.25rem) * var(--timer-scale,1))); }
+
 @supports (backdrop-filter:blur(10px)) {
   :root[data-glass=on] :is(.sidebar,.odd-header,dialog) { background:color-mix(in srgb,var(--panel) calc(100% * var(--glass-opacity)),transparent); backdrop-filter:blur(14px); }
 }
+
 .timer-display[data-timer-style="minimal"] .timer-orbit { display:none; }
 .timer-display[data-timer-style="minimal"] [data-timer-clock] { font-weight:500; letter-spacing:0.04em; }
 .timer-display[data-timer-style="ring"] .timer-face { position:relative; display:grid; place-items:center; }
@@ -41,19 +31,161 @@
 .timer-display[data-timer-style="split"] .timer-split { display:inline-flex; align-items:center; gap:.25rem; }
 .timer-split-card { display:inline-block; padding:.2em .32em; border-radius:var(--r-control); background:var(--stage-lift); border:1px solid var(--stage-rule); font-variant-numeric:tabular-nums; }
 .timer-split-sep { opacity:.55; padding-inline:.05em; }
+
+/* Active timer session note bar */
+.timer-note-bar {
+  display:flex;
+  flex-direction:column;
+  gap:4px;
+  width:min(100%, 440px);
+  margin:14px auto 0;
+  text-align:left;
+}
+.timer-note-bar label {
+  font-size:0.78rem;
+  color:var(--stage-muted, var(--muted));
+  font-weight:550;
+}
+.timer-note-bar input {
+  width:100%;
+  min-height:36px;
+  padding:6px 12px;
+  border-radius:var(--r-control, 8px);
+  border:1px solid var(--stage-rule, var(--line));
+  background:var(--stage-lift, rgba(255,255,255,0.08));
+  color:var(--stage-ink, var(--ink));
+  font:inherit;
+  font-size:0.88rem;
+  box-sizing:border-box;
+}
+.timer-note-bar input::placeholder {
+  color:var(--stage-muted, var(--muted));
+  opacity:0.75;
+}
+
+/* Privacy Mode masking */
 :root[data-privacy="on"] [data-private="mask"],
-:root[data-privacy="on"] .settings-account span { filter:blur(6px); user-select:none; }
-:root[data-privacy="on"] [data-private="mask"]:hover { filter:none; }
+:root[data-privacy="on"] .privacy-sensitive { filter:blur(6px); user-select:none; }
+:root[data-privacy="on"] [data-private="mask"]:hover,
+:root[data-privacy="on"] .privacy-sensitive:hover { filter:none; }
+
+/* Calendar Heatmap Palettes */
 :root[data-heatmap="warm"], :root[data-heatmap="warm"] .calendar-page { --heat-strong:#b45309; }
 :root[data-heatmap="cool"], :root[data-heatmap="cool"] .calendar-page { --heat-strong:#0369a1; }
 :root[data-heatmap="mono"], :root[data-heatmap="mono"] .calendar-page { --heat-strong:#374151; }
 :root[data-heatmap="contrast"], :root[data-heatmap="contrast"] .calendar-page { --heat-strong:#000000; }
+
+/* Reader Surface Themes */
 [data-reader-theme="paper"] { --paper:#fdfdf8; --surface-input:#ffffff; --text-main:#1e293b; --line:#e2e8f0; }
 [data-reader-theme="sepia"] { --paper:#f4ecd8; --surface-input:#fbf5e6; --text-main:#433422; --line:#d6c7a9; }
 [data-reader-theme="night"] { --paper:#12151a; --surface-input:#1a1f27; --text-main:#e6e8ec; --line:#2c3440; }
 [data-reader-theme="high-contrast"] { --paper:#000000; --surface-input:#000000; --text-main:#ffffff; --line:#ffffff; }
-.reading-ruler-overlay { position:fixed; left:0; right:0; pointer-events:none; z-index:40; background:rgba(253,230,138,var(--ruler-opacity,0.25)); }
-.reading-ruler-overlay[data-style="line"] { height:2px; background:var(--accent); }
-.reading-ruler-overlay[data-style="band"] { height:2.8em; }
-[data-highlight-style="underline"] { text-decoration:underline 2px var(--hl-color,#fde68a); background:transparent; }
-[data-highlight-style="border"] { border:1px solid var(--hl-color,#fde68a); border-radius:3px; background:transparent; }
+
+/* Calendar Day/Week Switcher and Week View */
+.calendar-view-toggle {
+  display:inline-flex;
+  gap:4px;
+  padding:3px;
+  border:1px solid var(--line);
+  border-radius:var(--r-control, 8px);
+  background:var(--chrome, var(--canvas));
+}
+.calendar-view-toggle button {
+  padding:4px 10px;
+  border:0;
+  border-radius:calc(var(--r-control, 8px) - 2px);
+  background:transparent;
+  color:var(--muted);
+  font:inherit;
+  font-size:0.82rem;
+  font-weight:550;
+  cursor:pointer;
+}
+.calendar-view-toggle button[aria-pressed="true"] {
+  background:var(--accent);
+  color:var(--accent-ink);
+}
+
+.week-calendar {
+  display:grid;
+  grid-template-columns:repeat(auto-fit, minmax(128px, 1fr));
+  gap:10px;
+  padding:12px 0 4px;
+}
+.week-col {
+  display:flex;
+  flex-direction:column;
+  gap:8px;
+  min-height:220px;
+  padding:10px;
+  border:1px solid var(--line);
+  border-radius:var(--r-panel, 10px);
+  background:var(--panel);
+}
+.week-col.is-selected {
+  border-color:var(--accent);
+  box-shadow:0 0 0 1px var(--accent);
+}
+.week-col__head {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:6px;
+  padding-bottom:6px;
+  border-bottom:1px solid var(--line);
+}
+.week-col__day-btn {
+  border:0;
+  padding:0;
+  background:transparent;
+  color:var(--ink);
+  font:inherit;
+  font-size:0.86rem;
+  font-weight:650;
+  cursor:pointer;
+  text-align:left;
+}
+.week-col__day-btn:hover { color:var(--accent); }
+.week-col__total {
+  font-size:0.76rem;
+  color:var(--muted);
+  font-variant-numeric:tabular-nums;
+}
+.week-col__list {
+  list-style:none;
+  margin:0;
+  padding:0;
+  display:flex;
+  flex-direction:column;
+  gap:6px;
+}
+.week-session,
+.week-task {
+  display:flex;
+  align-items:flex-start;
+  gap:6px;
+  padding:6px 8px;
+  border-radius:var(--r-control, 6px);
+  border-left:3px solid var(--task-accent, var(--accent));
+  background:var(--raised, var(--canvas));
+  font-size:0.8rem;
+  line-height:1.35;
+}
+.week-session {
+  flex-direction:column;
+  gap:2px;
+}
+.week-session__meta {
+  font-size:0.73rem;
+  color:var(--muted);
+  font-variant-numeric:tabular-nums;
+}
+.week-task[data-status="done"] {
+  opacity:0.65;
+  text-decoration:line-through;
+}
+.week-col__empty {
+  font-size:0.78rem;
+  color:var(--muted);
+  margin:4px 0;
+}

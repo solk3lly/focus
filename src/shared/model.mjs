@@ -1,5 +1,5 @@
 import {
-  DEFAULT_TIMEZONE, STUDY_DAY_START_HOUR, getActiveDayStartHour, cachedStudyDayStart, dateRange, daysInMonthOf,
+  DEFAULT_TIMEZONE, STUDY_DAY_START_HOUR, getActiveDayStartHour, getActiveFormatLocale, cachedStudyDayStart, dateRange, daysInMonthOf,
   formatUtcDay, getActiveTimeZone, localDateTimeToUtc, shiftDay, shiftMonth, timeZoneOffsetMs,
 } from "./data.mjs";
 
@@ -8,8 +8,25 @@ export const subjectColorLabels = {
   ungu: "Purple", biru: "Blue", hijau: "Green", jingga: "Orange",
   merah: "Red", teal: "Teal", kuning: "Yellow", "merah-muda": "Pink",
 };
-export const numberFormat = new Intl.NumberFormat("en-US");
-export const percentFormat = new Intl.NumberFormat("en-US", {style: "percent", maximumFractionDigits: 1});
+let cachedNumLoc = "";
+let cachedNumFmt = null;
+let cachedPctFmt = null;
+function ensureNumberFormats() {
+  const loc = getActiveFormatLocale();
+  if (loc !== cachedNumLoc || !cachedNumFmt) {
+    cachedNumLoc = loc;
+    cachedNumFmt = new Intl.NumberFormat(loc);
+    cachedPctFmt = new Intl.NumberFormat(loc, {style: "percent", maximumFractionDigits: 1});
+  }
+}
+export const numberFormat = {
+  format(value) { ensureNumberFormats(); return cachedNumFmt.format(value); },
+  resolvedOptions() { ensureNumberFormats(); return cachedNumFmt.resolvedOptions(); },
+};
+export const percentFormat = {
+  format(value) { ensureNumberFormats(); return cachedPctFmt.format(value); },
+  resolvedOptions() { ensureNumberFormats(); return cachedPctFmt.resolvedOptions(); },
+};
 
 const DAY_MS = 86400000;
 const STUDY_DAY_OFFSET_MS = STUDY_DAY_START_HOUR * 3600000;
@@ -390,26 +407,29 @@ export function streakCount(data, today, index = null, options = null) {
   return count;
 }
 
-export function bestStreakCount(data, index = null) {
+export function bestStreakCount(data, index = null, options = null) {
   const idx = index ?? indexStudyData(data);
   const minSeconds = (data.settings?.streakMinMinutes ?? 60) * 60;
   const durations = idx.durationByDay;
-  if (idx.streaks?.bestMin === minSeconds) return idx.streaks.best;
+  const restDays = Array.isArray(options?.restDays) && options.restDays.length ? new Set(options.restDays) : null;
+  const isExempt = day => idx.dayOffSet.has(day)
+    || Boolean(restDays?.has(new Date(day + "T00:00:00Z").getUTCDay()));
+  if (!restDays && idx.streaks?.bestMin === minSeconds) return idx.streaks.best;
   let best = 0;
   let run = 0;
   let previous = null;
   for (const date of idx.sortedStudyDates) {
     const seconds = durations ? (durations.get(date) ?? 0) : studyFor(data, date, idx).durationSeconds;
     if (seconds < minSeconds) {
-      if (!idx.dayOffSet.has(date)) { run = 0; previous = null; }
+      if (!isExempt(date)) { run = 0; previous = null; }
       continue;
     }
     if (previous) {
       const gap = dayDiff(date, previous) - 1;
       if (gap > 0) {
-        let bridged = gap <= idx.dayOffSet.size;
+        let bridged = restDays ? gap <= 366 : gap <= idx.dayOffSet.size;
         for (let step = 1; bridged && step <= gap; step++) {
-          if (!idx.dayOffSet.has(shiftDay(previous, step))) bridged = false;
+          if (!isExempt(shiftDay(previous, step))) bridged = false;
         }
         if (!bridged) run = 0;
       }
@@ -418,7 +438,7 @@ export function bestStreakCount(data, index = null) {
     if (run > best) best = run;
     previous = date;
   }
-  if (idx.streaks) Object.assign(idx.streaks, {bestMin: minSeconds, best});
+  if (!restDays && idx.streaks) Object.assign(idx.streaks, {bestMin: minSeconds, best});
   return best;
 }
 

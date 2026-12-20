@@ -140,7 +140,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             open_resource,
             timer::sync_timer,
             window_controls::timer_view,
-            window_controls::set_compact_options,
             window_controls::launch_at_login,
             quit_after_save,
             show_workspace,

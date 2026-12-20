@@ -151,7 +151,9 @@ export function createReaderUI(api) {
       `<label class="field">
         ${key === 'fontSize' ? '' : `<span>${esc(text(key))}</span><output data-reading-output="${key}">${preferences[key]}</output>`}
         <input type="range" aria-label="${esc(text(key))}" min="${min}" max="${max}" step="${step}" value="${preferences[key]}" data-reading-preference="${key}"></label>`;
-    return `<section class="reading-preferences ${compact ? 'compact' : ''}" aria-label="${esc(text('preferences'))}">${compact ? '' : `<h2>${esc(text('preferences'))}</h2>`}<div class="reading-preference-grid"><label class="field">${esc(text('language'))}<select id="reading-content-language" data-reading-preference="contentLanguage"><option value="id" ${preferences.contentLanguage === 'id' ? 'selected' : ''}>Bahasa Indonesia</option><option value="en" ${preferences.contentLanguage === 'en' ? 'selected' : ''}>English</option></select></label><div class="reading-size"><span>${esc(text('fontSize'))}</span><div class="button-row">${button('font-down', 'A', 'minus', `aria-label="${esc(text('decrease'))}" ${preferences.fontSize <= 12 ? 'disabled' : ''}`)}<output data-reading-font-size>${preferences.fontSize}px</output>${button('font-up', 'A', 'plus', `aria-label="${esc(text('increase'))}" ${preferences.fontSize >= 32 ? 'disabled' : ''}`)}</div>${range('fontSize', 12, 32, 1)}</div>${select('fontFamily', Object.keys(READING_FONTS))}${range('lineHeight', 1.2, 2.5, 0.05)}${range('letterSpacing', -0.02, 0.2, 0.01)}${range('wordSpacing', 0, 0.6, 0.02)}${select('fontWeight', [400, 500, 600, 700], ['regular', '500', '600', 'bold'])}${select('width', ['narrow', 'medium', 'wide'])}${select('align', ['left', 'justify'])}</div><p class="small muted">${esc(text('languageHelp'))}</p>${button('reset-preferences', text('reset'))}<p class="small" data-reading-local-status role="status"></p></section>`;
+    const readerThemeLabels = ['match', 'paper', 'sepia', 'night', 'high-contrast'];
+    const readerThemeSelect = `<label class="field">${esc(getLocale().startsWith('id') ? 'Tema permukaan bacaan' : 'Reader surface theme')}<select data-reading-preference="readerTheme">${readerThemeLabels.map(v => `<option value="${v}" ${preferences.readerTheme === v ? 'selected' : ''}>${esc(v === 'match' ? (getLocale().startsWith('id') ? 'Ikuti tema aplikasi' : 'Match application') : v === 'high-contrast' ? (getLocale().startsWith('id') ? 'Kontras tinggi' : 'High contrast') : v.charAt(0).toUpperCase() + v.slice(1))}</option>`).join('')}</select></label>`;
+    return `<section class="reading-preferences ${compact ? 'compact' : ''}" aria-label="${esc(text('preferences'))}">${compact ? '' : `<h2>${esc(text('preferences'))}</h2>`}<div class="reading-preference-grid"><label class="field">${esc(text('language'))}<select id="reading-content-language" data-reading-preference="contentLanguage"><option value="id" ${preferences.contentLanguage === 'id' ? 'selected' : ''}>Bahasa Indonesia</option><option value="en" ${preferences.contentLanguage === 'en' ? 'selected' : ''}>English</option></select></label>${readerThemeSelect}<div class="reading-size"><span>${esc(text('fontSize'))}</span><div class="button-row">${button('font-down', 'A', 'minus', `aria-label="${esc(text('decrease'))}" ${preferences.fontSize <= 12 ? 'disabled' : ''}`)}<output data-reading-font-size>${preferences.fontSize}px</output>${button('font-up', 'A', 'plus', `aria-label="${esc(text('increase'))}" ${preferences.fontSize >= 32 ? 'disabled' : ''}`)}</div>${range('fontSize', 12, 32, 1)}</div>${select('fontFamily', Object.keys(READING_FONTS))}${range('lineHeight', 1.2, 2.5, 0.05)}${range('letterSpacing', -0.02, 0.2, 0.01)}${range('wordSpacing', 0, 0.6, 0.02)}${select('fontWeight', [400, 500, 600, 700], ['regular', '500', '600', 'bold'])}${select('width', ['narrow', 'medium', 'wide'])}${select('align', ['left', 'justify'])}</div><p class="small muted">${esc(text('languageHelp'))}</p>${button('reset-preferences', text('reset'))}<p class="small" data-reading-local-status role="status"></p></section>`;
   }
   function library() {
     ensureCatalog();
@@ -330,6 +332,14 @@ export function createReaderUI(api) {
     clearReadingMath(document.querySelector('.reading-body'));
   }
   function applyPreferences() {
+    const view = document.querySelector('.reading-view');
+    if (view) {
+      if (preferences.readerTheme && preferences.readerTheme !== 'match') {
+        view.dataset.readerTheme = preferences.readerTheme;
+      } else {
+        delete view.dataset.readerTheme;
+      }
+    }
     const element = document.querySelector('.reading-body');
     if (!element) return;
     element.style.setProperty(
@@ -352,6 +362,12 @@ export function createReaderUI(api) {
       { narrow: '52ch', medium: '70ch', wide: '90ch' }[preferences.width],
     );
     element.style.textAlign = preferences.align;
+  }
+  function syncPreferences(override = null) {
+    preferences = override
+      ? normalizeReadingPreferences(override)
+      : loadReadingPreferences();
+    applyPreferences();
   }
   function readingEntry(materialId) {
     if (entry?.materialId === materialId) return entry;
@@ -624,5 +640,6 @@ export function createReaderUI(api) {
     leave,
     accountChanged,
     beforeRender,
+    syncPreferences,
   };
 }

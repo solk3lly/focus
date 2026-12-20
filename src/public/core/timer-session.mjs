@@ -63,10 +63,12 @@ export function writePreferencesChecked(patch, {current, storage}) {
   return {ok, value: next};
 }
 
+const isValidPreset = id => typeof id === "string" && (Object.hasOwn(presets, id) || (/^[a-zA-Z0-9_-]{1,100}$/.test(id) && !["__proto__", "constructor", "prototype"].includes(id)));
+
 export function migrateTimer(raw, {preferences, now, randomId}) {
   const base = initialTimer(preferences.customWork, preferences.customRest);
-  if (Object.hasOwn(presets, preferences.timerPreset)) base.preset = preferences.timerPreset;
-  if (!raw || !Object.hasOwn(presets, raw.preset)) return base;
+  if (isValidPreset(preferences.timerPreset)) base.preset = preferences.timerPreset;
+  if (!raw || !isValidPreset(raw.preset)) return base;
   const rest = raw.rest ?? (raw.restUntil ? {id: randomId(), started: now, until: raw.restUntil, kind: "rest"} : null);
   return {...base, ...raw, rest};
 }

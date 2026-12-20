@@ -5,14 +5,17 @@ const VALID_APPEARANCES = new Set(["auto", "light", "dark"]);
 const VALID_ACCENTS = new Set(["spruce", "cobalt", "ochre"]);
 export const LOCALE_OPTIONS = Object.freeze([
   ["id-ID", "Bahasa Indonesia"],
-  ["en-GB", "English (UK)"],
-  ["en-US", "English (US)"],
+  ["en-GB", "English (United Kingdom)"],
+  ["en-US", "English (United States)"],
   ["es-ES", "Español"],
   ["fr-FR", "Français"],
   ["ru-RU", "Русский"],
 ]);
 const VALID_LOCALES = new Set(LOCALE_OPTIONS.map(([code]) => code));
 const VALID_PRESETS = new Set(["stopwatch", "spark5", "focus25", "focus50", "custom"]);
+const CUSTOM_PRESET_RE = /^[a-zA-Z0-9_-]{1,100}$/;
+const isValidPresetId = value => typeof value === "string"
+  && (VALID_PRESETS.has(value) || (CUSTOM_PRESET_RE.test(value) && !["__proto__", "constructor", "prototype"].includes(value)));
 const DEFAULT_CARD_ORDER = Object.freeze(["duration", "sessions", "days", "streak", "avgDay", "progress"]);
 
 export function defaultClientState() {
@@ -43,6 +46,26 @@ function isObject(value) {
   return Boolean(value && typeof value === "object" && !Array.isArray(value));
 }
 
+const safePart = key => /^[a-zA-Z0-9_:-]+$/.test(key) && !["__proto__","constructor","prototype"].includes(key);
+function mergeTree(base, patch) {
+  const tree = isObject(base) ? {...base} : {};
+  for (const [key,value] of Object.entries(patch)) {
+    if (!safePart(key)) continue;
+    if (value==="__unset__") delete tree[key];
+    else tree[key] = isObject(value) ? mergeTree(tree[key],value) : structuredClone(value);
+  }
+  return tree;
+}
+function removePaths(tree, paths=[]) {
+  for (const path of paths) {
+    const parts = path.split(".");
+    if (!parts.every(safePart)) continue;
+    const key = parts.pop();
+    const parent = parts.reduce((node,k)=>node?.[k],tree);
+    if (isObject(parent)) delete parent[key];
+  }
+}
+
 export function normalizeClientState(raw) {
   const base = defaultClientState();
   if (!isObject(raw)) return base;
@@ -54,7 +77,7 @@ export function normalizeClientState(raw) {
   if (typeof raw.warn_on_close === "boolean") base.warn_on_close = raw.warn_on_close;
   if (Number.isInteger(raw.custom_work) && raw.custom_work >= 1 && raw.custom_work <= 240) base.custom_work = raw.custom_work;
   if (Number.isInteger(raw.custom_rest) && raw.custom_rest >= 0 && raw.custom_rest <= 180) base.custom_rest = raw.custom_rest;
-  if (VALID_PRESETS.has(raw.timer_preset)) base.timer_preset = raw.timer_preset;
+  if (isValidPresetId(raw.timer_preset)) base.timer_preset = raw.timer_preset;
   if (typeof raw.last_subject_id === "string" && raw.last_subject_id.trim()) base.last_subject_id = raw.last_subject_id.trim().slice(0, 120);
   if (Array.isArray(raw.card_order)) base.card_order = raw.card_order.filter(v => typeof v === "string").slice(0, 16);
   if (isObject(raw.ui_preferences)) base.ui_preferences = mergeTree({},raw.ui_preferences);
@@ -106,25 +129,6 @@ function signalFor() {
   return active && limit ? AbortSignal.any([active, limit]) : limit;
 }
 
-const safePart = key => /^[a-zA-Z0-9_:-]+$/.test(key) && !["__proto__","constructor","prototype"].includes(key);
-function mergeTree(base, patch) {
-  const tree = isObject(base) ? {...base} : {};
-  for (const [key,value] of Object.entries(patch)) {
-    if (!safePart(key)) continue;
-    if (value==="__unset__") delete tree[key];
-    else tree[key] = isObject(value) ? mergeTree(tree[key],value) : structuredClone(value);
-  }
-  return tree;
-}
-function removePaths(tree, paths=[]) {
-  for (const path of paths) {
-    const parts = path.split(".");
-    if (!parts.every(safePart)) continue;
-    const key = parts.pop();
-    const parent = parts.reduce((node,k)=>node?.[k],tree);
-    if (isObject(parent)) delete parent[key];
-  }
-}
 export function patchUiPreferences(patch,{unset=[],...options}={}) {
   const ui_preferences={};
   for (const [path,value] of Object.entries(patch)) {

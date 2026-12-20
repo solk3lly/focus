@@ -1,5 +1,14 @@
+const sharedPrefix = import.meta.url.includes("/src-tauri/ui/") ? "../../src/shared/" : "./shared/";
+const {normalizeSettingsLocale, tSettings} = await import(sharedPrefix + "settings-locales.mjs");
+
 const t = (id, en) => document.documentElement.lang.startsWith("id") ? id : en;
+
 export const releaseNotes = {
+  "0.1.9": () => [
+    t("Satu sistem Pengaturan terpadu untuk Focus, Odd Subject, dan Desktop dengan navigasi bilah samping berikon, 12 kategori jelas tanpa singkatan, draf pratinjau langsung, urungkan, konfirmasi batal, dan lokalisasi 6 bahasa.", "One unified Settings system across Focus, Odd Subject, and Desktop with icon sidebar navigation, 12 clear categories without abbreviations, live preview drafts, undo, discard confirmation, and full 6-language copy."),
+    t("Setiap pengaturan kompleks kini memakai kontrol visual manusiawi (galeri tema, studio warna, chip hari istirahat, perekam tombol pintasan, pemilih waktu jam tenang, urutan kartu dan menu, pemilih zona waktu) serta seluruh fitur terhubung nyata end-to-end.", "Every complex setting now uses dedicated visual controls (theme gallery, colour studio, rest-day chips, shortcut key recorder, quiet-hours time pickers, card and navigation reorderers, searchable time zone picker) wired end-to-end."),
+    t("Memperbaiki sinkronisasi preset kustom, catatan sesi langsung, notifikasi jam tenang dan lembur di web maupun desktop, tampilan kalender mingguan, tema Odd Subject terpisah, serta membersihkan seluruh pengaturan palsu dan kode mati.", "Fixed custom timer preset persistence, live session notes, web and desktop quiet-hours and overtime notifications, weekly calendar sync, separate Odd Subject themes, and removed all unimplemented settings and dead code.")
+  ],
   "0.1.8": () => [
     t("Preferensi tampilan, Timer, Statistik, Kalender, pintasan, dan batas awal hari belajar kini diterapkan secara konsisten di seluruh aplikasi.", "Appearance, Timer, Stats, Calendar, shortcut, and study day-start preferences now apply consistently across the app."),
     t("Perbaikan pemulihan cadangan lama, penanganan pergantian waktu musim panas (DST) di SQL, kuota pembekuan streak, batas sorotan bacaan, dan perlindungan cadangan manual.", "Fixed legacy backup restores, SQL daylight-saving boundary splits, streak-freeze quotas, reading highlight limits, and manual backup pruning protection."),
@@ -47,54 +56,60 @@ export const releaseNotes = {
   ],
 };
 
+function activeLocale(el) {
+  return normalizeSettingsLocale(el?.getAttribute?.("data-locale") || document.documentElement?.lang || "en-GB");
+}
+
 export async function whatsNew(invoke, first = false) {
   const {version} = await invoke("update_status");
   if (document.querySelector(".desktop-news")) return;
   const dialog = document.createElement("dialog");
   dialog.className = "desktop-news";
-  dialog.setAttribute("aria-labelledby","desktop-version");
+  dialog.setAttribute("aria-labelledby", "desktop-version");
   dialog.innerHTML = '<small>FOCUS DESKTOP</small><h2 id="desktop-version"></h2><ul></ul><button type="button"></button>';
-  dialog.querySelector("h2").textContent = t("Yang baru","What's New") + " · " + version;
+  dialog.querySelector("h2").textContent = t("Yang baru", "What's New") + " · " + version;
   for (const text of releaseNotes[version]()) {
     const item = document.createElement("li");
     item.textContent = text;
     dialog.querySelector("ul").append(item);
   }
   const close = dialog.querySelector("button");
-  close.textContent = t("Lanjutkan","Continue");
+  close.textContent = t("Lanjutkan", "Continue");
   close.onclick = () => dialog.close();
   dialog.onclose = () => {
     dialog.remove();
-    if (first) void fetch("/desktop/seen", {method:"POST"}).catch(() => {});
+    if (first) void fetch("/desktop/seen", {method: "POST"}).catch(() => {});
   };
   document.body.append(dialog);
   dialog.showModal();
 }
 
-function statusText({phase,next,installable}) {
-  return ({
-    unconfigured:t("Kunci publik pembaruan belum dikonfigurasi.", "The update public key has not been configured."),
-    configuration:t("Konfigurasi pembaruan tidak valid.", "Invalid update configuration."),
-    offline:t("Rilis belum tersedia atau koneksi gagal.", "Release unavailable or connection failed."),
-    checking:t("Memeriksa pembaruan…","Checking for updates…"),
-    current:t("Versi terbaru sudah digunakan.", "Focus is up to date."),
-    downloading:t("Mengunduh…", "Downloading…"),
-    verifying:t("Memeriksa tanda tangan…", "Verifying signature…"),
-    changed:t("Berkas Focus berubah dan tidak cocok dengan pembaruan terverifikasi. Periksa kembali sebelum memulai ulang.", "The installed file changed and could not be verified. Check for updates again before restarting."),
-    ready:t("Tanda tangan terverifikasi untuk ", "Signature verified for ") + next + (installable ? "" : t(". Jalankan Focus yang terpasang untuk memperbarui.", ". Open your installed copy of Focus to update.")),
-    installing:t("Memperbarui Focus…","Updating Focus…"),
-    installed:t(`Versi ${next} sudah terpasang. Mulai ulang untuk menggunakannya.`, `Version ${next} is installed. Restart to use it.`),
-    restarting:t("Memulai ulang Focus…", "Restarting Focus…"),
-    incompatible:t("Rilis ini tidak mendukung instalasi Linux Anda.", "This release is incompatible with your Linux installation."),
-    missing:t("Belum ada rilis publik. Coba lagi nanti.", "No public release is available yet. Try again later."),
-    failed:t("Pemasangan gagal. Versi lama tetap tersedia.", "Installation failed. Your previous version is still available."),
-    rejected:t("Unduhan atau verifikasi gagal. Versi saat ini tetap digunakan.","Download or verification failed. Your current version is unchanged.")
-  })[phase] || "";
+function statusText(locale, {phase, next, installable}) {
+  const map = {
+    unconfigured: "desktopStatusUnconfigured",
+    configuration: "desktopStatusConfiguration",
+    offline: "desktopStatusOffline",
+    checking: "desktopStatusChecking",
+    current: "desktopStatusCurrent",
+    downloading: "desktopStatusDownloading",
+    verifying: "desktopStatusVerifying",
+    changed: "desktopStatusChanged",
+    ready: installable ? "desktopStatusReady" : "desktopStatusReadyUninstalled",
+    installing: "desktopStatusInstalling",
+    installed: "desktopStatusInstalled",
+    restarting: "desktopStatusRestarting",
+    incompatible: "desktopStatusIncompatible",
+    missing: "desktopStatusMissing",
+    failed: "desktopStatusFailed",
+    rejected: "desktopStatusRejected",
+  };
+  const key = map[phase];
+  return key ? tSettings(locale, key, {version: next ?? ""}) : "";
 }
 
-const activePhases = ["checking","downloading","verifying","installing","restarting"];
+const activePhases = ["checking", "downloading", "verifying", "installing", "restarting"];
 
-function renderProgress(panel, output, count, bar, state, message) {
+function renderProgress(locale, panel, output, count, bar, state, message) {
   const {phase, bytes = 0, total} = state;
   panel.dataset.phase = phase;
   panel.hidden = !message;
@@ -104,15 +119,15 @@ function renderProgress(panel, output, count, bar, state, message) {
     count.textContent = "";
     return;
   }
-  bar.setAttribute("aria-label", t("Unduhan pembaruan", "Update download"));
+  bar.setAttribute("aria-label", tSettings(locale, "desktopDownloadProgress"));
   const mb = n => (n / 1e6).toFixed(1);
   if (total > 0 && bytes <= total) {
     bar.max = total;
     bar.value = bytes;
-    count.textContent = `${Math.floor(bytes * 100 / total)}% · ${mb(bytes)} / ${mb(total)} MB`;
+    count.textContent = `${Math.floor(bytes * 100 / total)}% · ${mb(bytes)} / ${mb(total)} megabytes`;
   } else {
     bar.removeAttribute("value");
-    count.textContent = `${mb(bytes)} MB`;
+    count.textContent = `${mb(bytes)} megabytes`;
   }
 }
 
@@ -122,19 +137,31 @@ function showActionBriefly() {
   return new Promise(resolve => setTimeout(resolve, 550));
 }
 
-function restartMessage(reason) {
-  return ({
-    timer:t("Selesaikan sesi atau jeda di Focus sebelum memulai ulang.", "Finish your session or break in Focus before restarting."),
-    saving:t("Masih ada perubahan yang belum tersimpan. Periksa penyimpanan lalu coba lagi.", "Some changes are still unsaved. Check that they’re saved and try again."),
-    busy:t("Tunggu hingga pembaruan selesai.", "Wait for the update to finish."),
-    changed:t("Berkas pembaruan gagal diverifikasi ulang. Aplikasi tetap terbuka.", "The installed update failed verification. The app will stay open.")
-  })[reason] || t("Aplikasi gagal dimulai ulang. Coba lagi.", "Could not restart the app. Try again.");
+function restartMessage(locale, reason) {
+  const key = {
+    timer: "desktopRestartBlockedTimer",
+    saving: "desktopRestartBlockedSaving",
+    busy: "desktopRestartBlockedBusy",
+    changed: "desktopRestartBlockedChanged",
+  }[reason] || "desktopRestartFailed";
+  return tSettings(locale, key);
 }
 
 export function registerSettings(invoke, restartBlock = () => null) {
   customElements.define("focus-desktop-settings", class extends HTMLElement {
     connectedCallback() {
       this.innerHTML = `
+        <div class="settings-item settings-item--row" data-desktop-autostart>
+          <div class="settings-item__copy">
+            <span class="settings-item__label" data-label="autostart"></span>
+            <p class="settings-item__desc" data-desc="autostart"></p>
+          </div>
+          <label class="settings-switch">
+            <input type="checkbox" class="settings-switch__input" data-control="launch-at-login" disabled>
+            <span class="settings-switch__track" aria-hidden="true"></span>
+          </label>
+          <output class="settings-inline-status" data-autostart-status role="status"></output>
+        </div>
         <h4 data-heading="updates"></h4>
         <strong></strong>
         <div class="desktop-update" hidden>
@@ -153,37 +180,73 @@ export function registerSettings(invoke, restartBlock = () => null) {
         </section>
         <h4 data-heading="shortcuts"></h4>
         <div><button type="button"></button></div><small></small>`;
-      const [check,news,install,restart,cancel,confirm,keys] = this.querySelectorAll("button");
-      const output = this.querySelector("output");
+      const [check, news, install, restart, cancel, confirm, keys] = this.querySelectorAll("button");
+      const loginInput = this.querySelector('[data-control="launch-at-login"]');
+      const loginStatus = this.querySelector("[data-autostart-status]");
       const panel = this.querySelector(".desktop-update");
+      const output = panel?.querySelector?.("output") ?? this.querySelector("output");
       const count = this.querySelector(".download-count");
       const bar = this.querySelector("progress");
-      const display = (state, message = statusText(state)) => renderProgress(panel, output, count, bar, state, message);
       const prompt = this.querySelector("section");
       let pending = false, error = "", generation = 0, action = "";
+
+      const loc = () => activeLocale(this);
+      const display = (state, message = statusText(loc(), state)) => renderProgress(loc(), panel, output, count, bar, state, message);
+
       const applyCopy = () => {
+        const l = loc();
+        const autoLabel = this.querySelector('[data-label="autostart"]');
+        const autoDesc = this.querySelector('[data-desc="autostart"]');
+        if (autoLabel) autoLabel.textContent = tSettings(l, "desktopLaunchAtLogin");
+        if (autoDesc) autoDesc.textContent = tSettings(l, "desktopLaunchAtLoginDescription");
         const updatesHeading = this.querySelector('[data-heading="updates"]');
         const shortcutsHeading = this.querySelector('[data-heading="shortcuts"]');
-        if (updatesHeading) updatesHeading.textContent = t("Versi & pembaruan","Version & updates");
-        if (shortcutsHeading) shortcutsHeading.textContent = t("Pintasan global","Global shortcuts");
-        check.textContent = t("Periksa pembaruan","Check for Updates");
-        news.textContent = t("Yang baru","What's New");
-        install.textContent = t("Pasang pembaruan","Install update");
-        cancel.textContent = t("Batal","Cancel");
-        confirm.textContent = t("Mulai ulang","Restart");
-        this.querySelector("p").textContent = t(
-          "Simpan perubahan sebelum melanjutkan. Anda akan tetap masuk setelah aplikasi dimulai ulang.",
-          "Save your changes first. You’ll stay signed in after restarting."
-        );
+        if (updatesHeading) updatesHeading.textContent = tSettings(l, "desktopUpdatesHeading");
+        if (shortcutsHeading) shortcutsHeading.textContent = tSettings(l, "desktopShortcutsHeading");
+        check.textContent = tSettings(l, "desktopCheckUpdates");
+        news.textContent = tSettings(l, "desktopWhatsNew");
+        install.textContent = tSettings(l, "desktopInstallUpdate");
+        cancel.textContent = tSettings(l, "cancel");
+        confirm.textContent = tSettings(l, "desktopRestartConfirm");
+        const promptP = this.querySelector("p");
+        if (promptP) promptP.textContent = tSettings(l, "desktopRestartPrompt");
       };
       applyCopy();
+
+      if (loginInput) {
+        loginInput.onchange = async () => {
+          const enabled = Boolean(loginInput.checked);
+          loginInput.disabled = true;
+          if (loginStatus) loginStatus.textContent = "";
+          try {
+            await invoke("launch_at_login", {enabled});
+            if (loginStatus) loginStatus.textContent = tSettings(loc(), "desktopSaved");
+          } catch (err) {
+            loginInput.checked = !enabled;
+            if (loginStatus) loginStatus.textContent = err instanceof Error ? err.message : String(err);
+          } finally {
+            loginInput.disabled = false;
+          }
+        };
+        Promise.resolve(invoke("launch_at_login", {enabled: null}))
+          .then(enabled => {
+            if (!this.isConnected) return;
+            loginInput.checked = Boolean(enabled);
+            loginInput.disabled = false;
+          })
+          .catch(() => {
+            if (loginInput) loginInput.disabled = false;
+          });
+      }
+
       const refresh = async () => {
         clearTimeout(this.timeout);
         if (!this.isConnected) return;
         const current = ++generation;
-        const [reported, shortcuts] = await Promise.all([invoke("update_status"),invoke("shortcut_status")]);
+        const [reported, shortcuts] = await Promise.all([invoke("update_status"), invoke("shortcut_status")]);
         if (!this.isConnected || generation !== current) return;
-        const state = action ? {...reported,phase:action} : reported;
+        const l = loc();
+        const state = action ? {...reported, phase: action} : reported;
         this.querySelector("strong").textContent = "Focus Desktop · " + state.version;
         const installed = state.phase === "installed";
         const busy = activePhases.includes(state.phase) || state.phase === "ready";
@@ -191,20 +254,21 @@ export function registerSettings(invoke, restartBlock = () => null) {
         install.hidden = state.phase !== "ready" || !state.installable;
         restart.hidden = busy || (!installed && !state.installable);
         restart.disabled = pending || !prompt.hidden;
-        restart.textContent = installed ? t("Mulai ulang sekarang","Restart now") : t("Mulai ulang aplikasi","Restart app");
+        restart.textContent = installed ? tSettings(l, "desktopRestartNow") : tSettings(l, "desktopRestartApplication");
         restart.classList.toggle("desktop-primary", installed);
         if (restart.hidden) prompt.hidden = true;
-        const hint = state.timerActive && installed ? " " + restartMessage("timer") : "";
-        display(state, error || statusText(state) + hint);
+        const hint = state.timerActive && installed ? " " + restartMessage(l, "timer") : "";
+        display(state, error || statusText(l, state) + hint);
         const enabled = shortcuts && shortcuts !== "unavailable";
-        keys.disabled = ["pending","stopping"].includes(shortcuts);
-        keys.textContent = enabled ? t("Nonaktifkan pintasan global","Disable global shortcuts") : t("Aktifkan pintasan global","Enable global shortcuts");
+        keys.disabled = ["pending", "stopping"].includes(shortcuts);
+        keys.textContent = enabled ? tSettings(l, "desktopDisableGlobalShortcuts") : tSettings(l, "desktopEnableGlobalShortcuts");
         this.querySelector("small").textContent = ({
-          "":t("Pintasan yang disarankan", "Suggested shortcuts") + " · Ctrl+Alt+F / Ctrl+Alt+S",
-          pending:t("Menunggu izin desktop…","Waiting for desktop permission…"),
-          stopping:"…", unavailable:t("Portal pintasan tidak tersedia atau izin ditolak.", "Shortcut portal unavailable or permission denied.")
+          "": tSettings(l, "desktopSuggestedShortcuts"),
+          pending: tSettings(l, "desktopShortcutsPending"),
+          stopping: "…",
+          unavailable: tSettings(l, "desktopShortcutsUnavailable"),
         })[shortcuts] ?? shortcuts;
-        keys.onclick = () => run("shortcuts_enable", {enable:!enabled});
+        keys.onclick = () => run("shortcuts_enable", {enable: !enabled});
         if (this.isConnected) this.timeout = setTimeout(refresh, activePhases.includes(state.phase) ? 200 : 1200);
         return state;
       };
@@ -212,20 +276,19 @@ export function registerSettings(invoke, restartBlock = () => null) {
         applyCopy();
         void refresh();
       };
-      const run = async (command,args) => {
+      const run = async (command, args) => {
         error = "";
         let failed = false;
         try {
-          const request = invoke(command,args);
+          const request = invoke(command, args);
           if (command === "install_update") await Promise.all([request, showActionBriefly()]);
           else await request;
-        }
-        catch { failed = true; }
+        } catch { failed = true; }
         if (command === "install_update") action = "";
         const state = await refresh();
         if (failed && state?.phase !== "failed") {
-          error = t("Operasi gagal.", "Action failed.");
-          display({phase:"failed"},error);
+          error = tSettings(loc(), "desktopActionFailed");
+          display({phase: "failed"}, error);
         }
       };
       check.onclick = () => run("check_updates");
@@ -234,7 +297,7 @@ export function registerSettings(invoke, restartBlock = () => null) {
         if (install.disabled) return;
         install.disabled = install.hidden = true;
         action = "installing";
-        display({phase:action});
+        display({phase: action});
         try { await run("install_update"); }
         finally { install.disabled = false; }
         if (!restart.hidden && check.disabled) restart.focus();
@@ -257,7 +320,7 @@ export function registerSettings(invoke, restartBlock = () => null) {
         try {
           action = "restarting";
           prompt.hidden = restart.hidden = true;
-          display({phase:action});
+          display({phase: action});
           await showActionBriefly();
           const reason = await restartBlock();
           if (reason) throw reason;
@@ -266,7 +329,7 @@ export function registerSettings(invoke, restartBlock = () => null) {
         } catch (reason) {
           pending = confirm.disabled = cancel.disabled = false;
           action = "";
-          error = restartMessage(reason);
+          error = restartMessage(loc(), reason);
         }
         prompt.hidden = true;
         await refresh();
@@ -274,6 +337,6 @@ export function registerSettings(invoke, restartBlock = () => null) {
       };
       void refresh();
     }
-    disconnectedCallback() {clearTimeout(this.timeout);}
+    disconnectedCallback() { clearTimeout(this.timeout); }
   });
 }

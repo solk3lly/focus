@@ -163,28 +163,31 @@ export function syllabusForm(data, subjectId, node, parentId = null, locale = "e
 }
 
 export function renderArcsDialog(data, state, index = null) {
+  const prefs = state.settings ?? state.preferences ?? {};
+  const arcLabel = typeof prefs.arcLabel === "string" && prefs.arcLabel.trim() ? prefs.arcLabel.trim() : "Focus arc";
+  const durFmt = prefs.durationFormat ?? "compact";
   const rows = arcSummaries(data, state.today, index);
   const list = rows.map(({arc, studySeconds, resultCount}) => `<li class="arc-row">
     <div class="arc-row-copy"><strong>${html(arc.name)}</strong>${arc.active ? '<span class="arc-pill">Current</span>' : ""}
       <small>${dateLabel(arc.startDate, {month: "short", day: "numeric", year: "numeric"})} to ${arc.endDate ? dateLabel(arc.endDate, {month: "short", day: "numeric", year: "numeric"}) : "Ongoing"}</small>
-      <small>${duration(studySeconds)} recorded, ${plural(resultCount, "practice result", "practice results")}</small></div>
+      <small>${duration(studySeconds, durFmt)} recorded, ${plural(resultCount, "practice result", "practice results")}</small></div>
     <div class="task-actions">${button("Edit", "arc-edit", `data-id="${html(arc.id)}"`, "button button-light button-sm")}${button("Delete", "arc-delete", `data-id="${html(arc.id)}"`, "button button-danger-subtle button-sm")}</div>
   </li>`).join("");
   return `<div class="editor-form">
-    <p class="section-note">Group your history into named academic terms or study periods. Deleting an arc never removes your sessions or practice results.</p>
-    ${list ? `<ul class="arc-list">${list}</ul>` : empty("No Focus arcs yet", "Create a Focus arc such as Spring Term or Finals Sprint to filter Stats, Progress, and Focus capsules.", button(`${icon("plus")} New Focus arc`, "arc-create", "", "button button-primary button-sm"))}
-    <div class="calendar-controls">${list ? button(`${icon("plus")} New Focus arc`, "arc-create", "", "button button-primary") : ""}${button("Close", "close")}</div>
+    <p class="section-note">Group your history into named academic terms or study periods. Deleting an entry never removes your sessions or practice results.</p>
+    ${list ? `<ul class="arc-list">${list}</ul>` : empty(`No ${html(arcLabel)}s yet`, `Create a ${html(arcLabel)} such as Spring Term or Finals Sprint to filter Statistics, Progress, and Focus capsules.`, button(`${icon("plus")} New ${html(arcLabel)}`, "arc-create", "", "button button-primary button-sm"))}
+    <div class="calendar-controls">${list ? button(`${icon("plus")} New ${html(arcLabel)}`, "arc-create", "", "button button-primary") : ""}${button("Close", "close")}</div>
   </div>`;
 }
 
-export function arcForm(arc, today) {
+export function arcForm(arc, today, arcLabel = "Focus arc") {
   return `<form data-form="arc" data-id="${html(arc?.id)}" class="editor-form">
-    <label>Focus arc name<input name="name" maxlength="80" value="${html(arc?.name)}" placeholder="Spring Semester 2026" required></label>
+    <label>${html(arcLabel)} name<input name="name" maxlength="80" value="${html(arc?.name)}" placeholder="Spring Semester 2026" required></label>
     <label>Start date<input type="date" name="startDate" value="${html(arc?.startDate ?? today)}" required></label>
     <label>End date, optional if ongoing<input type="date" name="endDate" value="${html(arc?.endDate ?? "")}"></label>
-    <label class="consent-check"><input type="checkbox" name="active"${arc?.active ? " checked" : ""}><span>Mark as current Focus arc</span></label>
+    <label class="consent-check"><input type="checkbox" name="active"${arc?.active ? " checked" : ""}><span>Mark as current ${html(arcLabel)}</span></label>
     <p class="form-error" role="alert"></p>
-    <div class="calendar-controls"><button class="button button-primary" type="submit">Save Focus arc</button>${button("Cancel", "close")}</div></form>`;
+    <div class="calendar-controls"><button class="button button-primary" type="submit">Save ${html(arcLabel)}</button>${button("Cancel", "close")}</div></form>`;
 }
 
 function capsuleSubjects(capsule) {
@@ -197,9 +200,10 @@ function capsuleSubjects(capsule) {
 }
 
 export function renderFocusCapsule(data, state, index = null) {
+  const prefs = state.settings ?? state.preferences ?? {};
   const arc = (data.seasons ?? []).find(row => row.id === state.arcId) ?? null;
   const scope = state.capsuleScope ?? "week";
-  const capsule = buildFocusCapsule(data, state.today, scope, arc, index);
+  const capsule = buildFocusCapsule(data, state.today, scope, arc, index, prefs);
   const scopeButtons = arc ? "" : `<div class="capsule-tabs">
     ${button("Weekly", "capsule-scope", `data-scope="week" aria-pressed="${checked(scope === "week")}"`, "button button-light button-sm")}
     ${button("Monthly", "capsule-scope", `data-scope="month" aria-pressed="${checked(scope === "month")}"`, "button button-light button-sm")}

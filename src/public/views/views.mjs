@@ -1,4 +1,3 @@
-import {renderSettingsSections} from "./settings-view.mjs";
 import {ODD_HOME} from "../core/project-routes.mjs";
 import {
   COMMON_TIMEZONES, clockText, dateLabel, duration, studyDuration, formatTimeOffset, getActiveDayStartHour, getActiveTimeZone, shiftDay, timeZoneLabel,
@@ -8,9 +7,7 @@ import {
   numberFormat, percentFormat, primaryDday, streakCount, studyDay, studyFor, studyTimestamp,
   subjectColorLabels, subjectColors,
 } from "../../shared/model.mjs";
-import {accentNames, appearanceNames, cards} from "../core/preferences.mjs";
-import {LOCALE_OPTIONS} from "../core/client-state.mjs";
-import {presetDurations, timerReading} from "../core/timer.mjs";
+import {presetDurations, resolvePreset, timerReading} from "../core/timer.mjs";
 import {arcDateSpan, dailyGoalProgress, dateInSpan, subjectMastery} from "../core/insights.mjs";
 
 const symbols = {"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"};
@@ -58,25 +55,35 @@ function customPresetMinutes(timer) {
   return {workMin: Math.round(work / 60000), restMin: Math.round(rest / 60000)};
 }
 
-export function timerStatus(timer, reading = timerReading(timer, Date.now())) {
+export function timerStatus(timer, reading = timerReading(timer, Date.now()), options = {}) {
   if (timer.rest) return timer.rest.until != null ? "On timed break" : "On break";
+  const warmupMinutes = Math.max(1, Math.min(30, Number(options.sparkWarmupMinutes) || 5));
   if (!timer.active) {
-    if (timer.preset === "spark5") return "5-minute warm-up · then Flow";
+    if (timer.preset === "spark5") return `${warmupMinutes}-minute warm-up · then Flow`;
     if (timer.preset === "focus25") return "Sprint · 25m focus, 5m break";
     if (timer.preset === "focus50") return "Deep · 50m focus, 10m break";
     if (timer.preset === "custom") {
       const {workMin, restMin} = customPresetMinutes(timer);
       return `Custom · ${workMin}m focus, ${restMin > 0 ? `${restMin}m break` : "no break"}`;
     }
+    if (timer.preset && timer.preset !== "stopwatch") {
+      const custom = resolvePreset(timer.preset, options);
+      if (custom?.name) {
+        const w = Math.round((custom.work ?? 0) / 60000);
+        const r = Math.round((custom.rest ?? 0) / 60000);
+        return `${custom.name} · ${w}m focus, ${r > 0 ? `${r}m break` : "no break"}`;
+      }
+    }
     return "Flow · count up, no limit";
   }
   if (timer.active.started === null) return "Paused";
+  if (reading.overtime) return "Overtime";
   if (reading.sparkPhase === "warmup") return "Warming up";
   if (reading.sparkPhase === "ignited" || timer.preset === "stopwatch") return "In Flow";
   return "Focusing";
 }
 
-export function timerControls(timer, available) {
+export function timerControls(timer, available, warmupMinutes = 5) {
   if (timer.rest) {
     return button("End break", "end-rest", 'data-tooltip="End current break" data-shortcut-key="B" aria-keyshortcuts="b"', "button button-lime");
   }
@@ -86,9 +93,9 @@ export function timerControls(timer, available) {
     const sparkBtn = timer.preset === "spark5"
       ? ""
       : button(
-        `${icon("sparkles")} 5-minute warm-up`,
+        `${icon("sparkles")} ${warmupMinutes}-minute warm-up`,
         "spark-start",
-        `${available ? "" : "disabled "}data-tooltip="5 min warm-up into Flow"`,
+        `${available ? "" : "disabled "}data-tooltip="${warmupMinutes} min warm-up into Flow"`,
         "button button-ghost-dark",
       );
     const breakAttrs = 'data-tooltip="Start a study break" data-shortcut-key="B" aria-keyshortcuts="b"';
@@ -135,24 +142,27 @@ export function sessionFeedback({lastSession, pending = [], pendingErrors = {}, 
 }
 
 function todayPanel(data, state, todayData, index) {
+  const prefs = state.settings ?? state.preferences ?? {};
+  const fmt = prefs.durationFormat ?? "compact";
   const subjects = durationsBySubject(data, [todayData], index).filter(([, seconds]) => seconds > 0);
-  const {goalSeconds, percent: pct} = dailyGoalProgress(data, todayData.durationSeconds, state.settings ?? state.preferences, state.today);
+  const {goalSeconds, percent: pct} = dailyGoalProgress(data, todayData.durationSeconds, prefs, state.today);
   const studySeconds = Math.floor(todayData.durationSeconds);
-  const streak = streakCount(data, state.today, index);
+  const streakOpts = prefs.streakRestDays?.length ? {restDays: prefs.streakRestDays} : null;
+  const streak = streakCount(data, state.today, index, streakOpts);
   return `<section class="panel today-panel" aria-labelledby="today-heading">
     <div class="panel-heading"><h2 id="today-heading">Today</h2></div>
     <div class="today-total">
       <div class="today-total-head"><span>Study time</span><span>${pct === 100 ? "Goal reached" : `${pct}% of goal`}</span></div>
-      <strong data-today-total>${studySeconds ? duration(studySeconds) : "0m"}</strong>
+      <strong data-today-total>${studySeconds ? duration(studySeconds, fmt) : "0m"}</strong>
       <div class="goal-track" role="progressbar" aria-label="Daily goal progress" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><span class="goal-fill" style="width:${pct}%"></span></div>
-      ${button(`${icon("sliders")} Daily goal · ${duration(goalSeconds)}`, "goal-edit", 'aria-haspopup="dialog"', "text-button")}
+      ${button(`${icon("sliders")} Daily goal · ${duration(goalSeconds, fmt)}`, "goal-edit", 'aria-haspopup="dialog"', "text-button")}
     </div>
     ${subjects.length ? `<ul class="today-subjects">${subjects.map(([name, seconds, color]) => {
-        return `<li>${color ? subjectDot(color) : ""}<span>${html(name)}</span><strong>${duration(seconds)}</strong></li>`;
+        return `<li>${color ? subjectDot(color) : ""}<span>${html(name)}</span><strong>${duration(seconds, fmt)}</strong></li>`;
       }).join("")}</ul>` : ""}
     <dl class="today-ledger">
       <div><dt>Study streak</dt><dd>${plural(streak, "day", "days")}</dd></div>
-      <div><dt>Break time</dt><dd>${duration(Math.round(todayData.breakSeconds))}</dd></div>
+      <div><dt>Break time</dt><dd>${duration(Math.round(todayData.breakSeconds), fmt)}</dd></div>
     </dl>
   </section>`;
 }
@@ -238,8 +248,15 @@ export function renderTimer(data, state, pulseMarkup = "", index = null) {
     : `<strong data-timer-clock>${formattedClock}</strong>`;
   const phase = `<div class="timer-face">${ringSvg}<span class="timer-orbit" data-timer-orbit data-has-progress="${hasProgress ? "true" : "false"}" data-progress="${orbitProgress}" style="--orbit-progress:${orbitProgress}" aria-hidden="true"></span>
     ${clockMarkup}
-    ${locked ? `<span class="timer-phase"><span data-timer-status>${timerStatus(timer, reading)}</span></span>` : ""}
+    ${locked ? `<span class="timer-phase"><span data-timer-status>${html(timerStatus(timer, reading, timerOpts))}</span></span>` : ""}
     </div>`;
+  const noteMode = timerOpts.sessionNoteMode ?? "optional";
+  const sessionNoteBar = timer.active && noteMode !== "off"
+    ? `<div class="timer-note-bar">
+        <label for="active-session-note">Session note${noteMode === "required" ? " (required before finishing)" : " (optional)"}</label>
+        <input id="active-session-note" type="text" data-control="session-note" maxlength="240" value="${html(timer.active.note ?? "")}" placeholder="${noteMode === "required" ? "Summarize what you studied in this session" : "Optional note for this session"}">
+      </div>`
+    : "";
   const subjectSelect = !timer.rest && (available || locked) ? `<label class="timer-subject">${currentSubject ? subjectDot(currentSubject.color) : ""}<span class="sr-only">Subject</span>
     <select data-control="subject" aria-label="Subject" ${!available ? "disabled" : ""}>
       ${available || timer.active ? subjectOptions(data, currentSubjectId) : option("", "Add a subject to begin", "")}
@@ -283,14 +300,15 @@ export function renderTimer(data, state, pulseMarkup = "", index = null) {
           ${timer.active?.intention || state.intention ? `<p class="timer-intention">${html(timer.active?.intention || state.intention)}</p>` : ""}
           ${timer.active?.interruptions ? `<p class="timer-intention">${plural(Number(timer.active.interruptions), "pause", "pauses")}</p>` : ""}
           <div class="timer-display" data-timer-state="${faceState}" data-timer-style="${timerStyle}">${phase}</div>
+          ${sessionNoteBar}
           <details class="mode-picker"${locked || needsSubject ? " hidden" : ""}>
-            <summary><span data-timer-status>${timerStatus(timer, reading)}</span> ${icon("chevron-right")}</summary>
+            <summary><span data-timer-status>${html(timerStatus(timer, reading, timerOpts))}</span> ${icon("chevron-right")}</summary>
             <div class="timer-options" role="group" aria-label="Timer mode">${options}</div>
             ${!timer.nextRest ? button("Start break", "manual-rest", 'aria-keyshortcuts="b"', "button button-ghost-dark") : ""}
           </details>
           <div class="timer-console${needsSubject ? " is-setup" : ""}">
             ${needsSubject ? `<div class="empty-state"><p>No subjects yet. Add one to start.</p>${addSubject("button button-lime")}</div>` : ""}
-            <div class="timer-actions">${confirmSubject || timerControls(timer, available)}</div>
+            <div class="timer-actions">${confirmSubject || timerControls(timer, available, warmupMinutes)}</div>
           </div>
         </div>
         <div data-recovery-slot>${pulseMarkup}</div>
@@ -457,9 +475,9 @@ function reportVolumes(reports) {
   return `<section class="panel volume-panel"><h2>Reported question volume</h2>${body}</section>`;
 }
 
-export function arcSelect(data, current, unfilteredLabel = "All time") {
+export function arcSelect(data, current, unfilteredLabel = "All time", arcLabel = "Focus arc") {
   const arcs = data.seasons ?? [];
-  return `<label><span class="sr-only">Filter by Focus arc</span><select data-control="arc">
+  return `<label><span class="sr-only">Filter by ${html(arcLabel)}</span><select data-control="arc">
     ${option("all", unfilteredLabel, current)}${arcs.map(arc => option(arc.id, arc.active ? `${arc.name}, current` : arc.name, current)).join("")}
   </select></label>`;
 }
@@ -510,12 +528,14 @@ export function renderProgress(data, state, masteryMarkup = "", index = null) {
     <span class="tabular" aria-live="polite">${page * PAGE_ROWS + 1}–${page * PAGE_ROWS + rows.length} of ${total}</span>
     ${button("Older", "history-older", (page + 1) * PAGE_ROWS >= total ? "disabled" : "")}
   </nav>` : "";
-  const filter = `<div class="calendar-controls">${arcSelect(data, state.arcId ?? "all")}
+  const prefs = state.settings ?? state.preferences ?? {};
+  const arcLabel = typeof prefs.arcLabel === "string" && prefs.arcLabel.trim() ? prefs.arcLabel.trim() : "Focus arc";
+  const filter = `<div class="calendar-controls">${arcSelect(data, state.arcId ?? "all", "All time", arcLabel)}
     <label><span class="sr-only">Filter by subject</span><select data-control="filter">
       ${option("all", "All subjects", state.filter)}${subjectOptions(data, state.filter, true)}</select></label>
     <label class="history-month"><span>Month</span><input type="month" aria-label="Filter by month" data-control="history-month" value="${html(state.historyMonth || "")}"></label>
     ${state.historyMonth ? button("All months", "history-clear") : ""}</div>`;
-  const controls = `<div class="calendar-controls">${button("Focus arcs", "arcs-manage")}${button(`${icon("plus")} Add result`, "practice-add", 'aria-haspopup="dialog"', "button button-primary")}</div>`;
+  const controls = `<div class="calendar-controls">${button(html(`${arcLabel}s`), "arcs-manage")}${button(`${icon("plus")} Add result`, "practice-add", 'aria-haspopup="dialog"', "button button-primary")}</div>`;
   return `${heading("Progress", "Practice results and subject mastery", controls)}
     <div class="main-stack">
       <section class="panel records-panel"><div class="panel-heading"><div><h2>Result history</h2><p>${plural(total, "record", "records")}</p></div>${filter}</div>
@@ -708,13 +728,14 @@ export function pendingSessionForm(data, command, date) {
     </div></form>`;
 }
 
-export function taskForm(data, subjectId, date, task, topics = []) {
+export function taskForm(data, subjectId, date, task, topics = [], defaultEstimateMinutes = null) {
   const currentSubjectId = (task ? task.subjectId : subjectId) ?? "";
   const states = [["todo", "To do"], ["half", "In progress"], ["done", "Done"]];
+  const estimateVal = task ? task.estimateMinutes : (Number.isInteger(defaultEstimateMinutes) ? defaultEstimateMinutes : "");
   return `<form data-form="task" data-id="${html(task?.id)}" class="editor-form">
     <label>Task title<input name="title" maxlength="160" value="${html(task?.title)}" placeholder="Complete 20 practice problems" required></label>
     <label>Subject<select name="subjectId">${option("", "General", currentSubjectId)}${subjectOptions(data, currentSubjectId)}</select></label>
-    <label>Estimated minutes<input type="number" name="estimateMinutes" min="1" max="1440" value="${html(task?.estimateMinutes)}"></label>
+    <label>Estimated minutes<input type="number" name="estimateMinutes" min="1" max="1440" value="${html(estimateVal)}"></label>
     ${topics.length || task?.topicId ? `<label>Odd Subject topic<select name="topicId">${option("","No topic",task?.topicId || "")}
       ${task?.topicId && !topics.some(row=>row.id===task.topicId) ? option(task.topicId,"Current topic",task.topicId) : ""}
       ${topics.map(row=>option(row.id,row.subjectTitle+" · "+row.title,task?.topicId)).join("")}</select></label>` : ""}
@@ -740,13 +761,20 @@ export function goalForm(current) {
   const currentTz = current?.timeZone || getActiveTimeZone();
   const hasCurrent = COMMON_TIMEZONES.some(([zone]) => zone === currentTz);
   const zones = hasCurrent ? COMMON_TIMEZONES : [[currentTz, `${currentTz} (${timeZoneLabel(currentTz)})`], ...COMMON_TIMEZONES];
+  const dayStartHour = Number.isInteger(current?.dayStartHour) ? current.dayStartHour : getActiveDayStartHour();
+  const startStr = `${String(dayStartHour).padStart(2, "0")}:00`;
+  const endStr = `${String((dayStartHour + 23) % 24).padStart(2, "0")}:59`;
+  const hours = Array.from({length: 13}, (_, h) => option(String(h), `${String(h).padStart(2, "0")}:00`, String(dayStartHour))).join("");
   return `<form data-form="goal" class="editor-form">
     <label>Daily study goal in minutes, 15 to 1440<input type="number" name="dailyGoalMinutes" min="15" max="1440" value="${current?.dailyGoalMinutes ?? 240}" required></label>
     <label>Minimum daily study for streak in minutes, 5 to 720<input type="number" name="streakMinMinutes" min="5" max="720" value="${current?.streakMinMinutes ?? 60}" required></label>
     <label><span class="field-label-inline">${icon("globe")}Study time zone</span>
       <select name="timeZone">${zones.map(([zone, label]) => option(zone, label, currentTz)).join("")}</select>
     </label>
-    <p class="section-note">Your Focus study day runs from 05:00 to 04:59 in the selected time zone.</p>
+    <label>Study day starting hour
+      <select name="dayStartHour">${hours}</select>
+    </label>
+    <p class="section-note">Your Focus study day runs from ${startStr} to ${endStr} in the selected time zone.</p>
     <p class="form-error" role="alert"></p>
     <div class="calendar-controls"><button class="button button-primary" type="submit">Save study goals</button>${button("Cancel", "close")}</div></form>`;
 }
@@ -757,146 +785,6 @@ export function customTimerForm(preferences) {
     <label>Break duration in minutes, 0 to 180<input type="number" name="customRest" min="0" max="180" value="${preferences.customRest}" required></label>
     <p class="form-error" role="alert"></p>
     <div class="calendar-controls"><button class="button button-primary" type="submit">Apply custom durations</button>${button("Cancel", "close")}</div></form>`;
-}
-
-const appearanceIcons = {auto: "monitor", light: "sun", dark: "moon"};
-
-export function metricOrderMarkup(order) {
-  return order.map((id, index) => `<li><span>${html(cards[id])}</span>
-      <div>${button(icon("arrow-up"), "card-up", `data-id="${html(id)}" aria-label="Move ${html(cards[id])} up" ${index === 0 ? "disabled" : ""}`, "icon-button")}
-      ${button(icon("arrow-down"), "card-down", `data-id="${html(id)}" aria-label="Move ${html(cards[id])} down" ${index === order.length - 1 ? "disabled" : ""}`, "icon-button")}</div></li>`).join("");
-}
-
-export function themeForm(preferences, context = {}) {
-  const currentAppearance = preferences.appearance ?? "auto";
-  const currentAccent = preferences.accent ?? "spruce";
-  const order = preferences.order ?? Object.keys(cards);
-  const paceEcho = preferences.paceEcho !== false;
-  const desktop = Boolean(context.desktop ?? globalThis.focusDesktop);
-  const accountMode = Boolean(context.accountMode);
-  const currentLocale = context.locale || "en-GB";
-  const customWork = context.customWork ?? preferences.customWork ?? 45;
-  const customRest = context.customRest ?? preferences.customRest ?? 10;
-  const goalSummary = context.settings
-    ? `${numberFormat.format(context.settings.dailyGoalMinutes ?? 240)} min goal, ${numberFormat.format(context.settings.streakMinMinutes ?? 60)} min streak`
-    : "Daily goal, streak minimum, and time zone";
-  const modeButtons = Object.entries(appearanceNames).map(([key, label]) => button(
-    `${icon(appearanceIcons[key] ?? "monitor")}<span>${html(label)}</span>`,
-    "appearance-mode",
-    `role="radio" data-appearance="${html(key)}" aria-checked="${checked(key === currentAppearance)}" tabindex="${key === currentAppearance ? "0" : "-1"}"`,
-    "button button-light appearance-choice",
-  )).join("");
-  const accentButtons = Object.entries(accentNames).map(([key, label]) => button(
-    `<span class="accent-swatch-dot" data-accent="${html(key)}" aria-hidden="true"></span><span>${html(label)}</span>`,
-    "accent-choice",
-    `role="radio" data-accent="${html(key)}" aria-checked="${checked(key === currentAccent)}" tabindex="${key === currentAccent ? "0" : "-1"}"`,
-    "button button-light accent-swatch",
-  )).join("");
-  const localeSelect = accountMode ? `<label class="settings-field"><span class="editor-label">App language</span>
-      <select name="locale" data-control="settings-locale">${LOCALE_OPTIONS.map(([code, label]) => option(code, label, currentLocale)).join("")}</select>
-      <span class="section-note">Applies to Odd Subject, sign-in, notifications, and desktop settings. Focus views stay in English.</span></label>` : "";
-  const autoBreakRow = accountMode ? `<label class="switch">
-      <input class="switch__input" type="checkbox" name="autoBreak" data-control="auto-break"${context.autoBreak ? " checked" : ""}>
-      <span class="switch__track" aria-hidden="true"></span>
-      <span>Auto-start suggested break after saving a session</span>
-    </label>` : "";
-  const shortcutsRow = `<div class="settings-row">
-      <label class="switch">
-        <input class="switch__input" type="checkbox" data-control="shortcuts-enabled-settings"${context.shortcutsEnabled === false ? "" : " checked"}>
-        <span class="switch__track" aria-hidden="true"></span>
-        <span>Enable single-key shortcuts</span>
-      </label>
-      ${button("View shortcuts", "shortcuts-open", 'aria-haspopup="dialog"', "button button-light button-sm")}
-    </div>`;
-  const warnLabel = desktop
-    ? "Warn before reloading or leaving Focus while timer is running"
-    : "Warn before closing tab while timer is running";
-  const warnNote = desktop
-    ? '<span class="section-note">Closing the window hides Focus to the system tray. Quitting from the tray always waits for pending saves.</span>'
-    : "";
-  const desktopSections = desktop ? `
-    <fieldset class="settings-section">
-      <legend>Notifications</legend>
-      <focus-preferences section="notifications"></focus-preferences>
-    </fieldset>
-    <fieldset class="settings-section">
-      <legend>Desktop app &amp; updates</legend>
-      <focus-preferences section="startup"></focus-preferences>
-      <focus-desktop-settings></focus-desktop-settings>
-    </fieldset>` : "";
-  const accountSection = accountMode ? `
-    <fieldset class="settings-section">
-      <legend>Account</legend>
-      <div class="settings-row">
-        <span class="settings-account">${icon("mail")}<span>${html(context.email || "Signed in")}</span></span>
-        ${button("Sign out", "account-signout", "", "button button-light button-sm")}
-      </div>
-    </fieldset>` : "";
-  return `<form data-form="theme" class="editor-form settings-form">
-    <input type="hidden" name="appearance" value="${html(currentAppearance)}">
-    <input type="hidden" name="accent" value="${html(currentAccent)}">
-    <fieldset class="settings-section">
-      <legend>Appearance &amp; language</legend>
-      <div class="settings-field">
-        <span class="editor-label">Appearance mode</span>
-        <div class="calendar-controls" role="radiogroup" aria-label="Appearance mode">${modeButtons}</div>
-      </div>
-      <div class="settings-field">
-        <span class="editor-label">Accent color</span>
-        <div class="accent-swatches" role="radiogroup" aria-label="Accent color">${accentButtons}</div>
-      </div>
-      ${localeSelect}
-    </fieldset>
-    <fieldset class="settings-section">
-      <legend>Study goals &amp; timer</legend>
-      <div class="settings-row">
-        <div><strong>Study goals &amp; time zone</strong><p class="section-note">${html(goalSummary)}</p></div>
-        ${button("Edit goals", "goal-edit", 'aria-haspopup="dialog"', "button button-light button-sm")}
-      </div>
-      <div class="settings-row">
-        <div><strong>Default custom timer</strong><p class="section-note">${numberFormat.format(customWork)} min focus, ${numberFormat.format(customRest)} min break</p></div>
-        ${button("Edit durations", "custom-timer", 'aria-haspopup="dialog"', "button button-light button-sm")}
-      </div>
-      ${autoBreakRow}
-    </fieldset>
-    <fieldset class="settings-section">
-      <legend>Stats &amp; display</legend>
-      <label class="switch">
-        <input class="switch__input" type="checkbox" name="paceEcho" data-control="pace-echo-draft"${paceEcho ? " checked" : ""}>
-        <span class="switch__track" aria-hidden="true"></span>
-        <span>Show previous 7-day comparison (Pace echo)</span>
-      </label>
-      <div class="settings-field">
-        <span class="editor-label">Stats metric order</span>
-        <ol class="theme-order" data-theme-order>${metricOrderMarkup(order)}</ol>
-      </div>
-    </fieldset>
-    <fieldset class="settings-section">
-      <legend>Controls &amp; safeguards</legend>
-      ${shortcutsRow}
-      <label class="switch">
-        <input class="switch__input" type="checkbox" name="warnOnClose" data-control="warn-on-close"${preferences.warnOnClose ? " checked" : ""}>
-        <span class="switch__track" aria-hidden="true"></span>
-        <span>${warnLabel}</span>
-      </label>
-      ${warnNote}
-    </fieldset>
-    ${desktopSections}
-    ${context.resolved?renderSettingsSections({...context,quickControls:true}):""}
-    <fieldset class="settings-section">
-      <legend>Data &amp; backup</legend>
-      <div class="calendar-controls">${button("Backup to database", "backup-db")}${button("Restore backup", "restore-backup")}</div>
-    </fieldset>
-    ${accountSection}
-    <p class="form-error" role="alert"></p>
-    <div class="settings-footer">
-      <p class="section-note">Changes to language, break, shortcuts, notifications, and desktop controls apply immediately.</p>
-      <div class="calendar-controls">
-        <button class="button button-primary" type="submit">Save settings</button>
-        ${button("Reset display defaults", "theme-reset")}
-        ${button("Cancel", "close")}
-      </div>
-    </div></form>`;
 }
 
 function passwordInput(name, labelText, {autocomplete = "current-password", placeholder = "", minLength = null} = {}) {

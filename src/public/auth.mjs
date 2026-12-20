@@ -1,6 +1,6 @@
 import {createAccountAuth, MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH} from "./core/auth.mjs";
 import {productLanguage, projectMark} from "./views/project-switcher.mjs";
-import {ODD_HOME, projectHome} from "./core/project-routes.mjs";
+import {ODD_HOME, projectHome, resolveDefaultProductHref} from "./core/project-routes.mjs";
 
 const strings = {
   en: {
@@ -33,9 +33,11 @@ const strings = {
 const $ = selector => document.querySelector(selector);
 const params = new URLSearchParams(location.search);
 const base = new URL(location.href || location.origin);
+const explicitNextParam = params.get("next") || "";
+const hasExplicitDestination = Boolean(explicitNextParam && explicitNextParam !== ODD_HOME);
 let target = new URL(ODD_HOME, base);
 try {
-  const next = new URL(params.get("next") || ODD_HOME, base);
+  const next = new URL(explicitNextParam || ODD_HOME, base);
   if (location.hash && !location.hash.includes("=")) next.hash = location.hash;
   const home = projectHome(next);
   if (next.origin === base.origin && next.protocol === base.protocol && next.host === base.host && home) {
@@ -135,7 +137,26 @@ async function enter(session) {
       signal: AbortSignal.timeout(10000),
     }).catch(() => {});
   }
-  location.replace(target.href);
+  let finalHref = target.href;
+  if (!hasExplicitDestination) {
+    try {
+      const stateRes = await fetch("/api/data/user_client_state", {
+        method: "GET",
+        headers: {"X-Focus-Session": session.sessionId},
+        signal: AbortSignal.timeout(8000),
+      });
+      if (stateRes.ok) {
+        const rows = await stateRes.json();
+        const row = Array.isArray(rows) ? rows[0] : null;
+        const resolvedPath = resolveDefaultProductHref({
+          defaultProduct: row?.ui_preferences?.defaultProduct,
+          lastProduct: row?.study_options?.lastProduct,
+        });
+        finalHref = new URL(resolvedPath, base).href;
+      }
+    } catch { /* fall back to default target */ }
+  }
+  location.replace(finalHref);
 }
 async function attempt(callback) {
   submit.disabled = $("#signup").disabled = true;
@@ -185,7 +206,27 @@ form.onsubmit = event => {
 };
 
 if (!params.has("signedout") && !params.has("switch") && document.documentElement.dataset.signedIn === "true") {
-  location.replace(target.href);
+  let finalHref = target.href;
+  if (!hasExplicitDestination) {
+    try {
+      const existingSession = auth.readSession();
+      const stateRes = await fetch("/api/data/user_client_state", {
+        method: "GET",
+        headers: existingSession?.sessionId ? {"X-Focus-Session": existingSession.sessionId} : {},
+        signal: AbortSignal.timeout(8000),
+      });
+      if (stateRes.ok) {
+        const rows = await stateRes.json();
+        const row = Array.isArray(rows) ? rows[0] : null;
+        const resolvedPath = resolveDefaultProductHref({
+          defaultProduct: row?.ui_preferences?.defaultProduct,
+          lastProduct: row?.study_options?.lastProduct,
+        });
+        finalHref = new URL(resolvedPath, base).href;
+      }
+    } catch { /* fall back to default target */ }
+  }
+  location.replace(finalHref);
 } else {
   render("signin");
 }

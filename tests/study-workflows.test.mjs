@@ -183,73 +183,68 @@ test("account-mode savePreferences patches only the updated keys",async()=>{
   }
 });
 
-test("settings dialog groups every setting accurately and updates display drafts in place",async()=>{
-  const {themeForm}=await import("../src/public/views/views.mjs");
-  const {defaultPreferences}=await import("../src/public/core/preferences.mjs");
-  const {createAppHandlers}=await import("../src/public/views/app-handlers.mjs");
-  const prefs=defaultPreferences();
-  const webMarkup=themeForm(prefs,{accountMode:true,email:"user@example.com",locale:"en-GB",desktop:false,autoBreak:true,shortcutsEnabled:true,settings:{dailyGoalMinutes:180,streakMinMinutes:30}});
-  for (const legend of ["Appearance &amp; language","Study goals &amp; timer","Stats &amp; display","Controls &amp; safeguards","Data &amp; backup","Account"]) {
-    assert.match(webMarkup,new RegExp(`<legend>${legend}</legend>`));
-  }
-  assert.match(webMarkup,/Warn before closing tab while timer is running/);
-  assert.doesNotMatch(webMarkup,/<focus-preferences|<focus-desktop-settings/);
-  assert.match(webMarkup,/user@example\.com/);
-  assert.match(webMarkup,/180 min goal, 30 min streak/);
-  const desktopMarkup=themeForm(prefs,{accountMode:true,email:"user@example.com",desktop:true});
-  assert.match(desktopMarkup,/<legend>Notifications<\/legend>[\s\S]*section="notifications"/);
-  assert.match(desktopMarkup,/<legend>Desktop app &amp; updates<\/legend>[\s\S]*section="startup"[\s\S]*<focus-desktop-settings>/);
-  assert.match(desktopMarkup,/Warn before reloading or leaving Focus while timer is running/);
+test("unified settings controller and renderer group all categories cleanly and support draft edits, undo, and reset",async()=>{
+  const {createSettingsController}=await import("../src/public/core/settings-controller.mjs");
+  const {renderCategoryBody}=await import("../src/public/views/settings-controls.mjs");
+  const {SETTINGS_SECTIONS}=await import("../src/shared/settings-registry.mjs");
+  const {getVisibleCategories}=await import("../src/shared/settings-locales.mjs");
+  resetClientState({locale:"en-GB",appearance:"auto",accent:"spruce"});
 
-  // Verify moveCard and theme-reset patch the existing form in place rather than recreating mounted desktop elements.
-  let dialogCalls=0;
-  const orderList={innerHTML:""};
-  const warnBox={checked:false}, paceBox={checked:true};
-  const form={
-    querySelector(sel){
-      if (sel==='[data-theme-order]') return orderList;
-      if (sel==='[data-control="warn-on-close"]') return warnBox;
-      if (sel==='[data-control="pace-echo-draft"]') return paceBox;
-      return null;
-    },
-    querySelectorAll(){ return []; },
-  };
-  const state={preferences:{...prefs,warnOnClose:true,paceEcho:false},themeDraft:{...prefs,order:[...prefs.order],warnOnClose:true,paceEcho:false},snapshot:{settings:null}};
-  const handlers=createAppHandlers({
-    doc:{activeElement:null,createElement:()=>({})},win:{},loc:{href:"http://localhost/focus/#timer"},hist:{},
-    ui:{body:{querySelector:sel=>sel==='form[data-form="theme"]'?form:null},dialog:{open:true,close(){}},content:{querySelector:()=>null}},
-    state,randomId:()=>"id",page:()=>"timer",render(){},refresh(){},request(){},storage:null,
-    savePref(){},notify(){},showDialog(){dialogCalls++;},revertThemePreview(){},
-    appearance:{preview(){}},shortcuts:{enabled:()=>true},
+  const webCtrl=createSettingsController({isDesktop:false});
+  const webStatus=webCtrl.open();
+  const webCats=getVisibleCategories({desktop:false}).map(c=>c.id);
+  assert.equal(webCats.length,11);
+  assert.ok(!webCats.includes("desktop"));
+  const dataWeb=renderCategoryBody("privacy-data",{
+    resolved:webStatus.resolved,
+    locale:"en-GB",
+    desktop:false,
+    context:{userEmail:"user@example.com",canSignOut:true},
   });
-  handlers.actions["card-down"]({dataset:{id:"duration"}});
-  assert.equal(dialogCalls,0);
-  assert.equal(state.themeDraft.order[0],"sessions");
-  assert.equal(state.themeDraft.order[1],"duration");
-  assert.match(orderList.innerHTML,/Focus sessions[\s\S]*Study time/);
-  handlers.actions["theme-reset"]();
-  assert.equal(dialogCalls,0);
-  assert.equal(warnBox.checked,false);
-  assert.equal(paceBox.checked,true);
+  assert.match(dataWeb,/user@example\.com/);
+  assert.match(dataWeb,/Export settings file/);
+  assert.match(dataWeb,/Create database backup/);
+  assert.doesNotMatch(dataWeb,/<focus-desktop-settings/);
+  const timerWeb=renderCategoryBody("timer",{resolved:webStatus.resolved,locale:"en-GB",desktop:false});
+  assert.match(timerWeb,/data-setting-key="warnOnClose"/);
+
+  const deskCtrl=createSettingsController({isDesktop:true});
+  const deskStatus=deskCtrl.open();
+  assert.equal(getVisibleCategories({desktop:true}).length,SETTINGS_SECTIONS.length);
+  const desktopHtml=renderCategoryBody("desktop",{resolved:deskStatus.resolved,locale:"en-GB",desktop:true});
+  assert.match(desktopHtml,/<focus-desktop-settings/);
+
+  // Draft card reorder, undo, and category reset work cleanly without mutating saved client state.
+  const beforeOrder=[...webStatus.resolved.values.cardOrder];
+  const swapped=[beforeOrder[1],beforeOrder[0],...beforeOrder.slice(2)];
+  webCtrl.setValue("cardOrder",swapped);
+  assert.equal(webCtrl.getStatus().dirty,true);
+  assert.equal(webCtrl.getStatus().resolved.values.cardOrder[0],beforeOrder[1]);
+  webCtrl.undo();
+  assert.deepEqual(webCtrl.getStatus().resolved.values.cardOrder,beforeOrder);
+  webCtrl.setValue("cardOrder",swapped);
+  webCtrl.resetCategory("statistics");
+  assert.deepEqual(webCtrl.getStatus().resolved.values.cardOrder,beforeOrder);
+  resetClientState();
 });
 
-test("installShortcuts reacts to client state changes and syncs settings toggle",async()=>{
+test("installShortcuts reacts to client state changes and updates shortcut root and list state",async()=>{
   const {installShortcuts}=await import("../src/public/core/shortcuts.mjs");
   const {resetClientState}=await import("../src/public/core/client-state.mjs");
-  const settingsToggle={checked:true};
+  const list={dataset:{}};
   const doc={
     documentElement:{dataset:{}},
-    querySelector:sel=>sel==='[data-control="shortcuts-enabled-settings"]'?settingsToggle:null,
+    querySelector:()=>null,
     querySelectorAll:()=>[],
     addEventListener(){},removeEventListener(){},
   };
   const box={checked:true,addEventListener(){},removeEventListener(){}};
-  const handle=installShortcuts({document:doc,storage:null,checkbox:box});
+  const handle=installShortcuts({document:doc,storage:null,checkbox:box,list});
   try {
     resetClientState({shortcuts_enabled:false});
     assert.equal(handle.enabled(),false);
     assert.equal(box.checked,false);
-    assert.equal(settingsToggle.checked,false);
+    assert.equal(list.dataset.disabled,"true");
     assert.equal(doc.documentElement.dataset.shortcuts,"disabled");
   } finally {
     handle.dispose();

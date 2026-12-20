@@ -11,18 +11,6 @@ pub struct Shortcuts {
 }
 type Store = Mutex<Shortcuts>;
 
-pub fn validate_trigger(raw: &str, fallback: &str) -> String {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() || trimmed.len() > 40 {
-        return fallback.to_string();
-    }
-    if trimmed.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '_' | '-')) {
-        trimmed.to_string()
-    } else {
-        fallback.to_string()
-    }
-}
-
 #[tauri::command]
 pub fn shortcut_status(state: State<Store>) -> String {
     state.lock().unwrap().status.clone()
@@ -99,11 +87,4 @@ async fn bind(
             }
         }
     }
-}
-
-#[test]
-fn validate_trigger_rejects_bad_input_and_preserves_valid() {
-    assert_eq!(validate_trigger("CTRL+SHIFT+t", "CTRL+ALT+s"), "CTRL+SHIFT+t");
-    assert_eq!(validate_trigger("", "CTRL+ALT+s"), "CTRL+ALT+s");
-    assert_eq!(validate_trigger("bad;trigger", "CTRL+ALT+f"), "CTRL+ALT+f");
 }

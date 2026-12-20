@@ -8,8 +8,8 @@ focus-desktop-settings {
 }
 focus-desktop-settings h4 { margin: 8px 0 0; font-size: 0.82rem; font-weight: 620; color: var(--muted); }
 focus-desktop-settings h4:first-child { margin-top: 0; }
-focus-desktop-settings div {display:flex; gap:8px; flex-wrap:wrap}
-focus-desktop-settings :is(output, small), focus-preferences output, .desktop-news small {font-size: 13px; color: var(--muted)}
+focus-desktop-settings > div:not(.settings-item) {display:flex; gap:8px; flex-wrap:wrap}
+focus-desktop-settings :is(output, small), .desktop-news small {font-size: 13px; color: var(--muted)}
 focus-desktop-settings button, .desktop-news button {
   background: var(--panel);
   border: 1px solid var(--control-line);
@@ -127,10 +127,6 @@ dialog.desktop-news {
 .desktop-news ul {padding-inline-start:20px; margin:0 0 22px}
 .desktop-news li + li {margin-top:10px}
 .desktop-news button {background:var(--accent); color:var(--accent-ink); border-color:transparent}
-focus-preferences { display:grid; gap:12px; padding-block:12px; }
-focus-preferences label { display:flex; align-items:center; gap:12px; justify-content:space-between; flex-wrap:wrap; }
-focus-preferences input[type=checkbox] { width:18px; height:18px; }
-focus-preferences input[type=text] { flex:1; min-width:130px; padding:8px; }
 odd-timer:not(:empty) { display:flex; align-items:center; justify-content:center; gap:12px; padding:6px; border-block-end:1px solid var(--line); font-variant-numeric:tabular-nums; }
 body[data-timer-view="compact"] .timer-grid .timer-stage { padding:6px; gap:4px; }
 body[data-timer-view="compact"] .timer-grid .timer-display { min-height:74px; padding:0; }

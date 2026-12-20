@@ -2,7 +2,9 @@ import {clockText, isValidIsoDate} from "../../shared/data.mjs";
 import {MAX_TIMER_SESSION_MS} from "../../shared/commands.mjs";
 import {studyTimestamp} from "../../shared/model.mjs";
 import {practiceMetricNames, validatePracticeResult} from "../../shared/practice-result.mjs";
+import {resolveDefaultProductHref} from "./project-routes.mjs";
 import {sessionDefaults} from "../views/views.mjs";
+export {resolveDefaultProductHref};
 
 export function escapeAttr(value) {
   if (typeof CSS !== "undefined" && typeof CSS.escape === "function") return CSS.escape(value);
@@ -16,10 +18,13 @@ export const PAGES = Object.freeze({
   progress: "Progress",
 });
 
-export function resolveRoute(hash = "", defaultView = "timer") {
+export function resolveRoute(hash = "", defaultView = "timer", hiddenNavTabs = [], navOrder = []) {
   const clean = String(hash ?? "").replace(/^#/, "").trim().toLowerCase();
-  if (Object.hasOwn(PAGES, clean)) return clean;
-  return Object.hasOwn(PAGES, defaultView) ? defaultView : "timer";
+  const nav = resolveNavState(navOrder, hiddenNavTabs);
+  const visibleSet = new Set(nav.visible);
+  if (Object.hasOwn(PAGES, clean) && visibleSet.has(clean)) return clean;
+  if (Object.hasOwn(PAGES, defaultView) && visibleSet.has(defaultView)) return defaultView;
+  return nav.visible[0] ?? "timer";
 }
 
 export function resolveNavState(order = [], hiddenTabs = []) {
@@ -29,13 +34,6 @@ export function resolveNavState(order = [], hiddenTabs = []) {
   let visible = validOrder.filter(k => !hidden.has(k));
   if (!visible.length) visible = [validOrder[0]];
   return {order: validOrder, visible, hidden: validOrder.filter(k => !visible.includes(k))};
-}
-
-export function resolveDefaultProductHref({defaultProduct = "odd-subject", explicitNext = "", lastProduct = ""} = {}) {
-  if (typeof explicitNext === "string" && explicitNext.trim()) return explicitNext.trim();
-  if (defaultProduct === "focus") return "/focus/";
-  if (defaultProduct === "last-used" && lastProduct === "focus") return "/focus/";
-  return "/";
 }
 
 export function formatTabTitle({view = "timer", timer, reading, subjectName = ""}) {
@@ -139,6 +137,7 @@ export function buildOwnerCommand(formType, form, fields, randomId) {
         dailyGoalMinutes: Number(fields.dailyGoalMinutes),
         streakMinMinutes: Number(fields.streakMinMinutes),
         ...(fields.timeZone ? {timeZone: fields.timeZone} : {}),
+        ...(fields.dayStartHour !== undefined && fields.dayStartHour !== "" ? {dayStartHour: Number(fields.dayStartHour)} : {}),
       };
     default:
       return null;

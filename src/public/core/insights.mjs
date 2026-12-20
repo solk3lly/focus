@@ -14,14 +14,14 @@ export function dailyGoalProgress(data, studySeconds, prefs = null, date = "") {
   return {goalSeconds, percent};
 }
 
-export function goalHitRate(data, days) {
-  const goalSeconds = (data.settings?.dailyGoalMinutes ?? 240) * 60;
+export function goalHitRate(data, days, prefs = null) {
   let eligibleDays = 0;
   let hitDays = 0;
   for (let i = 0; i < days.length; i++) {
     const day = days[i];
     if (day.dayOff) continue;
     eligibleDays += 1;
+    const goalSeconds = (prefs && day.date ? goalForDay(data.settings, prefs, day.date) : (data.settings?.dailyGoalMinutes ?? 240)) * 60;
     if (day.durationSeconds >= goalSeconds) hitDays += 1;
   }
   const percent = eligibleDays ? Math.round((hitDays / eligibleDays) * 100) : 0;
@@ -187,7 +187,7 @@ function lowerBound(sorted, target) {
   return lo;
 }
 
-export function rangeSummary(data, start, end, index = null) {
+export function rangeSummary(data, start, end, index = null, prefs = null) {
   const idx = index ?? indexStudyData(data);
   const stats = data.viewMeta?.view === "stats" ? data.viewMeta : null;
   if (stats) {
@@ -208,7 +208,6 @@ export function rangeSummary(data, start, end, index = null) {
   const activeDates = idx.activeDates.slice(lowerBound(idx.activeDates, start), lowerBound(idx.activeDates, end + "~"));
 
   const recordedDays = new Array(activeDates.length);
-  const goalSeconds = (data.settings?.dailyGoalMinutes ?? 240) * 60;
   let totalStudy = 0;
   let totalBreak = 0;
   let activeDays = 0;
@@ -227,7 +226,8 @@ export function rangeSummary(data, start, end, index = null) {
     if (day.durationSeconds > 0) activeDays += 1;
     if (!day.dayOff) {
       studyOnNonOffDays += day.durationSeconds;
-      if (day.durationSeconds >= goalSeconds) hitDays += 1;
+      const dayGoalSeconds = (prefs ? goalForDay(data.settings, prefs, date) : (data.settings?.dailyGoalMinutes ?? 240)) * 60;
+      if (day.durationSeconds >= dayGoalSeconds) hitDays += 1;
     }
     for (const session of day.sessions) {
       sessionIds.add(session.id);
@@ -277,30 +277,6 @@ export function arcSummaries(data, today, index = null) {
       : idx.studyPrefix[lowerBound(dates, span.end + "~")] - idx.studyPrefix[lowerBound(dates, span.start)];
     return {arc, span, studySeconds, resultCount: practiceCount(data, span, idx)};
   });
-}
-
-export function subjectGoalProgress(data, today, prefs = {}, index = null) {
-  const idx = index ?? indexStudyData(data);
-  const dates = dateRange(shiftDay(today, -6), 7);
-  let weeklySeconds = 0;
-  const subjectSeconds = {};
-  for (const date of dates) {
-    const day = studyFor(data, date, idx);
-    weeklySeconds += day.durationSeconds ?? 0;
-    const map = day.totals instanceof Map ? day.totals.entries() : Object.entries(day.totals ?? day.bySubject ?? {});
-    for (const [sid, sec] of map) {
-      subjectSeconds[sid] = (subjectSeconds[sid] ?? 0) + (sec ?? 0);
-    }
-  }
-  const weeklyMinutes = Math.round(weeklySeconds / 60);
-  const weeklyGoal = Number(prefs.weeklyGoalMinutes) || 0;
-  const bySubject = {};
-  for (const [sid, target] of Object.entries(prefs.subjectGoals ?? {})) {
-    const minutes = Math.round((subjectSeconds[sid] ?? 0) / 60);
-    const goal = Number(target?.weekly) || Number(target?.daily) * 7 || 0;
-    bySubject[sid] = {minutes, goal, ratio: goal > 0 ? Math.min(1, minutes / goal) : null};
-  }
-  return {weeklyMinutes, weeklyGoal, weeklyRatio: weeklyGoal > 0 ? Math.min(1, weeklyMinutes / weeklyGoal) : null, bySubject};
 }
 
 export function weekOverWeek(data, today, offset = 0, index = null, windowDays = 7) {
@@ -417,14 +393,14 @@ function capsuleSpan(today, scope, arc) {
   return {start: dates[0], end: dates.at(-1), days: dates.length};
 }
 
-export function buildFocusCapsule(data, today, scope = "week", arc = null, index = null) {
+export function buildFocusCapsule(data, today, scope = "week", arc = null, index = null, prefs = null) {
   const idx = index ?? indexStudyData(data);
   const cached = idx.capsule;
-  if (cached && cached.data === data && cached.today === today && cached.scope === scope && cached.arc === arc) {
+  if (cached && cached.data === data && cached.today === today && cached.scope === scope && cached.arc === arc && cached.prefs === prefs) {
     return cached.value;
   }
   const span = capsuleSpan(today, scope, arc);
-  const {recordedDays, insights} = rangeSummary(data, span.start, span.end, idx);
+  const {recordedDays, insights} = rangeSummary(data, span.start, span.end, idx, prefs);
   const subjects = durationsBySubject(data, recordedDays, idx).slice(0, 3);
   let bestDay = null;
   for (const day of recordedDays) {
@@ -436,11 +412,12 @@ export function buildFocusCapsule(data, today, scope = "week", arc = null, index
   const totalTopics = syllabus.length;
   const wow = scope === "week" && !arc ? weekOverWeek(data, today, 0, idx) : null;
   const heading = arc ? `${arc.name} capsule` : scope === "month" ? "Monthly Focus capsule" : "Weekly Focus capsule";
+  const streakOpts = prefs?.streakRestDays?.length ? {restDays: prefs.streakRestDays} : null;
   const value = {
     heading,
     rangeLabel: formatSpanLabel(span.start, span.end, {includeYear: true}),
     insights,
-    streak: streakCount(data, today, idx),
+    streak: streakCount(data, today, idx, streakOpts),
     subjects,
     bestDay,
     longestSession: longestSessionIn(data, recordedDays, idx),
@@ -449,7 +426,7 @@ export function buildFocusCapsule(data, today, scope = "week", arc = null, index
     practice: capsulePractice(data, span, idx),
     wow,
   };
-  idx.capsule = {data, today, scope, arc, value};
+  idx.capsule = {data, today, scope, arc, prefs, value};
   return value;
 }
 
