@@ -333,14 +333,14 @@ mod release_tests {
     #[ignore = "requires the public GitHub release and local release directory"]
     fn verify_public_release() {
         let dir = PathBuf::from(env::var_os("FOCUS_RELEASE_DIR").expect("FOCUS_RELEASE_DIR"));
-        let updater = client("0.1.0");
+        let updater = client("0.1.5");
         let current = client(env!("CARGO_PKG_VERSION"));
         tauri::async_runtime::block_on(async {
             let mut update = updater
                 .check()
                 .await
                 .expect("check public manifest")
-                .expect("newer release for 0.1.0");
+                .expect("newer release for 0.1.5");
             assert_eq!(update.version, env!("CARGO_PKG_VERSION"));
             assert!(trusted(&update.download_url));
             let expected: Value =

@@ -2,11 +2,26 @@
 
 Release history is organized by product, newest first. All publication timestamps use **UTC** (note that `v0.1.4` and `v0.1.5` fall on `2026-12-20` in `UTC+08:00`).
 
-GitHub branches have separate histories: `main` tracks the Web app, `desktop` tracks Focus Desktop (`v0.1.2`–`v0.1.5`), and `improvements/study-workflows` points to `v0.1.4` (`88921a2`).
+GitHub branches have separate histories. `main` tracks the Web app, `desktop` tracks Focus Desktop (`v0.1.2`–`v0.1.6`), and `improvements/study-workflows` points to `v0.1.4` (`88921a2`).
 
 ## Focus Desktop
 
 Desktop release assets (`focus-linux-x86_64`, `focus-linux-x86_64.sig`, `latest.json`) are updates for **existing Linux x86-64 installations** requiring local PostgreSQL. They are not first-time installers. Automatic GitHub source archives are repository snapshots, not Desktop installers.
+
+### v0.1.6 — 2026-12-20 UTC
+
+**Focus fits smaller windows and preserves recorded study intervals when you retry a save.**
+
+#### Upgrade notes
+- Finish any active timer or break and let pending saves complete before restarting.
+- This update keeps your existing local PostgreSQL database and account settings. Upgrading from v0.1.5 requires no database migration.
+
+#### Fixed
+- **Timer** keeps fullscreen controls visible in short windows. Shortcut hints no longer repeat visible navigation keys, cover the pause status or linger after scrolling.
+- **Calendar** keeps task actions together, gives short sessions readable labels and shows time zone changes in session details.
+- **Stats** keeps chart labels clear of the bottom navigation and combines intervals from the same session across study days within the selected period.
+- **Progress and Settings** use available space more efficiently for filters, result dates, scores and appearance controls.
+- **Session editing** preserves pauses and exact timestamps when only the subject changes, including when retrying a pending save.
 
 ### v0.1.5 — 2026-12-19 17:06:58 UTC
 

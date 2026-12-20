@@ -1,5 +1,10 @@
 const t = (id, en) => document.documentElement.lang.startsWith("id") ? id : en;
 export const releaseNotes = {
+  "0.1.6": () => [
+    t("Tombol timer tetap terlihat di jendela pendek. Petunjuk pintasan tidak lagi menutupi status jeda.", "Timer controls fit shorter windows, and shortcut hints leave the pause status visible."),
+    t("Tampilan Kalender, Statistik, Progres, dan Pengaturan lebih rapi di jendela sempit.", "Calendar tasks, Stats charts, Progress filters and Settings now fit narrow windows more comfortably."),
+    t("Mengganti mata pelajaran saat mencoba menyimpan ulang sesi kini mempertahankan semua interval belajar. Statistik juga menghitung sesi yang melintasi batas hari belajar dengan lebih akurat.", "Changing the subject on a pending session now preserves its study intervals. Stats also counts sessions spanning study days more accurately.")
+  ],
   "0.1.5": () => [
     t("Semua pengaturan kini dikelompokkan dengan rapi di Focus dan Odd Subject.", "All settings are now clearly categorized across Focus and Odd Subject."),
     t("Focus menambahkan pengaturan bahasa, jeda otomatis, pintasan papan ketik, warna aksen di Odd Subject, serta bagian Data dan Akun yang terpisah.", "Focus now includes language, auto-break, keyboard shortcuts, Focus accent color in Odd Subject, and dedicated Data and Account sections."),
