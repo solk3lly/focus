@@ -1,9 +1,9 @@
 import {ODD_HOME} from "../core/project-routes.mjs";
 import {
-  COMMON_TIMEZONES, clockText, dateLabel, duration, studyDuration, formatTimeOffset, getActiveTimeZone, timeZoneLabel,
+  COMMON_TIMEZONES, clockText, dateLabel, duration, studyDuration, formatTimeOffset, getActiveTimeZone, shiftDay, timeZoneLabel,
 } from "../../shared/data.mjs";
 import {
-  dayStart, displaySubject, findSubject, formatDday, formatResultSummary, indexStudyData,
+  dayStart, displaySubject, durationsBySubject, findSubject, formatDday, formatResultSummary, indexStudyData,
   numberFormat, percentFormat, primaryDday, streakCount, studyDay, studyFor, studyTimestamp,
   subjectColorLabels, subjectColors,
 } from "../../shared/model.mjs";
@@ -134,6 +134,7 @@ export function sessionFeedback({lastSession, pending = [], pendingErrors = {}, 
 }
 
 function todayPanel(data, state, todayData, index) {
+  const subjects = durationsBySubject(data, [todayData], index).filter(([, seconds]) => seconds > 0);
   const {goalSeconds, percent: pct} = dailyGoalProgress(data, todayData.durationSeconds);
   const studySeconds = Math.floor(todayData.durationSeconds);
   const streak = streakCount(data, state.today, index);
@@ -145,10 +146,8 @@ function todayPanel(data, state, todayData, index) {
       <div class="goal-track" role="progressbar" aria-label="Daily goal progress" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><span class="goal-fill" style="width:${pct}%"></span></div>
       ${button(`${icon("sliders")} Daily goal · ${duration(goalSeconds)}`, "goal-edit", 'aria-haspopup="dialog"', "text-button")}
     </div>
-    ${todayData.totals.size ? `<ul class="today-subjects">${[...todayData.totals]
-      .filter(([,seconds]) => seconds > 0).sort((a,b) => b[1] - a[1]).map(([id,seconds]) => {
-        const subject = findSubject(data, id, index);
-        return `<li>${subject ? subjectDot(subject.color) : ""}<span>${html(subject?.name || "Other")}</span><strong>${duration(Math.floor(seconds))}</strong></li>`;
+    ${subjects.length ? `<ul class="today-subjects">${subjects.map(([name, seconds, color]) => {
+        return `<li>${color ? subjectDot(color) : ""}<span>${html(name)}</span><strong>${duration(seconds)}</strong></li>`;
       }).join("")}</ul>` : ""}
     <dl class="today-ledger">
       <div><dt>Study streak</dt><dd>${plural(streak, "day", "days")}</dd></div>
@@ -183,7 +182,7 @@ function todayPlan(data, today, index = null) {
     ${tasks.length ? `<p class="plan-count">${done.length} of ${tasks.length} complete</p>` : ""}
     ${plan}
     <div class="calendar-controls">${button("Add task","task-create",`data-day="${today}"`,"text-button")}
-      <a href="/?view=mastery#reviews">Review topics${data.viewMeta?.dueCount ? " · "+Number(data.viewMeta.dueCount)+" due" : ""}</a>
+      <a class="text-button" href="/?view=mastery#reviews">Review topics${data.viewMeta?.dueCount ? " · "+Number(data.viewMeta.dueCount)+" due" : ""}</a>
       ${!tasks.length && data.subjects.some(s=>!s.archived) ? button("Start a 5-minute warm-up","spark-start","","text-button") : ""}
     </div>
     ${button(`${icon("calendar")} View plan`, "calendar-day", `data-day="${html(today)}" data-calendar-section="plan"`, "text-button")}
@@ -265,7 +264,7 @@ export function renderTimer(data, state, pulseMarkup = "", index = null) {
           </div>
           ${subjectSelect}
           ${timer.active?.intention || state.intention ? `<p class="timer-intention">${html(timer.active?.intention || state.intention)}</p>` : ""}
-          ${timer.active?.interruptions ? `<p class="timer-intention">${Number(timer.active.interruptions)} pauses</p>` : ""}
+          ${timer.active?.interruptions ? `<p class="timer-intention">${plural(Number(timer.active.interruptions), "pause", "pauses")}</p>` : ""}
           <div class="timer-display" data-timer-state="${faceState}">${phase}</div>
           <details class="mode-picker"${locked || needsSubject ? " hidden" : ""}>
             <summary><span data-timer-status>${timerStatus(timer, reading)}</span> ${icon("chevron-right")}</summary>
@@ -353,7 +352,7 @@ function subjectRow(subject, ctx) {
   );
   return `<li class="${running ? "is-active-subject" : ""}">
     <div class="subject-main">${playBtn}<div class="subject-meta"><div class="subject-name">${subjectDot(subject.color)}<strong title="${html(subject.name)}">${html(subject.name)}</strong></div>
-    <div class="subject-today"><span>${seconds > 0 ? clockText(Math.round(seconds)) : "No sessions today"}</span>${mastery.total > 0 ? `<span>Mastery ${mastery.percent}%</span>` : ""}</div></div></div>
+    <div class="subject-today"><span>${seconds > 0 ? clockText(seconds) : "No sessions today"}</span>${mastery.total > 0 ? `<span>Mastery ${mastery.percent}%</span>` : ""}</div></div></div>
     <div class="subject-row-actions">${pinBtn}
       ${button(icon("ellipsis"), "subject-manage", `${id} aria-label="Manage ${html(subject.name)}" aria-haspopup="dialog"`, "icon-button subject-menu-button")}
     </div>
@@ -623,7 +622,8 @@ function inputTime(timestamp) {
   return formatTimeOffset(timestamp);
 }
 
-const numberForInput = value => String(Number(value.toFixed(4)));
+// Five decimal places in minutes round-trip to the nearest millisecond.
+const numberForInput = value => String(Number(value.toFixed(5)));
 
 function sessionSeconds(session) {
   if (!session) return 0;
@@ -641,15 +641,30 @@ export function sessionDefaults(session, date) {
   return {localDate: session?.date ?? date, startTime: session?.startTime ?? "", minutes};
 }
 
+export function studyDayRangeLabel(date) {
+  const zone = getActiveTimeZone();
+  const opening = timeZoneLabel(zone, dayStart(date));
+  const closing = timeZoneLabel(zone, dayStart(shiftDay(date, 1)) - 1);
+  return opening === closing ? `05:00 to 04:59 ${opening}` : `05:00 ${opening} to 04:59 ${closing}`;
+}
+
+function sessionSubjectOptions(data, session, defaultId) {
+  if (session && !findSubject(data, session.subjectId)) {
+    const previous = session.subjectName ? ` (${session.subjectName} was removed)` : "";
+    return option("", `Choose a subject${previous}`, "") + subjectOptions(data, "");
+  }
+  return subjectOptions(data, session ? session.subjectId : defaultId);
+}
+
 export function sessionForm(data, subjectId, date, session) {
   const defaults = sessionDefaults(session, date);
   const danger = session
     ? `<div class="danger-zone"><h3>Danger zone</h3><div class="calendar-controls">${button("Delete session", "session-delete", `data-id="${html(session.id)}"`, "button button-danger-subtle")}</div></div>`
     : "";
   return `<form data-form="session" data-id="${html(session?.id)}" class="editor-form">
-    <label>Subject<select name="subjectId" required>${subjectOptions(data, session?.subjectId ?? subjectId)}</select></label>
+    <label>Subject<select name="subjectId" required>${sessionSubjectOptions(data, session, subjectId)}</select></label>
     <label>Study day<input type="date" name="date" value="${html(defaults.localDate)}" required></label>
-    <label>Start time, 05:00 to 04:59 ${timeZoneLabel(getActiveTimeZone(), dayStart(defaults.localDate))}<input type="time" name="startTime" value="${html(defaults.startTime)}" ${session?.kind === "legacy" && !defaults.startTime ? "" : "required"}></label>
+    <label>Start time, ${studyDayRangeLabel(defaults.localDate)}<input type="time" name="startTime" value="${html(defaults.startTime)}" ${session?.kind === "legacy" && !defaults.startTime ? "" : "required"}></label>
     <label>Duration in minutes<input type="number" name="minutes" min="0.016666" max="1440" step="any" value="${defaults.minutes}" required></label>
     ${session?.kind === "timer" ? '<p class="section-note">Changing the study day, start time, or duration replaces timer intervals with one manual interval.</p>' : ""}
     <p class="form-error" role="alert"></p>
@@ -660,11 +675,11 @@ export function sessionForm(data, subjectId, date, session) {
 export function pendingSessionForm(data, command, date) {
   const defaults = sessionDefaults(command, date);
   return `<form data-form="pending-session" data-id="${html(command.id)}" class="editor-form">
-    <p class="section-note">Adjust this pending session so it does not overlap saved history, or discard it without changing saved records.</p>
-    <label>Subject<select name="subjectId" required>${subjectOptions(data, command.subjectId)}</select></label>
+    <p class="section-note">Changing the subject keeps all recorded intervals. Changing the study day, start time, or duration replaces them with one interval.</p>
+    <label>Subject<select name="subjectId" required>${sessionSubjectOptions(data, command)}</select></label>
     <label>Study day<input type="date" name="date" value="${html(defaults.localDate)}" required></label>
-    <label>Start time, 05:00 to 04:59 ${timeZoneLabel(getActiveTimeZone(), dayStart(defaults.localDate))}<input type="time" name="startTime" value="${html(defaults.startTime)}" required></label>
-    <label>Duration in minutes<input type="number" name="minutes" min="1" max="720" step="1" value="${Math.max(1, Math.round(Number(defaults.minutes || 1)))}" required></label>
+    <label>Start time, ${studyDayRangeLabel(defaults.localDate)}<input type="time" name="startTime" value="${html(defaults.startTime)}" required></label>
+    <label>Duration in minutes<input type="number" name="minutes" min="0.016666" max="720" step="any" value="${defaults.minutes}" required></label>
     <p class="form-error" role="alert"></p>
     <div class="calendar-controls">
       <button class="button button-primary" type="submit">Update and retry</button>
@@ -674,10 +689,11 @@ export function pendingSessionForm(data, command, date) {
 }
 
 export function taskForm(data, subjectId, date, task, topics = []) {
+  const currentSubjectId = (task ? task.subjectId : subjectId) ?? "";
   const states = [["todo", "To do"], ["half", "In progress"], ["done", "Done"]];
   return `<form data-form="task" data-id="${html(task?.id)}" class="editor-form">
     <label>Task title<input name="title" maxlength="160" value="${html(task?.title)}" placeholder="Complete 20 practice problems" required></label>
-    <label>Subject<select name="subjectId">${option("", "General", task?.subjectId ?? subjectId ?? "")}${subjectOptions(data, task?.subjectId ?? subjectId)}</select></label>
+    <label>Subject<select name="subjectId">${option("", "General", currentSubjectId)}${subjectOptions(data, currentSubjectId)}</select></label>
     <label>Estimated minutes<input type="number" name="estimateMinutes" min="1" max="1440" value="${html(task?.estimateMinutes)}"></label>
     ${topics.length || task?.topicId ? `<label>Odd Subject topic<select name="topicId">${option("","No topic",task?.topicId || "")}
       ${task?.topicId && !topics.some(row=>row.id===task.topicId) ? option(task.topicId,"Current topic",task.topicId) : ""}

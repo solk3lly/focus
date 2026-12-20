@@ -11,7 +11,7 @@ import {
   arcDateSpan, dailyGoalProgress, practiceCount, formatSpanLabel, rangeSummary, weekOverWeek,
 } from "../core/insights.mjs";
 import {cards} from "../core/preferences.mjs";
-import {arcSelect, button, checked, empty, heading, html, icon, number, option, percent, plural, subjectDot, taskIcons, taskLabels} from "./views.mjs";
+import {arcSelect, button, checked, empty, heading, html, icon, number, option, percent, plural, studyDayRangeLabel, subjectDot, taskIcons, taskLabels} from "./views.mjs";
 
 const weekdayLabels = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const sessionKinds = {manual: "Manual", timer: "Timer", legacy: "Imported"};
@@ -35,6 +35,11 @@ function categoriesPanel(data, days, emptyAction, index = null) {
     ${list ? `<ul class="category-list">${list}</ul>` : empty("No study time recorded", "Start a focus timer or log a study session to see your subject breakdown.", emptyAction)}</section>`;
 }
 
+function heatmapDuration(seconds) {
+  const remainder = Math.floor(seconds % 60);
+  return seconds >= 60 && remainder ? `${duration(seconds)} ${remainder}s` : duration(seconds);
+}
+
 function monthHeatmap(data, state, index) {
   const calendarDay = state.calendarDay ?? state.today;
   const goalMinutes = data.settings?.dailyGoalMinutes ?? 240;
@@ -49,7 +54,7 @@ function monthHeatmap(data, state, index) {
     if (inMonth) monthTotal += durationSeconds;
     const today = day === state.today;
     const hasTasks = taskDates.has(day);
-    const study = duration(durationSeconds);
+    const study = heatmapDuration(durationSeconds);
     const minutes = Math.floor(durationSeconds / 60);
     const shortTime = minutes ? `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, "0")}` : "&lt;1m";
     const label = [dateLabel(day, dayLabel), `${study} studied`, dayOff && "Day off", hasTasks && "Study plan tasks"].filter(Boolean).join(", ");
@@ -62,7 +67,8 @@ function monthHeatmap(data, state, index) {
     </button>`;
   }).join("");
   const headers = weekdayLabels.map(day => `<span>${day}</span>`).join("");
-  const legend = ["0", `under ${duration(t1)}`, `${duration(t1)} to ${duration(t2)}`, `${duration(t2)} to ${duration(t3)}`, `${duration(t3)} or more`].map((label, level) =>
+  const [low, goal, high] = [t1, t2, t3].map(heatmapDuration);
+  const legend = ["0", `under ${low}`, `${low} to ${goal}`, `${goal} to ${high}`, `${high} or more`].map((label, level) =>
     `<span><i data-heat="${level}" aria-hidden="true"></i>${label}</span>`).join("");
   const month = dateLabel(calendarDay, {month: "long", year: "numeric"});
   return `<section class="panel calendar-month${state.calendarPickerOpen ? " is-open" : ""}" id="calendar-month-picker" aria-label="Study heatmap for ${month}">
@@ -173,7 +179,6 @@ function timelinePanel(data, day, state, index = null) {
   const origin = dayStart(day.date);
   const end = dayStart(shiftDay(day.date, 1));
   const dayMinutes = Math.max(60, (end - origin) / 60000);
-  const tzLabel = timeZoneLabel(getActiveTimeZone(), origin);
   const blocks = timelineBlocks(data, day, index);
   const byId = new Map(day.sessions.map(session => [session.id, session]));
   const withTime = new Set(blocks.map(block => block.id));
@@ -200,7 +205,7 @@ function timelinePanel(data, day, state, index = null) {
   return `<section class="panel calendar-day" aria-labelledby="calendar-day-heading">
     <div class="panel-heading calendar-day-heading"><div>
       <h2 id="calendar-day-heading"><span class="calendar-wide-title">Study timeline</span><span class="calendar-narrow-title">Agenda</span></h2>
-      <p class="calendar-day-context"><span>05:00 to 04:59 ${tzLabel}</span>${day.dayOff ? '<span class="day-off-label">Day off</span>' : ""}</p></div>
+      <p class="calendar-day-context"><span>${studyDayRangeLabel(day.date)}</span>${day.dayOff ? '<span class="day-off-label">Day off</span>' : ""}</p></div>
       ${button(day.dayOff ? "Remove day off" : "Mark day off", "dayoff-toggle", `data-day="${day.date}"`)}</div>
     <dl class="calendar-totals"><div><dt>Study</dt><dd class="tabular">${duration(day.durationSeconds ?? 0)}</dd></div>
       <div><dt>Breaks</dt><dd class="tabular">${duration(day.breakSeconds ?? 0)}</dd></div></dl>
@@ -216,19 +221,29 @@ export function sessionDetailMarkup(data, date, id, index = null) {
   const day = studyFor(data, date, index);
   const session = day.sessions.find(item => item.id === id);
   if (!session) return null;
-  const context = data.sessions.find(s=>s.id===id)?.context;
+  const {context} = session;
+  const notes = context ? [context.intention, plural(Number(context.interruptions || 0), "pause", "pauses")] : [];
+  const reflection = context?.reflection;
+  const responses = reflection ? [reflection.difficulty, reflection.understanding, reflection.next] : [];
   const color = findSubject(data, session.subjectId, index)?.color;
   const name = displaySubject(data, session.subjectId, session.subjectName, index);
   const blocks = timelineBlocks(data, {...day, sessions: [session]}, index);
-  const times = blocks.map(block => `<li><span>${html(blockTime(block, session))}</span><strong class="tabular">${duration(block.durationSeconds ?? 0)}</strong></li>`).join("");
-  const tzLabel = timeZoneLabel(getActiveTimeZone(), dayStart(date));
+  const zone = getActiveTimeZone();
+  const times = blocks.map(block => {
+    const startZone = timeZoneLabel(zone, block.startMs);
+    const endZone = timeZoneLabel(zone, block.endMs ?? block.startMs);
+    const when = startZone === endZone
+      ? `${blockTime(block, session)} ${startZone}`
+      : `${formatTimeOffset(block.startMs)} ${startZone} to ${formatTimeOffset(block.endMs)} ${endZone}`;
+    return `<li><span>${html(when)}</span><strong class="tabular">${duration(block.durationSeconds ?? 0)}</strong></li>`;
+  }).join("");
   return `<div class="calendar-session-detail">
     <h3>${subjectDot(color)}${html(name)}</h3>
-    ${context ? `<p>${html(context.intention || "")} · ${Number(context.interruptions || 0)} pauses</p>
-      ${context.reflection ? `<p>${html(context.reflection.difficulty)} · ${html(context.reflection.understanding)} · ${html(context.reflection.next)}</p>` : ""}` : ""}
+    ${[notes, responses].map(parts => parts.filter(Boolean).join(" · ")).filter(Boolean)
+      .map(text => `<p>${html(text)}</p>`).join("")}
     <p>${dateLabel(date, dayLabel)}, ${sessionKinds[session.kind] ?? "Session"}</p>
     <dl class="calendar-totals"><div><dt>Study</dt><dd class="tabular">${duration(session.durationSeconds ?? 0)}</dd></div></dl>
-    ${times ? `<ul class="calendar-session-times" aria-label="Study intervals in ${tzLabel}">${times}</ul>` : "<p>Start time unavailable.</p>"}
+    ${times ? `<ul class="calendar-session-times" aria-label="Study intervals">${times}</ul>` : "<p>Start time unavailable.</p>"}
     ${button("Edit session", "session-edit", `data-id="${html(id)}"`, "button button-light")}
   </div>`;
 }
@@ -264,7 +279,7 @@ function ddaysPanel(data, today) {
   </li>`).join("");
   const emptyAction = button(`${icon("plus")} Add target`, "dday-create", 'aria-haspopup="dialog"', "button button-primary button-sm");
   return `<section class="panel ddays-panel">
-    <div class="panel-heading"><h2>D-Day targets</h2>${button(`${icon("plus")} Add target`, "dday-create", 'aria-haspopup="dialog"')}</div>
+    <div class="panel-heading"><h2>D-Day targets</h2>${list ? button(`${icon("plus")} Add target`, "dday-create", 'aria-haspopup="dialog"') : ""}</div>
     ${list ? `<ul class="dday-list">${list}</ul>` : empty("No D-Day targets yet", "Add an exam or milestone date to track a live countdown.", emptyAction)}
   </section>`;
 }
@@ -301,7 +316,7 @@ export function renderCalendar(data, state, index = null) {
 }
 
 function periodControl(period, disabled) {
-  const periods = [["hari", "Today"], ["minggu", "Last 7 days"], ["bulan", "This month"]];
+  const periods = [["hari", "Day"], ["minggu", "7 days"], ["bulan", "Month"]];
   return `<label><span class="sr-only">Stats period</span><select data-control="period" ${disabled ? "disabled" : ""}>${periods.map(([id, name]) => option(id, name, period)).join("")}</select></label>`;
 }
 

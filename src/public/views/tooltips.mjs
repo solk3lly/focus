@@ -28,6 +28,7 @@ export function installTooltips({tooltip, shortcutsEnabled = () => true} = {}) {
     const key = control.dataset.shortcutKey || "";
     const text = control.dataset.tooltip
       || control.getAttribute("aria-label")
+      || (control.dataset.view && control.querySelector("span")?.textContent?.trim())
       || control.textContent?.trim()
       || "";
     return [text, key];
@@ -38,6 +39,8 @@ export function installTooltips({tooltip, shortcutsEnabled = () => true} = {}) {
     if (document.querySelector("dialog[open]")) return;
     const [text, key] = describe(control);
     const showKey = Boolean(key && shortcutsEnabled());
+    // A navigation hint is useful only when the layout hides an active shortcut.
+    if (control.dataset.view && (!showKey || control.querySelector("kbd")?.getClientRects().length)) return;
     if (!text && !showKey) return;
 
     if (label) label.textContent = text;
@@ -48,12 +51,20 @@ export function installTooltips({tooltip, shortcutsEnabled = () => true} = {}) {
     tooltip.hidden = false;
     const anchor = control.getBoundingClientRect();
     const size = tooltip.getBoundingClientRect();
-    const left = Math.min(Math.max(8, anchor.left), globalThis.innerWidth - size.width - 8);
-    const top = anchor.bottom + size.height + 6 <= globalThis.innerHeight - 8
-      ? anchor.bottom + 6
-      : anchor.top - size.height - 6;
+    const maxLeft = globalThis.innerWidth - size.width - 8;
+    const maxTop = globalThis.innerHeight - size.height - 8;
+    const preferredTop = anchor.bottom + 6 <= maxTop ? anchor.bottom + 6 : anchor.top - size.height - 6;
+    const top = Math.max(8, Math.min(preferredTop, maxTop));
+    let left = Math.max(8, Math.min(anchor.left, maxLeft));
+    const phase = control.closest(".timer-stage")?.querySelector(".timer-phase")?.getBoundingClientRect();
+    if (phase && top < phase.bottom && top + size.height > phase.top
+        && left < phase.right && left + size.width > phase.left) {
+      if (phase.left - size.width - 8 >= 8) left = phase.left - size.width - 8;
+      else if (phase.right + 8 <= maxLeft) left = phase.right + 8;
+      else return hide();
+    }
     tooltip.style.insetInlineStart = `${left}px`;
-    tooltip.style.insetBlockStart = `${Math.max(8, top)}px`;
+    tooltip.style.insetBlockStart = `${top}px`;
   }
 
   function schedule(control) {
@@ -100,7 +111,7 @@ export function installTooltips({tooltip, shortcutsEnabled = () => true} = {}) {
   document.addEventListener("click", hide, {capture: true});
   document.addEventListener("keydown", onKeydown);
   globalThis.addEventListener("resize", hide);
-  globalThis.addEventListener("scroll", hide, {passive: true});
+  globalThis.addEventListener("scroll", hide, {capture: true, passive: true});
   coarse.addEventListener("change", hide);
 
   return function dispose() {
@@ -113,7 +124,7 @@ export function installTooltips({tooltip, shortcutsEnabled = () => true} = {}) {
     document.removeEventListener?.("click", hide, {capture: true});
     document.removeEventListener?.("keydown", onKeydown);
     globalThis.removeEventListener?.("resize", hide);
-    globalThis.removeEventListener?.("scroll", hide, {passive: true});
+    globalThis.removeEventListener?.("scroll", hide, {capture: true});
     coarse.removeEventListener?.("change", hide);
   };
 }
