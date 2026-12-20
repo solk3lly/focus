@@ -1,3 +1,4 @@
+import {matchesNote} from './search.mjs'
 import { useMemo, useState } from 'react'
 import {
   PanelLeft,
@@ -48,6 +49,7 @@ export function Sidebar({
   onSelectView,
   onSelectTag,
   onOpenFile,
+  onMenu,
   onOpenFolderDialog,
   onOpenFileDialog,
   onOpenDrafts,
@@ -62,7 +64,7 @@ export function Sidebar({
   const allEntries = useMemo(() => {
     const list = files instanceof Map ? [...files.values()] : Object.values(files || {})
     return sortTreeEntries(list)
-  }, [files])
+  }, [files,files?.size])
 
   const fileCount = useMemo(
     () => allEntries.filter((e) => !e.dir && (e.kind || 'markdown') === 'markdown').length,
@@ -78,12 +80,12 @@ export function Sidebar({
       }
     }
     return [...map.entries()].sort((a, b) => b[1] - a[1]).slice(0, 12)
-  }, [docs])
+  }, [docs,docs?.size,files])
 
   const visibleEntries = useMemo(() => {
     const q = query.trim().toLowerCase()
     if (q) {
-      return allEntries.filter((e) => !e.dir && e.path.toLowerCase().includes(q))
+      return allEntries.filter((e) => !e.dir && matchesNote(e,docs.get(e.path),q))
     }
     return allEntries.filter((e) => {
       const parts = e.path.split('/')
@@ -93,7 +95,7 @@ export function Sidebar({
       }
       return true
     })
-  }, [allEntries, query, collapsedDirs])
+  }, [allEntries, query, collapsedDirs,docs,docs?.size])
 
   function toggleDir(path) {
     setCollapsedDirs((prev) => {
@@ -160,7 +162,7 @@ export function Sidebar({
         <button
           type="button"
           className={'dd-nav-item' + (activeView === 'trash' ? ' active' : '')}
-          onClick={onOpenTrash}
+          disabled={!onOpenTrash} onClick={onOpenTrash}
         >
           <Trash2 aria-hidden="true" />
           <span>Trash</span>
@@ -208,6 +210,7 @@ export function Sidebar({
                 return (
                   <button
                     key={entry.path}
+                    onContextMenu={e=>{if(onMenu){e.preventDefault();onMenu(entry.path)}}}
                     type="button"
                     role="treeitem"
                     aria-expanded={!collapsed}
@@ -230,6 +233,7 @@ export function Sidebar({
               return (
                 <button
                   key={entry.path}
+                    onContextMenu={e=>{if(onMenu){e.preventDefault();onMenu(entry.path)}}}
                   type="button"
                   role="treeitem"
                   aria-selected={active}
@@ -282,7 +286,7 @@ export function Sidebar({
           <FileUp aria-hidden="true" />
           <span>Open File</span>
         </button>
-        <button type="button" onClick={onOpenDrafts}>
+        <button type="button" disabled={!onOpenDrafts} onClick={onOpenDrafts}>
           <History aria-hidden="true" />
           <span>Recover drafts</span>
           {draftsCount > 0 && <small>{draftsCount}</small>}

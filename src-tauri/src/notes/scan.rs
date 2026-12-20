@@ -102,7 +102,12 @@ impl Scan {
                     Ok(m) if m.is_file() => {
                         let kind = classify_file(&path);
                         let ext = file_ext(&path);
-                        entries.push(json!({"path":path,"size":m.len(),"kind":kind,"ext":ext}));
+                        let modified = m
+                            .modified()
+                            .ok()
+                            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                            .map(|d| d.as_millis());
+                        entries.push(json!({"path":path,"modified":modified,"size":m.len(),"kind":kind,"ext":ext}));
                         count += 1;
                     }
                     _ => failed.push(path),
@@ -172,11 +177,19 @@ fn scan_hides_dotfiles_silently_and_emits_non_markdown_kinds() {
         }
         page = scan.page(&root, "w", &json!({"jobId":"j1"})).unwrap();
     }
-    assert!(skipped.is_empty(), "expected no skipped dotfiles, got {skipped:?}");
+    assert!(
+        skipped.is_empty(),
+        "expected no skipped dotfiles, got {skipped:?}"
+    );
     let by_path: std::collections::HashMap<_, _> = entries
         .iter()
         .filter(|e| e["dir"] != true)
-        .map(|e| (e["path"].as_str().unwrap(), e["kind"].as_str().unwrap_or("")))
+        .map(|e| {
+            (
+                e["path"].as_str().unwrap(),
+                e["kind"].as_str().unwrap_or(""),
+            )
+        })
         .collect();
     assert_eq!(by_path.len(), 6);
     assert_eq!(by_path.get("note.md"), Some(&"markdown"));

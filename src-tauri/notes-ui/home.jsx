@@ -132,7 +132,7 @@ export function HomePage({
       }
     }
     return [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 14)
-  }, [docs])
+  }, [docs,docs?.size,files])
 
   const mdNotes = useMemo(
     () => fileList.filter((e) => (e.kind || 'markdown') === 'markdown'),
@@ -191,7 +191,7 @@ export function HomePage({
       }
     }
     return out
-  }, [docs])
+  }, [docs,docs?.size,files])
 
   const searchResults = useMemo(() => {
     const q = query.trim()

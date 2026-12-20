@@ -15,8 +15,8 @@
 .md-body .math-error{color:#ce5943}
 .md-body .task-list-item{list-style:none}
 .md-body .katex-display{overflow:auto}
-.md-reading{flex:1;min-width:0;overflow:auto;padding:2em max(5%,calc((100% - 48em)/2)) 7em}
-.md-block{padding:0 5%;white-space:normal;cursor:text}
+.md-reading{flex:1;min-width:0;overflow:auto;max-width:52rem;margin:0 auto;padding:2em 1rem 7em}
+.md-block{min-width:0;max-width:100%;padding:0;white-space:normal;cursor:text}
 .md-print{position:fixed;left:-300vw;width:170mm;background:white;color:black}
 @media print {
  @page{size:A4;margin:17mm}

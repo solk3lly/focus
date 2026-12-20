@@ -19,6 +19,7 @@ test('WebKitGTK PDF has pages, local math fonts, images, table and footnotes wit
  writeFileSync(file,'<meta charset="utf-8"><style>'+css+readFileSync('src-tauri/notes-ui/print.css','utf8')+'</style><article class="md-body md-print">'+doc+'<section style="break-before:page">Page break verified</section></article>')
  run(resolve(process.env.NOTES_PRINT_PROBE,'print'),[file,path])
  console.log('PDF',path)
+ assert.match(run("/usr/bin/pdfinfo",[path]),/Page size:.*A4/)
  const pages=Number(run('/usr/bin/pdfinfo',[path]).match(/Pages:\s+(\d+)/)[1])
  assert.ok(pages>=2)
  const text=run('pdftotext',[path,'-']).normalize('NFKC')

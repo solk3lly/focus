@@ -20,6 +20,11 @@ static void ready(WebKitWebView *view, WebKitLoadEvent state, gpointer uri) {
     gtk_print_settings_set_printer(settings, "Print to File");
     gtk_print_settings_set(settings, GTK_PRINT_SETTINGS_OUTPUT_URI, uri);
     gtk_print_settings_set(settings, GTK_PRINT_SETTINGS_OUTPUT_FILE_FORMAT, "pdf");
+    GtkPaperSize *paper = gtk_paper_size_new(GTK_PAPER_NAME_A4);
+    GtkPageSetup *page = gtk_page_setup_new();
+    gtk_page_setup_set_paper_size(page, paper);
+    gtk_print_settings_set_paper_size(settings, paper);
+    webkit_print_operation_set_page_setup(op, page);
     webkit_print_operation_set_print_settings(op, settings);
     g_signal_connect(op,"failed",G_CALLBACK(failed),NULL);
     g_signal_connect(op,"finished",G_CALLBACK(finished),NULL);

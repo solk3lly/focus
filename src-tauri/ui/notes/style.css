@@ -151,7 +151,7 @@
   line-height: 1.7;
 }
 .notes .cm-content {
-  padding: 32px 5% 40vh;
+  padding: 32px 1rem 40vh;
   caret-color: var(--accent);
 }
 .notes .cm-gutters {
@@ -173,20 +173,6 @@
 }
 .notes .cm-selectionBackground {
   background: color-mix(in srgb, var(--accent) 23%, var(--panel)) !important;
-}
-.notes .slash {
-  position: absolute;
-  top: 12px;
-  right: 12px;
-  z-index: 5;
-  padding: 8px;
-  background: var(--raised);
-  box-shadow: 0 6px 24px #0002;
-  border-radius: 12px;
-}
-.notes .slash button {
-  display: flex;
-  width: 100%;
 }
 .notes footer {
   font-size: 13px;
@@ -352,3 +338,64 @@
 .notes .edit-tools{height:auto;flex-shrink:0}
 .notes .edit-tools select{max-width:135px}
 .notes .notice{flex-wrap:wrap;overflow-wrap:anywhere}
+
+/* One inset for source lines and rendered widgets at every split width. */
+.notes .live .cm-content {
+  min-width: 0;
+  width: 0;
+  max-width: 100%;
+  flex: 1 1 0%;
+}
+.notes .live .cm-scroller {width:100%;max-width:52rem;margin:0 auto}
+.notes .live :is(.cm-line,.md-block) {overflow-wrap:anywhere}
+.notes .dd-title {flex:1;min-width:9rem;border-color:transparent;font-weight:600}
+.notes .dd-title:focus {border-color:var(--accent)}
+.notes .edit-tools,.notes footer {gap:8px;flex-wrap:wrap}
+.dd-zoom,.dd-tabbar,.dd-tab-strip,.dd-tab,.dd-side-section-head,.dd-inspector-head,.homeTopBar,.homeWidgetHead,.homeSearchWrap,.homeNoteTop,.dd-scan-metrics {display:flex;align-items:center;min-width:0}
+.dd-tabbar,.dd-tab-strip,.dd-side-files,.homeSearchWrap input {flex:1}
+.dd-tab-strip {overflow:auto;gap:4px}
+.dd-tab {flex-shrink:0;border-radius:9px}
+.dd-tab-label,.clip,.dd-sidebar span,.dd-options small,.homeNoteFolder,.dd-scan-ticker {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.dd-tab-label {max-width:13rem}
+.dd-dirty-dot {width:6px;height:6px;border-radius:50%;background:var(--accent)}
+.notes .active,.dd-options [aria-selected=true] {background:var(--accent-tint,color-mix(in srgb,var(--accent) 12%,transparent));color:var(--accent)}
+.notes .dd-picker {width:min(580px,94vw)}
+.notes .dd-picker input {width:100%;margin:8px 0}
+.dd-options {max-height:52vh;overflow:auto}
+.dd-options button,.dd-nav-item,.dd-tree-row,.dd-inspector-link,.homeJumpItem,.homeNoteCard {width:100%}
+.dd-options small {max-width:42%;color:var(--muted);background:var(--canvas);padding:2px 6px;border-radius:5px}
+.notes kbd {font:12px var(--font-body);padding:2px 5px;border:1px solid var(--line);border-radius:5px;white-space:nowrap}
+.dd-inline {position:fixed;width:min(350px,96vw);z-index:20;background:var(--panel);box-shadow:0 10px 32px #0002;border:1px solid var(--line);border-radius:12px;padding:6px}
+.dd-inline .dd-options {max-height:270px}
+.dd-sidebar,.dd-side-files {display:flex;flex-direction:column;min-height:0}
+.dd-sidebar,.dd-tree,.dd-side-tags,.homeSurface,.dd-inspector,.dd-scan-error-list {overflow:auto}
+.dd-side-files {min-height:140px}
+.dd-side-tags,.dd-scan-error-list {max-height:18vh}
+.dd-sidebar :is(small,kbd),.homeWidgetHeadRight {margin-left:auto}
+.notes .dd-side-footer {display:grid;grid-template-columns:1fr 1fr;padding:8px 0;gap:0}
+.dd-side-section-head,.dd-inspector-head,.homeTopBar,.homeWidgetHead,.dd-scan-metrics {justify-content:space-between}
+.dd-inspector {width:clamp(220px,22vw,320px);padding:12px;border-left:1px solid var(--line);background:var(--canvas);overflow-wrap:anywhere}
+@media(max-width:920px){.dd-inspector{position:fixed;right:0;top:0;bottom:0;z-index:8}}
+.homeInner {max-width:64rem;margin:auto;padding:clamp(16px,4vw,56px)}
+.homeGrid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(250px,100%),1fr));gap:16px}
+.homeWidgetWide {grid-column:1/-1}
+.homeWidget {border:1px solid var(--line);border-radius:14px;min-width:0;padding:16px}
+.homeFocal,.homeHero {margin:24px 0}
+.homeSearchWrap {gap:10px}
+.homeNoteTop {width:100%;gap:6px}
+.homeNoteFolder {max-width:48%}
+.homeWidgetHead h3 {margin:0 0 10px}
+.homeEmptyHint,.dd-muted,.homeNoteFolder {font-size:13px;color:var(--muted)}
+.notes :is(.primary,.dd-new-note-btn,.dd-btn-primary){background:var(--accent);color:var(--panel)}
+.dd-scan-stage {text-align:center;padding:16px}
+.dd-radar {display:grid;place-items:center;height:84px;color:var(--accent)}
+.dd-radar>* {grid-area:1/1}
+.notes .dd-radar svg {width:44px;height:44px}
+.dd-radar-ring {border:1px solid currentColor;width:56px;height:56px;border-radius:100%}
+@media(prefers-reduced-motion:no-preference){
+ .dd-radar-ring {animation:scanPulse 1.6s ease-out infinite}
+ .ring-2 {animation-delay:.8s}
+ .dd-check-svg path {stroke-dasharray:24;animation:drawCheck .5s ease-out}
+ @keyframes scanPulse {to{transform:scale(1.55);opacity:0}}
+ @keyframes drawCheck {from{stroke-dashoffset:24}}
+}

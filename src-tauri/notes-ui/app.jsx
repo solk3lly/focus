@@ -1,44 +1,32 @@
 import {Reading,exportPDF} from './preview.jsx'
-import {Home,Details,follow,markdownImage,related} from './library.jsx'
+import {follow,markdownImage,related} from './library.jsx'
+import {Sidebar} from './sidebar.jsx'
+import {Inspector} from './inspector.jsx'
+import {FolderScanModal} from './folder-scan.jsx'
+import {HomePage} from './home.jsx'
+import {TabBar} from './tab-bar.jsx'
+import {applyStartup,openHomeTab,openFileTab,switchTab,activeTabOf,closeTab,renameFileTab,tabShortcutAction} from './tabs.mjs'
+import {extractAutoTitle,sanitizeFileStem} from './auto-title.mjs'
+import {CommandPalette,LinkDialog} from './command-palette.jsx'
+import {COMMAND_DEFS} from './commands.mjs'
+import {QuickOpen} from './quick-open.jsx'
+import {ZoomControls} from './zoom.jsx'
+import {clampZoom} from './zoom.mjs'
 import {indexEntries,record} from './index.mjs'
-import {renamePlan,searchNote} from '../ui/notes/links.mjs'
+import {renamePlan} from '../ui/notes/links.mjs'
 import {parseMarkdown} from './markdown.mjs'
 import {attachContext,openDailyNote} from './context.mjs'
 import { useState, useRef, useEffect, useReducer } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
-  FolderOpen,
-  FileText,
-  FolderPlus,
-  Plus,
-  PanelLeft,
-  Columns2,
-  Maximize2,
-  Minimize2,
-  Settings,
-  Trash2,
-  Save,
-  History,
-  RefreshCw,
-  MoreHorizontal,
-  Folder,
-  ChevronRight,
-  ChevronDown,
-  X,
-  ArrowUpRight,
-  Command,
-  Pause,
-  Play,
-  Square,
-  TriangleAlert,
-  Check,
-  Copy,
+  FolderOpen,FileText,PanelLeft,Columns2,Maximize2,Minimize2,Save,MoreHorizontal,X,
+  Command,TriangleAlert,PanelRight,Zap,
 } from 'lucide-react'
-import { Toolbar, Editor } from './editor.jsx'
-import { Progress, defaults } from './progress.jsx'
+import { Toolbar, Editor, editorAction, insert, insertWiki } from './editor.jsx'
+import { defaults } from './progress.jsx'
 import { documentWriter } from '../ui/notes/documents.mjs'
 import { command, chooseFolder, chooseFile, readNote, saveNote } from '../ui/notes/files.mjs'
-import { folderJob, percent } from '../ui/notes/folder-job.mjs'
+import { folderJob } from '../ui/notes/folder-job.mjs'
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms))
 const fileName = (path) => path.split('/').pop()
@@ -79,104 +67,12 @@ function Modal({ title, close, children }) {
     </dialog>
   )
 }
-function ScanReport({ job, prefs, refresh, retry, close }) {
-  const [filter, set] = useState('all')
-  const done = ['partial', 'done', 'cancelled'].includes(job.phase)
-  const p = { ...defaults, ...prefs }
-  const rate = job.processed / Math.max(0.01, (performance.now() - job.started - job.waited) / 1000)
-  const rows = [
-    ...job.failed.map((path) => ['Failed', path]),
-    ...job.skipped.map((path) => ['Skipped', path]),
-  ].filter(([kind]) => filter === 'all' || kind === filter)
-  return (
-    <Modal title="Open Folder" close={close}>
-      <p role="status">
-        {job.paused
-          ? 'Paused'
-          : job.phase === 'discover'
-            ? 'Discovering files'
-            : job.phase === 'index'
-              ? 'Reading file list'
-              : job.phase}{' '}
-        · {job.found} found{p.percent && job.total != null ? ' · ' + percent(job) + '%' : ''}
-      </p>
-      <Progress prefs={p} value={percent(job)} paused={job.paused || done} />
-      <p>
-        {job.processed} checked · {job.failed.length} failed · {job.skipped.length} skipped
-      </p>
-      {!done && (
-        <small>
-          {p.file && job.current} {p.rate && rate > 0 && Math.round(rate) + ' files/s'}{' '}
-          {p.eta &&
-            job.processed >= 64 &&
-            rate > 0 &&
-            Math.ceil((job.total - job.processed) / rate) + ' s left'}
-        </small>
-      )}
-      <div className="tools">
-        {!done && (
-          <>
-            <Button
-              label={job.paused ? 'Resume' : 'Pause'}
-              show
-              icon={job.paused ? Play : Pause}
-              action={() => {
-                job.paused = !job.paused
-                refresh()
-              }}
-            />
-            <Button
-              icon={Square}
-              label="Cancel scan"
-              show
-              action={() => {
-                job.cancel()
-                job.paused = false
-                refresh()
-              }}
-            />
-          </>
-        )}
-        {job.failed.length > 0 && done && <button onClick={() => retry(job.failed)}>Retry failed</button>}
-        {job.phase === 'cancelled' && <button onClick={() => retry()}>Rescan</button>}
-        <button onClick={close}>{done ? 'Done' : 'Minimize'}</button>
-      </div>
-      {!!(job.skipped.length + job.failed.length) && (
-        <>
-          <select aria-label="Filter report" value={filter} onChange={(e) => set(e.target.value)}>
-            {['all', 'Skipped', 'Failed'].map((d) => (
-              <option key={d}>{d}</option>
-            ))}
-          </select>
-          <button
-            onClick={() =>
-              navigator.clipboard
-                .writeText(rows.map((r) => r.join(' · ')).join('\n'))
-                .catch(() => window.alert('Clipboard unavailable'))
-            }
-          >
-            <Copy />
-            Copy report
-          </button>
-          <div className="report">
-            {rows.map(([kind, path], i) => (
-              <div key={i}>
-                {kind} · {path || '.'} ·{' '}
-                {kind === 'Failed' ? 'Unable to read' : 'Hidden, unsupported or link'}
-              </div>
-            ))}
-          </div>
-        </>
-      )}
-    </Modal>
-  )
-}
 function App({ desktop }) {
   const [, refresh] = useReducer((n) => n + 1, 0)
   const s = useRef({
     docs:new Map(),library:{},tabs: [],
     files: new Map(),
-    hidden: new Set(),
+    nav: applyStartup(), recent:[],
     busy: false,
     job: null,
     workspace: null,
@@ -188,8 +84,11 @@ function App({ desktop }) {
   const [split, setSplit] = useState(false)
   const [focus, setFocus] = useState(false)
   const [error, setError] = useState('')
-  const [limit,setLimit]=useState(200)
-  const [query, search] = useState('')
+  const [zoom,setZoom]=useState(desktop.profile.values.notesZoom||100)
+  const [autoFit,setFit]=useState(true)
+  const [minimal,setMinimal]=useState(!!desktop.profile.values.notesQuickCapture)
+  const [exporting,setExporting]=useState(false)
+  const [home,setHome]=useState(desktop.profile.values.notesHome)
   const ws = s.workspace,
     doc = s.active,
     job = s.job
@@ -218,6 +117,33 @@ function App({ desktop }) {
     }
   }
   const op = (name, path = '', extra = {}) => command(name, { id: s.workspace.id, path, ...extra })
+  function changeZoom(value,fit=false){
+    setFit(fit)
+    setZoom(clampZoom(value))
+    desktop.profile.saveDirect({notesZoom:clampZoom(value)}).catch(fail)
+  }
+  function saveSession(){
+    if(!s.workspace||s.workspace.single||s.startup)return
+    const data={...s.session,...s.nav,recentPaths:s.recent}
+    s.session=data
+    const id=s.workspace.id
+    s.saving=(s.saving||Promise.resolve()).then(()=>command('session',{id,data})).catch(fail)
+  }
+  function select(nav){
+    s.nav=nav
+    const path=activeTabOf(nav)?.path
+    s.active=s.tabs.find(t=>t.path===path)
+    if(path)s.recent=[path,...s.recent.filter(p=>p!==path)].slice(0,40)
+    saveSession()
+    refresh()
+  }
+  const homeTab=(makeNew=false)=>select(openHomeTab(s.nav,makeNew))
+  async function closeId(id){
+    const path=s.nav.tabs.find(t=>t.id===id)?.path
+    const d=s.tabs.find(t=>t.path===path)
+    if(d){await flush(d);remove(d)}
+    else select(closeTab(s.nav,id))
+  }
   function ask(title, value, fn) {
     show({ title, value, fn })
   }
@@ -230,7 +156,9 @@ function App({ desktop }) {
     j.refresh=!quiet||!!retry||s.serial%5===0
     Object.assign(j, { started: performance.now(), waited: 0 })
     s.job = j
-    if (!retry) s.files = new Map()
+    j.silent=quiet
+    const scanned=retry?s.files:new Map()
+    if(!quiet)s.files=scanned
     if (!quiet) show({ scan: true })
     let start = true
     try {
@@ -242,7 +170,8 @@ function App({ desktop }) {
         }
         const page = await command('scan', { id: space.id, jobId: j.jobId, start, retry })
         if (j !== s.job || !j.accept(page)) return
-        for (const entry of page.entries) s.files.set(entry.path, entry)
+        for (const entry of page.entries) scanned.set(entry.path, entry)
+        if(!quiet)s.files=new Map(scanned)
         refresh()
         const paths = page.entries
           .filter((e) => !e.dir && (!e.kind || e.kind === 'markdown'))
@@ -253,10 +182,28 @@ function App({ desktop }) {
           if(j!==s.job||j.phase==='cancelled')return
         }
         if (page.phase === 'done') {
+          s.files=new Map(scanned)
+          j.completed=performance.now()
           if(!retry)for(const p of s.docs.keys())if(!s.files.has(p))s.docs.delete(p)
           s.graph=null
           j.phase=j.failed.length?'partial':'done'
           refresh()
+          if(s.startup){
+            const nav=applyStartup(desktop.profile.values.notesStartup,s.session,s.files)
+            const initial=s.nav
+            for(const tab of nav.tabs){
+              if(s.workspace!==space||s.nav!==initial)break
+              if(tab.path)await open(tab.path,null,false,true).catch(fail)
+            }
+            if(s.workspace!==space)return
+            if(initial===s.nav){
+              nav.tabs=nav.tabs.filter(t=>!t.path||s.tabs.some(d=>d.path===t.path))
+              if(!activeTabOf(nav))nav.activeTab=nav.tabs[0]?.id
+              select(nav.tabs.length?nav:applyStartup())
+            }
+            s.startup=false
+            saveSession()
+          }
           if(s.intent)await incoming()
           break
         }
@@ -266,11 +213,39 @@ function App({ desktop }) {
     } catch (e) {
       if (j === s.job) {
         j.phase = 'partial'
+        j.completed=performance.now()
+        j.failed.push(message(e))
         fail(e)
       }
     }
   }
-  async function flush(d) {
+  async function renameTitle(d,title,automatic=false){
+    const stem=sanitizeFileStem(title)
+    if(!stem||!s.tabs.includes(d))return
+    const from=d.path
+    const target=from.slice(0,from.lastIndexOf('/')+1)+stem+'.md'
+    if(from===target)return
+    if(!automatic&&!/^Inbox\/Untitled \d+\.md$/.test(from))return mutate(from,target)
+    if(d.renaming)return d.renaming
+    d.renaming=(async()=>{
+      const {path}=await op('auto-rename',from,{title:stem})
+      d.path=d.handle.path=path
+      d.autoBadge=automatic
+      d.untitled=false
+      s.files.set(path,{...s.files.get(from),path,kind:'markdown'})
+      if(from!==path){s.files.delete(from);s.docs.delete(from)}
+      record(s,path,d.writer.source(),d.writer.revision)
+      s.recent=s.recent.map(p=>p===from?path:p)
+      for(const key of ['pins','favorites'])if(s.library[key])s.library[key]=s.library[key].map(p=>p===from?path:p)
+      s.nav=renameFileTab(s.nav,from,path)
+      saveSession()
+      refresh()
+    })().finally(()=>{d.renaming=null})
+    return d.renaming
+  }
+  async function flush(d,auto=true) {
+    if(!d.writer)return
+    await d.renaming
     clearTimeout(d.autosave)
     if (d.conflict) {
       activate(d)
@@ -279,6 +254,7 @@ function App({ desktop }) {
     try {
       await d.drafts?.catch(() => {})
       await d.writer.flush()
+      if(auto&&d.untitled&&!d.writer?.dirty)await renameTitle(d,extractAutoTitle(d.writer.text),true)
       d.error = ''
       if(d.images)for(const path of d.images)if(d.writer.text.includes(markdownImage(d,path))){
          await command('image-linked',{id:d.handle.id,path})
@@ -287,7 +263,7 @@ function App({ desktop }) {
     } catch (e) {
       d.error = message(e)
       if (d.error.includes('conflict')) d.conflict = true
-      s.active = d
+      activate(d)
       throw e
     } finally {
       refresh()
@@ -296,7 +272,7 @@ function App({ desktop }) {
   async function flushAll() {
     try {
       for (const d of s.tabs) await flush(d)
-      return !s.tabs.some((d) => d.writer.dirty)
+      return !s.tabs.some((d) => d.writer?.dirty)
     } catch (e) {
       fail(e)
       return false
@@ -307,8 +283,9 @@ function App({ desktop }) {
     const seq = (d.seq = (d.seq || 0) + 1)
     d.drafts = (d.drafts || Promise.resolve())
       .catch(() => {})
-      .then(() => {
-        if (seq === d.seq && d.writer.dirty)
+      .then(async () => {
+        await d.renaming
+        if (seq === d.seq && d.writer?.dirty)
           return command('draft', { ...d.handle, text: d.writer.source(), revision: d.writer.revision })
       })
     d.drafts.catch(fail)
@@ -316,19 +293,23 @@ function App({ desktop }) {
     refresh()
   }
   function activate(d) {
-    s.active = d
+    select(openFileTab(s.nav,d.path,d.kind))
     if (window.innerWidth <= 760) setSidebar(false)
     refresh()
   }
   function remove(d) {
     clearTimeout(d.autosave)
     s.tabs = s.tabs.filter((t) => t !== d)
-    if (s.active === d) s.active = s.tabs.at(-1)
+    const tab=s.nav.tabs.find(t=>t.path===d.path)
+    if(tab)select(closeTab(s.nav,tab.id))
     refresh()
   }
-  async function open(path, replace = null, recovery = false) {
+  async function open(path, replace = null, recovery = false, restoring=false) {
     const found = s.tabs.find((t) => t.path === path)
-    if (found && !replace) return activate(found)
+    if (found && !replace) return restoring?undefined:activate(found)
+    if(!replace&&!restoring&&s.nav.tabs.length>=24)throw Error('Close a tab first (24 open).')
+    const entry=s.files.get(path)
+    const kind=entry?.kind||'markdown'
     const handle = { id: s.workspace.id, path }
     let data
     try {
@@ -343,19 +324,19 @@ function App({ desktop }) {
       }
     }
     if (s.workspace.id !== handle.id) return
-    const d = { handle, path, states: [], compartments: [], scroll: [], views: new Set(), stamp: null }
+    const d = { handle, path, kind, untitled:!s.workspace.single&&/^Inbox\/Untitled \d+\.md$/.test(path)&&!data.text, states: [], compartments: [], scroll: [], views: new Set(), stamp: null }
     d.writer = documentWriter(
       data.text,
       data.revision,
       async (text, revision) => {
         const result = await saveNote(handle, text, revision)
         d.stamp = null
-        record(s,path,text,result.revision)
+        if(kind==='markdown')record(s,d.path,text,result.revision)
         return result.revision
       },
       data.draft?.text,
     )
-    if(data.revision)record(s,path,data.text,data.revision)
+    if(kind==='markdown'&&data.revision)record(s,path,data.text,data.revision)
     if (replace) {
       if (!s.tabs.includes(replace)) return
       if (!replace.reloading && (replace.writer.dirty || replace.conflict || s.busy)) {
@@ -367,7 +348,7 @@ function App({ desktop }) {
       refresh()
     } else {
       s.tabs.push(d)
-      activate(d)
+      if(!restoring)activate(d)
     }
     if (data.draft && (data.draft.text !== data.text || data.revision === null)) {
       d.conflict = data.revision === null || data.draft.revision !== data.revision
@@ -389,15 +370,16 @@ function App({ desktop }) {
     s.tabs = []
     s.active = null
     s.workspace = next
-    setLimit(200)
     s.docs.clear()
     s.graph=null
     setDetails(false)
     s.library=next.single?{}:await op('library')
     next.paired=!!(await desktop.bridge('current'))?.paired
     s.files = new Map()
-    s.hidden.clear()
-    search('')
+    s.nav=applyStartup()
+    s.startup=!next.single
+    s.session=next.single?{}:await op('session')||{}
+    s.recent=s.session.recentPaths||[]
     close()
     setSidebar(true)
     setFocus(false)
@@ -406,13 +388,21 @@ function App({ desktop }) {
       await open(next.single)
     } else void scan(null,!!s.intent)
   }
-  function create(dir = false) {
-    ask(dir ? 'New folder' : 'New note', dir ? '' : 'Note '+new Date().toISOString().slice(0,19).replace(/[T:]/g,'-')+'.md', async (path) => {
-      if (!dir && !/\.md$|\.markdown$/i.test(path)) path += '.md'
-      await op(dir ? 'mkdir' : 'create', path)
-      s.files.set(path, { path, dir })
-      if (!dir) await open(path)
+  async function create(dir = false) {
+    if(dir)return ask('New folder','',async path=>{
+      await op('mkdir',path)
+      s.files.set(path,{path,dir:true})
     })
+    if(s.nav.tabs.length>=24)throw Error('Close a tab first (24 open).')
+    const {path}=await op('create-untitled')
+    s.files.set('Inbox',{path:'Inbox',dir:true})
+    s.files.set(path,{path,kind:'markdown'})
+    setMode('Source')
+    await open(path)
+    if(s.active?.path===path){
+      s.active.focusNext=true
+      requestAnimationFrame(()=>s.active?.view?.focus())
+    }
   }
   async function mutate(path, to) {
     if (!(await flushAll())) return
@@ -530,7 +520,7 @@ function App({ desktop }) {
     s.checking = true
     try {
       for (const d of [...s.tabs]) {
-        if (d.conflict || d.writer.dirty) continue
+        if (!d.writer || d.renaming || d.conflict || d.writer?.dirty) continue
         try {
           const stamp = JSON.stringify(await command('stat', d.handle))
           if (stamp === d.stamp) continue
@@ -553,7 +543,7 @@ function App({ desktop }) {
     }
   }
   const library=!!ws&&!ws.single
-  const quick=()=>{search('');show({quick:true,title:'Quick Open'})}
+  const quick=()=>show({quick:true})
   async function bookmark(key){
     const list=s.library[key]||[]
     const data={...s.library,[key]:list.includes(doc.path)?list.filter(p=>p!==doc.path):[...list,doc.path]}
@@ -661,7 +651,7 @@ function App({ desktop }) {
     const list=[...s.docs].filter(([p])=>p.startsWith('Templates/'))
     show({title:'Templates',items:[
       ['Save current note as template',()=>ask('Template name','Template.md',async name=>{
-        if(!doc)return
+        if(!doc?.writer)return
         if(!await op('ensure','Templates/'+name,{text:doc.writer.source()}))throw Error('Template already exists')
         void scan(null,true)
       })],
@@ -679,41 +669,70 @@ function App({ desktop }) {
       if(/\.(md|markdown)$/i.test(dest))await open(dest)
     }finally{
       s.library=await op('library')
-      if(s.library.resume)for(const d of [...s.tabs])if(!d.writer.dirty)remove(d)
+      if(s.library.resume)for(const d of [...s.tabs])if(!d.writer?.dirty)remove(d)
       void scan(null,true)
     }
   }
 
-  function palette() {
-    const actions = [
-      ['Open Folder', () => choose('folder')],
-      ['Open File', () => choose('file')],
-      ['Settings', desktop.openSettings],
-      ['Quick Capture',()=>desktop.capture()],
-    ]
-    if (ws && !ws.single)
-      actions.push(
-        ['Quick Open',quick],['Daily Note',daily],['Templates',templates],['Pair account',pair],
-        ['New note', () => create()],
-        ['New folder', () => create(true)],
-        ['Recover drafts', drafts],
-        ['Trash', trash],
-      )
-    if (doc)
-      actions.push(
-        ['Save', () => flush(doc)],['Export PDF',()=>exportPDF(doc)],['Outline and backlinks',()=>setDetails(!details)],
-        ...(library?[
-          ['Recover pasted image',async()=>show({title:'Pending attachments',items:(await op('pending-images')).map(p=>[p,()=>insertImage(doc,p,doc.view)])})],
-          ['Link active Focus session',()=>{const refs=desktop.activeRefs();if(!refs.length)throw Error('No active session');return addLink(refs,doc)}]
-        ]:[]),
-        ['Version history', versions],
-        ['Split view', () => setSplit(!split)],
-      )
-    show({ title: 'Commands', items: actions })
+  const markdown=doc?.kind==='markdown'
+  const editing=markdown&&mode!=='Reading'
+  const link=id=>show({link:id==='wiki'?'internal':'web'})
+  async function print(){
+    setExporting(true)
+    try{await exportPDF(doc)}finally{setExporting(false)}
   }
+  const handlers={
+    folder:()=>choose('folder'),file:()=>choose('file'),settings:desktop.openSettings,capture:()=>desktop.capture(),
+    ...(library&&{quick,daily,templates,pair,new:()=>create(),mkdir:()=>create(true),drafts,trash}),
+    ...(doc?.writer&&{save:()=>flush(doc),history:versions}),
+    ...(markdown&&{pdf:print,split:()=>setSplit(!split),minimal:()=>setMinimal(!minimal)}),
+    ...(markdown&&library&&{
+      details:()=>setDetails(!details),
+      image:async()=>show({title:'Pending attachments',items:(await op('pending-images')).map(p=>[p,()=>insertImage(doc,p,doc.view)])}),
+      study:()=>{const refs=desktop.activeRefs();if(!refs.length)throw Error('No active session');return addLink(refs,doc)}
+    })
+  }
+  const commands=COMMAND_DEFS.filter(c=>handlers[c.id]||editing&&(c.left||c.group==='Insert'||['undo','redo'].includes(c.id)))
+  function invoke(id){
+    close()
+    const cmd=commands.find(c=>c.id===id)
+    if(cmd)run(handlers[id]||(()=>editorAction(doc,cmd,link)))()
+  }
+  function more(){
+    show({title:'More options',items:[
+      ['Export PDF',print],['Version history',versions],
+      ...(library?[
+        ['Duplicate',()=>ask('Duplicate note',doc.path.replace(/\.(markdown|md)$/i,' copy.md'),async path=>{
+          await op('create',path,{text:doc.writer.source()})
+          s.files.set(path,{path,kind:'markdown'})
+          await open(path)
+        })],
+        ['Rename or move',()=>menu(doc.path)],
+        ['Move to Trash',()=>show({title:'Move to Trash?',items:[['Confirm',()=>mutate(doc.path)]]})]
+      ]:[])
+    ]})
+  }
+  const palette=()=>show({palette:true})
+  const openFile=path=>run(()=>open(path))()
+  const newNote=run(()=>create())
+  const scanReport=()=>{if(job){job.silent=false;show({scan:true})}}
+  const noteFiles=()=>[...s.files.values()].filter(f=>!f.dir&&(!f.kind||f.kind==='markdown'))
+  const browse=(title,test)=>show({title,items:noteFiles().filter(f=>test(f.path)).map(f=>[f.path,()=>open(f.path)])})
+  const tagView=tag=>browse('#'+tag,p=>s.docs.get(p)?.tags.includes(tag))
+  const elapsed=job?(job.completed||performance.now())-job.started:0
+  const completed=job?.completed?performance.now()-job.completed:0
+  useEffect(()=>{
+    if(!job||job.silent||job.phase==='cancelled'||completed>=1300)return
+    const timer=setTimeout(refresh,100)
+    return ()=>clearTimeout(timer)
+  })
   useEffect(() => {
     document.title = 'Dot & Dash · Open Folder'
-    desktop.flushNotes = () => !s.busy && flushAll()
+    desktop.flushNotes = async () => {
+      if(s.busy||!await flushAll())return false
+      await s.saving
+      return true
+    }
     desktop.folderForCapture=async()=>{
        if(s.busy)return null
        const previous=s.workspace
@@ -762,26 +781,31 @@ function App({ desktop }) {
   useEffect(() => {
     function key(e) {
       if (modal || document.querySelector('dialog[open]')) return
-      if (e.key === 'Escape') {
-        setFocus(false)
+      const k=e.key.toLowerCase()
+      const tab=tabShortcutAction(s.nav,e)
+      if(tab){
+        e.preventDefault()
+        if(tab.type==='close')run(()=>closeId(tab.tabId))()
+        else if(tab.type==='switch')select(switchTab(s.nav,tab.tabId))
+        else homeTab(true)
         return
       }
-      if (!(e.ctrlKey || e.metaKey)) return
-      const k = e.key.toLowerCase()
-      const fn =
-        k === 's' && doc
-          ? () => flush(doc)
-          : k==='k'&&library?quick:k === 'o'
-            ? () => choose(e.shiftKey ? 'folder' : 'file')
-            : k === 'n' && ws && !ws.single
-              ? () => create()
-              : k === 'p'
-                ? palette
-                : null
-      if (fn) {
+      if(k==='escape'){setFocus(false);setMinimal(false);return}
+      const ctrl=e.ctrlKey||e.metaKey
+      if(ctrl&&['+','=','-','0'].includes(k)&&doc){
         e.preventDefault()
-        run(fn)()
+        changeZoom(k==='0'?100:zoom+(k==='-'?-10:10),k==='0')
+        return
       }
+      if(ctrl&&k==='/' ){
+        e.preventDefault()
+        show({title:'Keyboard shortcuts',text:commands.filter(c=>c.shortcut).map(c=>c.shortcut+'   '+c.label).join('\n')+'\nCtrl Shift P   Commands\nAlt ↑ / ↓   Move lines\nAlt T / W   New / close tab\nCtrl +/-/0   Zoom'})
+        return
+      }
+      if(ctrl&&k==='p'&&(e.shiftKey||!markdown)){e.preventDefault();palette();return}
+      const shortcut=[ctrl?'Ctrl':'',e.altKey?'Alt':'',e.shiftKey?'Shift':'',e.code==='Digit9'?'9':k].filter(Boolean).join(' ').toLowerCase()
+      const cmd=commands.find(c=>c.shortcut?.toLowerCase()===shortcut||c.id==='new'&&shortcut==='alt n')
+      if(cmd&&!e.defaultPrevented){e.preventDefault();invoke(cmd.id)}
     }
     addEventListener('keydown', key)
     return () => removeEventListener('keydown', key)
@@ -792,99 +816,18 @@ function App({ desktop }) {
       <Button icon={FileText} label="Open File" action={run(() => choose('file'))} show />
     </>
   )
-  const list = [...s.files.values()].sort((a, b) => a.path.localeCompare(b.path))
-  const visible = list.filter((e) =>
-    query
-      ? !e.dir&&searchNote(e.path,s.docs.get(e.path),query,modal?.quick)
-      : !e.path
-          .split('/')
-          .slice(0, -1)
-          .some((_, i) =>
-            s.hidden.has(
-              e.path
-                .split('/')
-                .slice(0, i + 1)
-                .join('/'),
-            ),
-          ),
-  )
+  const font=prefs.notesFontSize||16
   return (
     <main className={'notes' + (focus ? ' focused' : '')} aria-busy={s.busy}>
-      {sidebar && !focus && (
-        <aside className="notes-side">
-          <header>
-            <project-switcher project="dot-dash" />
-            <Button icon={PanelLeft} label="Hide sidebar" action={() => setSidebar(false)} />
-          </header>
-          <div className="launch">
-            {actions}
-            {library&&<div className="tools"><button onClick={()=>{s.active=null;refresh()}}>Home</button><button onClick={run(daily)}>Daily</button><button onClick={quick}>Quick Open</button></div>}
-          </div>
-          {ws && (
-            <>
-              <header>
-                <strong>{ws.name}</strong>
-                {!ws.single && (
-                  <>
-                    <Button icon={Plus} label="New note" action={() => create()} />
-                    <Button icon={FolderPlus} label="New folder" action={() => create(true)} />
-                    <Button icon={RefreshCw} label="Rescan" action={() => scan()} />
-                  </>
-                )}
-              </header>
-              <input
-                type="search"
-                placeholder="Search notes and tags"
-                value={query}
-                onChange={(e) => {setDetails(false);search(e.target.value)}}
-              />
-              {query&&job?.phase!=='done'&&<small role="status">Partial search results · {s.docs.size} indexed</small>}
-            </>
-          )}
-          {details&&doc&&library?<Details key={doc.path} doc={doc} desktop={desktop} s={s} jump={jump} pair={run(pair)} bookmark={k=>run(()=>bookmark(k))()} open={p=>run(()=>open(p))()}/>:<div className="tree">
-            {visible.slice(0,limit).map(({ path, dir }) => (
-              <div
-                className={doc?.path === path ? 'selected' : ''}
-                key={path}
-                style={{ paddingLeft: Math.min(60, (path.split('/').length - 1) * 13) }}
-              >
-                <button
-                  title={path}
-                  onClick={run(() => {
-                    if (!dir) return open(path)
-                    if (s.hidden.has(path)) s.hidden.delete(path)
-                    else s.hidden.add(path)
-                    refresh()
-                  })}
-                >
-                  {dir ? s.hidden.has(path) ? <ChevronRight /> : <ChevronDown /> : <FileText />}
-                  <span>{query ? path : fileName(path)}</span>
-                </button>
-                {!ws.single && (
-                  <Button icon={MoreHorizontal} label={'Options · ' + path} action={() => menu(path)} />
-                )}
-              </div>
-            ))}
-            {visible.length>limit&&<button onClick={()=>setLimit(limit+200)}>Show more · {visible.length-limit}</button>}
-          </div>}
-          {job && (
-            <button className="mini" onClick={() => show({ scan: true })}>
-              <span>
-                {job.paused ? 'Paused' : job.phase === 'done' ? 'Folder report' : job.phase} · {job.found}{' '}
-                files {progress.percent && job.total != null && percent(job) + '%'}
-              </span>
-              <Progress
-                prefs={progress}
-                value={percent(job)}
-                paused={job.paused || (job.phase !== 'index' && job.phase !== 'discover')}
-              />
-            </button>
-          )}
-          {ws && !ws.single && <Button icon={History} label="Recover drafts" show action={run(drafts)} />}
-          {ws && !ws.single && <Button icon={Trash2} label="Trash" show action={run(trash)} />}
-          <Button icon={Settings} label="Settings" show action={desktop.openSettings} />
-        </aside>
-      )}
+      {sidebar&&!focus&&<Sidebar key={ws?.id} workspace={ws} files={s.files} docs={s.docs} library={s.library}
+        activeView={doc?'file':'home'} activePath={doc?.path} scanJob={modal?.scan?null:job} scanPrefs={progress}
+        scanElapsedMs={elapsed} scanCompletionMs={completed} onCollapse={()=>setSidebar(false)}
+        onNewNote={newNote} onNewFolder={run(()=>create(true))} onRescan={()=>scan()} onSelectHome={()=>homeTab()}
+        onSelectView={v=>browse(v==='all'?'All notes':'Favorites',p=>v==='all'||s.library.favorites?.includes(p))}
+        onSelectTag={tagView} onOpenFile={openFile} onMenu={library?menu:null}
+        onOpenFolderDialog={run(handlers.folder)} onOpenFileDialog={run(handlers.file)}
+        onOpenDrafts={library?run(drafts):null} onOpenTrash={library?run(trash):null} onOpenSettings={desktop.openSettings}
+        onOpenScanModal={scanReport} onDismissScan={()=>{job.dismissed=true;refresh()}}/>}
       <section className="notes-main">
         <header>
           {(!sidebar || focus) && (
@@ -900,24 +843,9 @@ function App({ desktop }) {
               <project-switcher project="dot-dash" />
             </>
           )}
-          <div className="tabs">
-            {s.tabs.map((t) => (
-              <div key={t.path} className={doc === t ? 'selected' : ''}>
-                <button onClick={() => activate(t)}>
-                  {t.writer.dirty ? '● ' : ''}
-                  {fileName(t.path)}
-                </button>
-                <Button
-                  icon={X}
-                  label={'Close ' + t.path}
-                  action={run(async () => {
-                    await flush(t)
-                    remove(t)
-                  })}
-                />
-              </div>
-            ))}
-          </div>
+          <TabBar tabs={s.nav.tabs} activeTabId={s.nav.activeTab}
+            dirtyPaths={new Set(s.tabs.filter(t=>t.writer?.dirty).map(t=>t.path))}
+            onSelect={id=>select(switchTab(s.nav,id))} onClose={id=>run(()=>closeId(id))()} onNewHome={()=>homeTab(true)}/>
           <odd-timer />
           <Button icon={Command} label="Commands" action={palette} />
           <Button icon={focus ? Minimize2 : Maximize2} label="Focus mode" action={() => setFocus(!focus)} />
@@ -939,77 +867,77 @@ function App({ desktop }) {
             <button onClick={() => setError('')}>Dismiss</button>
           </div>
         )}
-        {doc ? (
-          <>
-            <header className="edit-tools">
-              <div className="tools"><select aria-label="Editor mode" value={mode} onChange={e=>setMode(e.target.value)}>{['Source','Live Preview','Reading'].map(m=><option key={m}>{m}</option>)}</select>
-              {mode!=='Reading'&&<Toolbar active={doc} />}</div>
-              <div className="tools"><button onClick={run(()=>exportPDF(doc))}>PDF</button>
-              {library&&<button onClick={()=>{setSidebar(true);setDetails(!details)}}>Links</button>}</div>
-              <div className="tools">
-                <Button icon={History} label="Version history" action={run(versions)} />
-                <Button
-                  icon={Columns2}
-                  label="Split View"
-                  selected={split}
-                  action={() => setSplit(!split)}
-                />
-                <Button icon={Save} label="Save" action={run(() => flush(doc))} />
-              </div>
-            </header>
-            {(doc.conflict || doc.error) && (
-              <div className="notice" role="alert">
-                <TriangleAlert />
-                {doc.error || 'File changed externally'} <button onClick={run(compare)}>Compare</button>
-              </div>
-            )}
-            <div className="panes" onClick={clickNote}>
-              {[0, ...(split ? [1] : [])].map((slot) => (
-                mode==='Reading'?<Reading key={slot} doc={doc}/>:<Editor
-                  paste={paste} live={mode==='Live Preview'}
-                  key={slot}
-                  doc={doc}
-                  slot={slot}
-                  changed={changed}
-                  wrap={prefs.notesWrap ?? true}
-                  font={prefs.notesFontSize || 16}
-                />
-              ))}
+        {exporting&&<div className="notice" role="status">Exporting PDF…</div>}
+        {doc&&(doc.conflict||doc.error)&&<div className="notice" role="alert">
+          <TriangleAlert/>{doc.error||'File changed externally'}<button onClick={run(compare)}>Compare</button>
+        </div>}
+        {markdown ? <>
+          {!minimal&&<header className="edit-tools">
+            <input className="dd-title" key={doc.path} aria-label="Note title" readOnly={!library}
+              defaultValue={fileName(doc.path).replace(/\.(md|markdown)$/i,'')}
+              onKeyDown={e=>{if(e.key==='Escape')e.target.value=e.target.defaultValue
+                if(['Escape','Enter'].includes(e.key))e.target.blur()}}
+              onBlur={e=>{const input=e.target,title=input.value;input.value=input.defaultValue
+                if(title!==input.defaultValue)run(async()=>{await flush(doc,false);await renameTitle(doc,title)})()}}/>
+            {doc.autoBadge&&<small>Auto</small>}
+            <select aria-label="Editor mode" value={mode} onChange={e=>setMode(e.target.value)}>{['Source','Live Preview','Reading'].map(m=><option key={m}>{m}</option>)}</select>
+            {editing&&<Toolbar active={doc} onLink={()=>link('link')}/>}
+            <div className="tools">
+              <Button icon={Zap} label="Quick Capture mode" action={handlers.minimal}/>
+              {library&&<Button icon={PanelRight} label="Outline and backlinks" selected={details} action={handlers.details}/>}
+              <Button icon={Columns2} label="Split View" selected={split} action={handlers.split}/>
+              <Button icon={Save} label="Save" action={run(handlers.save)}/>
+              <Button icon={MoreHorizontal} label="More options" action={more}/>
             </div>
-            <footer>
-              <span>{doc.path}</span>
-              <small>Markdown · {mode}</small>
-              <small>{doc.conflict ? 'Conflict' : doc.writer.dirty ? 'Unsaved' : 'Saved'}</small>
-            </footer>
-          </>
-        ) : (
-          library?<Home s={s} open={p=>run(()=>open(p))()} daily={run(daily)} quick={quick} inbox={()=>desktop.capture()}/>:<div className="welcome">
-            <div className="symbol">
-              <FolderOpen />
-            </div>
-            <h1>{ws ? ws.name : 'Open your notes'}</h1>
-            <p>
-              {ws
-                ? 'Select a Markdown file from the sidebar or create a new one.'
-                : 'Choose a folder or drop it here. Your Markdown files stay where they are.'}
-            </p>
-            <div>
-              {ws && !ws.single ? (
-                <Button icon={Plus} label="New note" show action={() => create()} />
-              ) : (
-                actions
-              )}
-            </div>
-            <small>Ctrl + Shift + O &nbsp; Open Folder</small>
+          </header>}
+          <div className="panes" onClick={clickNote}>
+            {[0,...(split?[1]:[])].map(slot=>mode==='Reading'?<Reading key={slot} doc={doc} font={font} zoom={zoom}/>:
+              <Editor key={slot} paste={paste} live={mode==='Live Preview'} doc={doc} slot={slot} changed={changed}
+                files={noteFiles} docs={s.docs} onLink={link} wrap={mode==='Live Preview'||autoFit||prefs.notesWrap!==false} font={font*zoom/100}/>)}
           </div>
-        )}
+          <footer>
+            {minimal&&<Button icon={Zap} label="Exit Quick Capture" action={handlers.minimal} selected/>}
+            <span>{doc.path}</span>
+            <small>{doc.writer.text.match(/\S+/g)?.length||0} words · {doc.writer.text.length} chars</small>
+            <small>{doc.conflict?'Conflict':doc.writer.dirty?'Unsaved':'Saved'}</small>
+            <ZoomControls zoom={zoom} autoFit={autoFit} onChange={changeZoom}/>
+          </footer>
+        </> : library?<HomePage workspaceName={ws.name} files={s.files} docs={s.docs} library={s.library}
+          recentPaths={s.recent} homeConfig={home} scanFailedCount={job?.failed.length} onOpenScanReport={scanReport}
+          onNewNote={newNote} onOpenFile={openFile} onOpenFolderView={folder=>browse(folder,p=>p.startsWith(folder+'/'))}
+          onOpenTagView={tagView} onToggleQuickCapture={()=>desktop.capture()} onOpenFolderDialog={run(handlers.folder)}
+          onUpdateHome={notesHome=>{setHome(notesHome);desktop.profile.saveDirect({notesHome}).catch(fail)}}
+          onOpenStartupSettings={()=>show({startup:true,title:'Startup settings'})}/>
+          :<div className="welcome"><FolderOpen/><h1>{ws?.name||'Open your notes'}</h1>
+            {ws?.single&&<button onClick={()=>openFile(ws.single)}>Reopen file</button>}<div>{actions}</div></div>}
       </section>
+      {details&&markdown&&library&&!focus&&!minimal&&<Inspector doc={doc} state={s} desktop={desktop}
+        onJumpHeading={jump} onOpenFile={openFile} onBookmark={key=>run(()=>bookmark(key))()}
+        onPairFolder={run(pair)} onClose={()=>setDetails(false)}/>}
       {modal?.scan && job ? (
-        <ScanReport job={job} refresh={refresh} prefs={progress} retry={(r) => scan(r)} close={close} />
-      ) : (
+        <FolderScanModal job={job} prefs={progress} elapsedMs={elapsed} completionElapsedMs={completed}
+          onPauseToggle={()=>{job.paused=!job.paused;refresh()}} onCancel={()=>{job.cancel();refresh()}}
+          onBackground={close} onFinish={close} onRetryFailed={()=>scan(job.failed)}/>
+      ) : modal?.palette?<CommandPalette commands={commands} onRun={invoke} onClose={close} quickCapture={minimal}/>
+        :modal?.quick?<QuickOpen files={[...s.files.values()]} docs={s.docs} recentPaths={s.recent} openPaths={s.tabs.map(t=>t.path)}
+          pins={s.library.pins} onOpen={p=>{close();openFile(p)}} onClose={close}/>
+        :modal?.link?<LinkDialog initialTab={modal.link} files={noteFiles()} docs={s.docs} onClose={close}
+          onInsertWeb={url=>{close();insert(doc.view,'[','](<'+url+'>)')}}
+          onInsertInternal={path=>{close();insertWiki(doc,path)}}/>:(
         modal && (
           <Modal title={modal.title} close={close}>
-            {modal.quick?<><input autoFocus placeholder="Find a note" value={query} onChange={e=>search(e.target.value)}/>{visible.filter(e=>!e.dir).slice(0,80).map(e=><button key={e.path} onClick={()=>{close();search('');run(()=>open(e.path))()}}>{e.path}</button>)}</>:modal.value !== undefined ? (
+            {modal.startup?<form onSubmit={e=>{
+              e.preventDefault()
+              const form=e.currentTarget.elements
+              const notesStartup={mode:form.mode.value,pages:form.pages.value.split('\n').map(p=>p.trim()).filter(Boolean)}
+              desktop.profile.saveDirect({notesStartup}).then(close).catch(fail)
+            }}>
+              <select name="mode" defaultValue={prefs.notesStartup?.mode}>
+                <option value="home">Open Home</option><option value="continue">Continue where you left off</option><option value="specific">Open specific pages</option>
+              </select>
+              <textarea name="pages" aria-label="Relative paths, one per line" placeholder="One path per line" defaultValue={prefs.notesStartup?.pages?.join('\n')}/>
+              <button>Save</button>
+            </form>:modal.value !== undefined ? (
               <form
                 onSubmit={(e) => {
                   e.preventDefault()

@@ -73,8 +73,9 @@ impl Notes {
         if !file.try_exists()? {
             return Ok(None);
         }
-        let parsed: std::result::Result<Value, _> =
-            fs::read(&file).map_err(|_| ()).and_then(|b| serde_json::from_slice(&b).map_err(|_| ()));
+        let parsed: std::result::Result<Value, _> = fs::read(&file)
+            .map_err(|_| ())
+            .and_then(|b| serde_json::from_slice(&b).map_err(|_| ()));
         let Some(path) = parsed
             .ok()
             .and_then(|v| v["path"].as_str().map(PathBuf::from))
@@ -496,7 +497,13 @@ pub fn picker(mode: &str) -> Result<Option<PathBuf>> {
             "--filename=Copy.md",
             "--file-filter=Markdown | *.md *.markdown *.MD",
         ]),
-        "pdf" => cmd.args(["--save", "--filename=Note.pdf", "--title=Export PDF"]),
+        "pdf" => cmd.args([
+            "--save",
+            "--filename=Note.pdf",
+            "--confirm-overwrite",
+            "--file-filter=PDF | *.pdf",
+            "--title=Export PDF",
+        ]),
         "export" => cmd.args([
             "--save",
             "--confirm-overwrite",

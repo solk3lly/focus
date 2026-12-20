@@ -50,14 +50,14 @@ export function livePreview(doc){
  }
  return StateField.define({create:render,update:(val,tr)=>tr.docChanged||tr.selection?render(tr.state):val,provide:f=>EditorView.decorations.from(f)})
 }
-export function Reading({doc}){
+export function Reading({doc,font,zoom}){
  const ref=useRef()
  useLayoutEffect(()=>{
    const root=ref.current
    root.innerHTML=parseMarkdown(doc.writer.text).html
    images(root,doc)
  },[doc,doc.writer.text])
- return <article ref={ref} className="md-body md-reading"/>
+ return <article style={{fontSize: font*zoom/100}} ref={ref} className="md-body md-reading"/>
 }
 export async function exportPDF(doc){
  return withPrintPreview(doc.writer.text,{
