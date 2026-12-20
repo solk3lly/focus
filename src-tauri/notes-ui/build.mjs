@@ -1,0 +1,44 @@
+import { build } from 'esbuild'
+import { cpSync, readFileSync, writeFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+const cwd = fileURLToPath(new URL('.', import.meta.url))
+const result = await build({
+  absWorkingDir: cwd,
+  entryPoints: ['app.jsx', 'progress.jsx', 'capture.jsx'],
+  outdir: '../web/dot-dash',
+  bundle: true,
+  jsx: 'automatic',
+  platform: 'browser',
+  target: 'es2022',
+  format: 'esm',
+  splitting: true,
+  minify: true,
+  define: { 'process.env.NODE_ENV': '"production"' },
+  legalComments: 'eof',
+  metafile: true,
+})
+const packages = new Set(
+  Object.keys(result.metafile.inputs)
+    .filter((s) => s.startsWith('node_modules/'))
+    .map((s) =>
+      s
+        .split('/')
+        .slice(0, s.startsWith('node_modules/@') ? 3 : 2)
+        .join('/'),
+    ),
+)
+const notices = []
+for (const name of packages) {
+  for (const file of ['LICENSE', 'LICENSE.md', 'LICENSE.txt', 'LICENCE']) {
+    try {
+      notices.push(name + '\n' + readFileSync(cwd + name + '/' + file, 'utf8'))
+      break
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error
+    }
+  }
+}
+writeFileSync(cwd + '../web/dot-dash/notices.txt', notices.join('\n\n'))
+
+for(const file of ['katex.min.css','fonts'])cpSync(cwd+'node_modules/katex/dist/'+file,cwd+'../web/dot-dash/'+file,{recursive:true})
+cpSync(cwd+'print.css',cwd+'../web/dot-dash/print.css')

@@ -322,6 +322,8 @@ export function createFocusApp(deps = {}) {
     const eff = effectiveNow();
     return resolveRoute(loc?.hash ?? "", eff.defaultFocusView, eff.hiddenNavTabs, eff.navOrder);
   };
+  let linkedSession = win.focusDesktop && page() === "calendar"
+    ? new URLSearchParams(loc?.search ?? "").get("linkedSession") : null;
   const notify = (message, visible = false) => {
     if (ui.announcement) ui.announcement.textContent = message;
     if (ui.noticeEl && visible) ui.noticeEl.textContent = message;
@@ -465,7 +467,11 @@ export function createFocusApp(deps = {}) {
     mode: initialEffective.faviconMode ?? "bar",
   });
 
+  let latestColorWarning = "";
+  let settingsModal = null;
   const customization=installCustomization({root:doc.documentElement,onWarning:message=>{
+    latestColorWarning = message;
+    settingsModal?.setColorWarning?.(message);
     const warning=ui.body?.querySelector?.("[data-color-warning]");
     if(warning) warning.textContent=message;
   }});
@@ -667,6 +673,11 @@ export function createFocusApp(deps = {}) {
         }
       }
       lastTimelineDay = state.calendarDay;
+      if (linkedSession && !ui.dialog?.open && !state.idleGap) {
+        const id = linkedSession;
+        linkedSession = null;
+        handlers.actions["session-detail"]({dataset: {id}});
+      }
     } else {
       lastTimelineDay = null;
     }
@@ -1362,11 +1373,12 @@ export function createFocusApp(deps = {}) {
     replaceMarkup(slot, renderMasteryMapPanel(state.snapshot, state, getSnapshotIndex()));
   }
 
-  const settingsModal = ui.settingsDialog
+  settingsModal = ui.settingsDialog
     ? mountSettingsModal({
       dialog: ui.settingsDialog,
       getClient: () => getClientState(),
       getUserSettings: () => state.snapshot?.settings ?? {},
+      getColorWarning: () => latestColorWarning,
       getContext: () => ({
         subjects: (state.snapshot?.subjects ?? []).filter(s => !s.archived),
         userEmail: state.userEmail,

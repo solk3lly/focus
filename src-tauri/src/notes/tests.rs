@@ -1,0 +1,266 @@
+use super::*;
+use std::os::unix::fs::symlink;
+#[test]
+fn files_recovery() {
+    let root = tempfile::tempdir().unwrap();
+    let prefs = tempfile::tempdir().unwrap();
+    let mut s = Notes::new(prefs.path().to_owned());
+    let id = s.grant(root.path().to_owned(), false).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let call = |op: &str, path: &str, text: &str, revision: &str| json!({"op":op,"id":id,"path":path,"text":text,"revision":revision});
+    assert!(s.run(call("create", "../x.md", "x", "")).is_err());
+    symlink(prefs.path(), root.path().join("link")).unwrap();
+    assert!(s.run(call("create", "link/x.md", "x", "")).is_err());
+    let r = s.run(call("create", "a.md", "abc", "")).unwrap();
+    let rev = r["revision"].as_str().unwrap();
+    assert!(s.run(call("create", "a.md", "oops", "")).is_err());
+    s.run(call("draft", "a.md", "xyz", rev)).unwrap();
+    assert_eq!(
+        s.run(call("read", "a.md", "", "")).unwrap()["draft"]["text"],
+        "xyz"
+    );
+    s.run(call("save", "a.md", "xyz", rev)).unwrap();
+    assert!(s.run(call("save", "a.md", "old", rev)).is_err());
+    assert_eq!(std::fs::read(root.path().join("a.md")).unwrap(), b"xyz");
+    let trash = s.run(call("trash", "a.md", "", "")).unwrap();
+    s.run(call("create", "a.md", "new", "")).unwrap();
+    assert!(s
+        .run(call("restore", trash["path"].as_str().unwrap(), "", ""))
+        .is_err());
+}
+#[test]
+fn files_reject_read_only_and_symlinks() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let path = root.join("a.md");
+    fs::write(&path, "safe").unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o400)).unwrap();
+    let rev = hash(b"safe");
+    assert!(write_note(&path, "edited", &rev, &root.join("history")).is_err());
+    let link = root.join("link.md");
+    symlink(&path, &link).unwrap();
+    assert!(read_text(&link).is_err());
+    assert_eq!(fs::read(&path).unwrap(), b"safe");
+}
+#[test]
+fn drop_grants_only_the_selected_directory_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let private = tempfile::tempdir().unwrap();
+    let mut notes = Notes::new(private.path().to_owned());
+    notes.dropped = Some(dir.path().to_owned());
+    let ws = notes.run(json!({"op":"drop"})).unwrap();
+    assert!(ws["id"].is_string());
+    assert!(notes.run(json!({"op":"drop"})).is_err());
+    let next = notes.grant(private.path().to_owned(), false).unwrap();
+    assert_ne!(ws["id"], next["id"]);
+    assert!(notes
+        .run(json!({"id":ws["id"],"op":"create","path":"n.md"}))
+        .is_err());
+}
+#[test]
+fn single_file_recovery_and_preview() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("test.md");
+    fs::write(&file, [0xff, 0xfe, 65, 0]).unwrap();
+    let mut notes = Notes::new(dir.path().join("config"));
+    let grant = notes.grant(file, true).unwrap();
+    let call = |op: &str, path: &str| json!({"op":op,"path":path,"id":grant["id"]});
+    assert!(notes.run(call("read", "test.md")).is_err());
+    assert!(notes.run(call("preview", "test.md")).is_ok());
+    assert!(notes.run(call("read", "other.md")).is_err());
+    assert!(notes.run(call("trash", "test.md")).is_err());
+}
+#[test]
+fn recovery_after_external_rename_and_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = tempfile::tempdir().unwrap();
+    let path = dir.path().join("original.md");
+    fs::write(&path, "old").unwrap();
+    let mut s = Notes::new(cfg.path().into());
+    let single = s.grant(path.clone(), true).unwrap();
+    s.run(json!({"op":"draft","id":single["id"],"path":"original.md","text":"draft","revision":hash(b"old")})).unwrap();
+    let moved = dir.path().join("moved.md");
+    fs::rename(&path, &moved).unwrap();
+    let arg = json!({"id":single["id"],"path":"original.md","text":"draft"});
+    assert!(s.save_copy(&arg, moved.clone()).is_err());
+    assert_eq!(fs::read(&moved).unwrap(), b"old");
+    assert!(s.save_copy(&arg, dir.path().join("copy.txt")).is_err());
+    drop(s);
+    let mut s = Notes::new(cfg.path().into());
+    let folder = s.grant(dir.path().into(), false).unwrap();
+    let list = s.run(json!({"op":"drafts","id":folder["id"]})).unwrap();
+    assert_eq!(list, json!(["original.md"]));
+    let data = s
+        .run(json!({"op":"recover","id":folder["id"],"path":"original.md"}))
+        .unwrap();
+    assert_eq!(data["text"], "draft");
+    let grant = s.grant(moved.clone(), true).unwrap();
+    let copy = dir.path().join("copy.md");
+    assert!(s.save_copy(&arg, copy.clone()).is_err());
+    let next = s
+        .save_copy(
+            &json!({"id":grant["id"],"path":"moved.md","text":"draft"}),
+            copy.clone(),
+        )
+        .unwrap();
+    assert_eq!(next["single"], "copy.md");
+    assert_eq!(fs::read(copy).unwrap(), b"draft");
+    assert_eq!(fs::read(moved).unwrap(), b"old");
+}
+
+#[test]
+fn recovery_interrupted_exchange() {
+    for stage in ["full", "prepared", "exchanged"] {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.md");
+        fs::write(&path, "before").unwrap();
+        let mut notes = Notes::new(cfg.path().into());
+        let w = notes.grant(path.clone(), true).unwrap();
+        let arg = |op: &str, w: &Value| json!({"op":op,"id":w["id"],"path":"a.md","revision":hash(b"before"),"text":"after"});
+        notes.run(arg("draft", &w)).unwrap();
+        interrupt_at(stage);
+        let error = notes.run(arg("save", &w)).unwrap_err();
+        if stage == "full" {
+            assert_eq!(error.raw_os_error(), Some(28));
+        }
+        drop(notes);
+        let mut fresh = Notes::new(cfg.path().into());
+        let next = fresh.grant(path.clone(), true).unwrap();
+        let read = fresh.run(arg("read", &next)).unwrap();
+        if stage == "exchanged" {
+            assert_eq!(read["text"], "after");
+            assert!(read["draft"].is_null());
+        } else {
+            assert_eq!(read["text"], "before");
+            assert_eq!(read["draft"]["text"], "after");
+            fresh.run(arg("save", &next)).unwrap();
+        }
+        assert_eq!(fs::read(&path).unwrap(), b"after");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+}
+#[test]
+fn attachments_are_scoped_and_recoverable() {
+    let root = tempfile::tempdir().unwrap();
+    let cfg = tempfile::tempdir().unwrap();
+    let mut n = Notes::new(cfg.path().into());
+    let id = n.grant(root.path().into(), false).unwrap()["id"].clone();
+    let paste = json!({"id":id,"op":"paste","data":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAP693mgAAAABJRU5ErkJggg=="});
+    let a = n.run(paste.clone()).unwrap();
+    let b = n.run(paste).unwrap();
+    assert_ne!(a, b);
+    assert!(n
+        .run(json!({"id":id,"op":"image","path":a}))
+        .unwrap()
+        .as_str()
+        .unwrap()
+        .starts_with("data:image/png"));
+    assert!(n
+        .run(json!({"id":id,"op":"image","path":"../outside.png"}))
+        .is_err());
+    assert!(n
+        .run(json!({"id":id,"op":"paste","data":"PHN2Zz4="}))
+        .is_err());
+    assert_eq!(
+        n.run(json!({"id":id,"op":"pending-images"}))
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+}
+#[test]
+fn rename_resume_never_overwrites_an_intervening_edit() {
+    let root = tempfile::tempdir().unwrap();
+    let cfg = tempfile::tempdir().unwrap();
+    let grant = || {
+        let mut n = Notes::new(cfg.path().into());
+        let id = n.grant(root.path().into(), false).unwrap()["id"].clone();
+        (n, id)
+    };
+    let (mut n, id) = grant();
+    fs::write(root.path().join("A.md"), "a").unwrap();
+    fs::write(root.path().join("B.md"), "changed").unwrap();
+    let op = json!({"id":id,"op":"rename","path":"A.md","to":"Z.md","edits":[{"path":"B.md","revision":hash(b"[[A]]"),"text":"[[Z]]"}]});
+    assert!(n.run(op).is_err());
+    assert_eq!(fs::read(root.path().join("B.md")).unwrap(), b"changed");
+    assert!(root.path().join("Z.md").exists());
+    fs::write(root.path().join("B.md"), "[[A]]").unwrap();
+    let (mut fresh, id) = grant();
+    fresh.run(json!({"id":id,"op":"resume-rename"})).unwrap();
+    assert_eq!(fs::read(root.path().join("B.md")).unwrap(), b"[[Z]]");
+}
+#[test]
+fn daily_and_capture_are_exclusive() {
+    let root = tempfile::tempdir().unwrap();
+    let cfg = tempfile::tempdir().unwrap();
+    let mut n = Notes::new(cfg.path().into());
+    let id = n.grant(root.path().into(), false).unwrap()["id"].clone();
+    for path in ["Daily Notes/2026-01-02.md", "Inbox/entry.md"] {
+        let create = json!({"id":id,"op":"ensure","path":path,"text":"first"});
+        n.run(create.clone()).unwrap();
+        n.run(create).unwrap();
+        assert_eq!(fs::read(root.path().join(path)).unwrap(), b"first");
+    }
+}
+#[test]
+fn capture_retries_are_account_bound_and_never_silently_succeed_without_a_folder() {
+    let root = tempfile::tempdir().unwrap();
+    let cfg = tempfile::tempdir().unwrap();
+    let mut n = Notes::new(cfg.path().into());
+    let key = "12345678-1234-1234-1234-123456789abc";
+    let mut capture = json!({"op":"capture","key":key,"owner":"one","text":"Unique quote"});
+    assert!(n.bridge(&capture).is_err());
+    n.bridge(&json!({"op":"capture-draft","owner":"one","data":{"key":key,"body":"Unique quote"}}))
+        .unwrap();
+    let mut n = Notes::new(cfg.path().into());
+    assert_eq!(
+        n.bridge(&json!({"op":"capture-draft","owner":"one"}))
+            .unwrap()["key"],
+        key
+    );
+    assert!(n
+        .bridge(&json!({"op":"capture-draft","owner":"two"}))
+        .unwrap()
+        .is_null());
+    let id = n.grant(root.path().into(), false).unwrap()["id"].clone();
+    capture["id"] = id.clone();
+    n.bridge(&json!({"op":"pair","id":id,"owner":"one"}))
+        .unwrap();
+    n.bridge(&capture).unwrap();
+    n.bridge(&capture).unwrap();
+    assert_eq!(fs::read_dir(root.path().join("Inbox")).unwrap().count(), 1);
+    capture["owner"] = json!("two");
+    assert!(n.bridge(&capture).is_err());
+    n.bridge(&json!({"op":"intent","owner":"one","data":{"refs":[{"kind":"topic","id":"t"}]}}))
+        .unwrap();
+    assert!(n
+        .bridge(&json!({"op":"intent","owner":""}))
+        .unwrap()
+        .is_null());
+    assert!(n.bridge(&json!({"op":"intent","owner":"one"})).unwrap()["refs"].is_array());
+}
+
+#[test]
+fn switching_accounts_revokes_automatic_workspace_and_intent() {
+    let root = tempfile::tempdir().unwrap();
+    let cfg = tempfile::tempdir().unwrap();
+    let mut n = Notes::new(cfg.path().into());
+    let id = n.grant(root.path().into(), false).unwrap()["id"].clone();
+    n.bind_account(Some("first".into()));
+    assert_eq!(n.active.as_ref().unwrap().id, id);
+    n.dropped = Some(root.path().into());
+    n.intent = Some(("first".into(), json!({"title":"private"})));
+    n.bind_account(None);
+    assert!(n.active.is_none() && n.dropped.is_none() && n.intent.is_none());
+    n.bind_account(Some("second".into()));
+    assert!(n.run(json!({"op":"library","id":id})).is_err());
+    assert!(n
+        .authorized_bridge(&json!({"op":"capture-draft","owner":"first"}))
+        .is_err());
+}

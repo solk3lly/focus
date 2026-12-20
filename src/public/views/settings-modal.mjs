@@ -21,7 +21,7 @@ import {
   listAllThemes,
   validateThemePack,
 } from "../../shared/theme-packs.mjs";
-import {deriveAccentTokens, mixHex, normalizeHex} from "../../shared/color-contrast.mjs";
+import {contrastRatio, deriveAccentTokens, mixHex, normalizeHex} from "../../shared/color-contrast.mjs";
 import {parseCustomCssTokens} from "../../shared/custom-css.mjs";
 import {DEFAULT_SHORTCUT_BINDINGS} from "../core/shortcuts.mjs";
 import {
@@ -72,6 +72,7 @@ export function mountSettingsModal({
   dialog,
   getClient,
   getUserSettings,
+  getColorWarning = () => "",
   getContext = () => ({}),
   saveUserSettings,
   persistClientState,
@@ -85,6 +86,8 @@ export function mountSettingsModal({
   onSignOut = null,
   onNotify = () => {},
 } = {}) {
+  const desktopHost = globalThis.focusDesktop;
+  const profile = desktopHost?.profile;
   const controller = createSettingsController({
     getClient,
     getUserSettings,
@@ -97,6 +100,16 @@ export function mountSettingsModal({
     onSaved,
   });
 
+  if(profile) desktopHost.settingsBusy = () => dialog.open && (saving || controller.getStatus().dirty);
+  let releaseProgress;
+  function profilePreview(raw) {
+    const current = controller.resolvedDraft().values;
+    if(!profile)return previewPreferencesImport(raw,current);
+    const {preferences,warnings}=desktopHost.decodeProfile(raw);
+    const changes=Object.entries(preferences).filter(([key,v])=>JSON.stringify(v)!==JSON.stringify(current[key]))
+      .map(([key,after])=>({key,before:current[key],after}));
+    return {ok:true,changes,skippedKeys:warnings};
+  }
   let activeSection = "appearance";
   let searchQuery = "";
   let saving = false;
@@ -112,6 +125,7 @@ export function mountSettingsModal({
     pendingImport: null,
     importError: "",
     importNotice: "",
+    colorWarning: getColorWarning?.() || "",
   };
 
   function currentLocale(status = controller.getStatus()) {
@@ -232,7 +246,15 @@ export function mountSettingsModal({
       });
 
     const scrollTop = pane.scrollTop;
+    if(profile?.damaged)banners.push('<div class="settings-banner is-warning">Settings file damaged. Restore a previous profile in Privacy or save a new profile.</div>');
+    if(profile?.pendingStudy)banners.push('<div class="settings-banner is-warning">Study settings pending · <button type="button" data-action="retry-profile">Retry</button></div>');
+    releaseProgress?.();
     pane.innerHTML = banners.join("") + body;
+    const mount=pane.querySelector("[data-folder-progress]");
+    if(mount)releaseProgress=desktopHost?.mountProgress?.(mount,status.resolved.values.folderProgress,value=>{
+      controller.setValue("folderProgress",value);
+      updateChrome(controller.getStatus());
+    });
     pane.scrollTop = scrollTop;
   }
 
@@ -284,6 +306,13 @@ export function mountSettingsModal({
           ? tSettings(locale, "resetCategoryCount", {count})
           : tSettings(locale, "resetCategory");
       }
+    }
+
+    const colorWarnEl = dialog.querySelector("[data-color-warning]");
+    if (colorWarnEl) {
+      const msg = uiState.colorWarning || "";
+      colorWarnEl.textContent = msg;
+      colorWarnEl.hidden = !msg;
     }
 
     // Update footer status and buttons
@@ -433,9 +462,26 @@ export function mountSettingsModal({
     return all.find(p => p.id === (values.themeId || values.accent)) ?? all[0];
   }
 
+  function updateContrastPill(pill, fgHex, bgHex) {
+    if (!pill) return;
+    const fg = normalizeHex(fgHex);
+    const bg = normalizeHex(bgHex || pill.dataset.contrastBg);
+    if (!fg || !bg) {
+      pill.textContent = "";
+      pill.hidden = true;
+      pill.classList.remove("is-low");
+      return;
+    }
+    const ratio = contrastRatio(fg, bg);
+    pill.textContent = `${ratio.toFixed(1)}:1`;
+    pill.classList.toggle("is-low", ratio < 4.5);
+    pill.hidden = false;
+  }
+
   function applyThemeStudioFromDom() {
     const editor = dialog.querySelector("[data-theme-studio-editor]");
     if (!editor) return;
+    const locale = currentLocale();
     const id = editor.dataset.themeStudioEditor;
     const values = controller.resolvedDraft().values;
     const list = structuredClone(values.customThemes ?? []);
@@ -445,14 +491,25 @@ export function mountSettingsModal({
     const pack = list[idx];
     const nameInput = editor.querySelector("[data-studio-name]");
     const nextName = String(nameInput?.value ?? "").trim().slice(0, 80);
-    if (nextName) pack.name = nextName;
+    if (!nextName) {
+      uiState.themeNotice = tSettings(locale, "invalidValue");
+      renderFull();
+      return;
+    }
+    pack.name = nextName;
 
+    const invalidTokens = [];
     for (const mode of ["light", "dark"]) {
       const next = {...pack[mode]};
       for (const inp of editor.querySelectorAll(`[data-studio-hex-mode="${mode}"]`)) {
         const tok = inp.dataset.studioHexToken;
-        const hex = normalizeHex(inp.value.trim());
-        if (tok && hex) next[tok] = hex;
+        const raw = inp.value.trim();
+        const hex = normalizeHex(raw);
+        if (!hex) {
+          invalidTokens.push(`${mode} ${tok || "colour"}`);
+          continue;
+        }
+        if (tok) next[tok] = hex;
       }
       const derived = deriveAccentTokens(next.accent, mode, next.panel);
       pack[mode] = {
@@ -465,6 +522,12 @@ export function mountSettingsModal({
       };
     }
 
+    if (invalidTokens.length) {
+      uiState.themeNotice = `${tSettings(locale, "invalidValue")} (${invalidTokens.join(", ")})`;
+      renderFull();
+      return;
+    }
+
     const validated = validateThemePack(pack);
     if (!validated.ok) {
       uiState.themeNotice = validated.errors.join(" · ");
@@ -472,8 +535,9 @@ export function mountSettingsModal({
       return;
     }
     list[idx] = validated.pack;
-    uiState.editingThemeId = null;
-    uiState.themeNotice = validated.warnings.join(" · ") || tSettings(currentLocale(), "themeAdded");
+    // Keep the studio open when contrast warnings exist so the user can adjust colours immediately.
+    uiState.editingThemeId = validated.warnings.length ? pack.id : null;
+    uiState.themeNotice = validated.warnings.join(" · ") || tSettings(locale, "themeAdded");
     controller.setValue("customThemes", list);
     renderFull();
   }
@@ -554,9 +618,21 @@ export function mountSettingsModal({
       updateChrome(st);
       return;
     }
-    if (isCommit && def.control === "color-hex") {
-      renderFull();
-      return;
+    if (def.control === "color-hex") {
+      if (isCommit) {
+        renderFull();
+        return;
+      }
+      const picker = dialog.querySelector(`[data-control="color-picker"][data-for-key="${CSS.escape(key)}"]`);
+      if (picker && check.value) picker.value = check.value;
+      if (key === "bgHex") {
+        for (const k of ["accentHex", "fgHex", "mutedHex"]) {
+          const pill = dialog.querySelector(`[data-contrast-for="${k}"]`);
+          updateContrastPill(pill, st.resolved.values[k], check.value);
+        }
+      } else {
+        updateContrastPill(dialog.querySelector(`[data-contrast-for="${CSS.escape(key)}"]`), check.value, st.resolved.values.bgHex);
+      }
     }
     updateFieldError(key, st);
     updateChrome(st);
@@ -585,8 +661,21 @@ export function mountSettingsModal({
       controller.setValue(key, hex);
       const textInput = dialog.querySelector(`input[data-setting-key="${CSS.escape(key)}"]`);
       if (textInput) textInput.value = hex;
-      if (isCommit) renderFull();
-      else updateChrome(controller.getStatus());
+      if (isCommit) {
+        renderFull();
+        return;
+      }
+      const st = controller.getStatus();
+      if (key === "bgHex") {
+        for (const k of ["accentHex", "fgHex", "mutedHex"]) {
+          const pill = dialog.querySelector(`[data-contrast-for="${k}"]`);
+          updateContrastPill(pill, st.resolved.values[k], hex);
+        }
+      } else {
+        updateContrastPill(dialog.querySelector(`[data-contrast-for="${CSS.escape(key)}"]`), hex, st.resolved.values.bgHex);
+      }
+      updateFieldError(key, st);
+      updateChrome(st);
       return;
     }
 
@@ -599,8 +688,20 @@ export function mountSettingsModal({
         delete current[subKey];
         controller.clearError(key);
         controller.setValue(key, current);
-        if (isCommit) renderFull();
-        else updateChrome(controller.getStatus());
+        if (isCommit) {
+          renderFull();
+          return;
+        }
+        const st = controller.getStatus();
+        if (subKey === "bgHex") {
+          for (const k of ["accentHex", "fgHex", "mutedHex"]) {
+            updateContrastPill(dialog.querySelector(`[data-mode-contrast-for="${CSS.escape(key)}:${k}"]`), current[k], "");
+          }
+        } else {
+          updateContrastPill(dialog.querySelector(`[data-mode-contrast-for="${CSS.escape(key)}:${CSS.escape(subKey)}"]`), "", current.bgHex);
+        }
+        updateFieldError(key, st);
+        updateChrome(st);
         return;
       }
       const hex = normalizeHex(val);
@@ -616,10 +717,20 @@ export function mountSettingsModal({
       if (control === "mode-override-picker") {
         const sibling = target.parentElement?.querySelector('[data-control="mode-override-hex"]');
         if (sibling) sibling.value = hex;
+      } else {
+        const sibling = target.parentElement?.querySelector('[data-control="mode-override-picker"]');
+        if (sibling) sibling.value = hex;
       }
       if (isCommit) renderFull();
       else {
         const st = controller.getStatus();
+        if (subKey === "bgHex") {
+          for (const k of ["accentHex", "fgHex", "mutedHex"]) {
+            updateContrastPill(dialog.querySelector(`[data-mode-contrast-for="${CSS.escape(key)}:${k}"]`), current[k], hex);
+          }
+        } else {
+          updateContrastPill(dialog.querySelector(`[data-mode-contrast-for="${CSS.escape(key)}:${CSS.escape(subKey)}"]`), hex, current.bgHex);
+        }
         updateFieldError(key, st);
         updateChrome(st);
       }
@@ -634,8 +745,13 @@ export function mountSettingsModal({
         delete current[day];
         controller.clearError("dailyGoalsByWeekday");
         controller.setValue("dailyGoalsByWeekday", current);
-        if (isCommit) renderFull();
-        else updateChrome(controller.getStatus());
+        if (isCommit) {
+          renderFull();
+          return;
+        }
+        const st = controller.getStatus();
+        updateFieldError("dailyGoalsByWeekday", st);
+        updateChrome(st);
         return;
       }
       const n = Number(str);
@@ -730,6 +846,9 @@ export function mountSettingsModal({
         if (control === "subject-color-picker") {
           const sibling = target.parentElement?.querySelector('[data-control="subject-color-hex"]');
           if (sibling) sibling.value = hex;
+        } else {
+          const sibling = target.parentElement?.querySelector('[data-control="subject-color-picker"]');
+          if (sibling) sibling.value = hex;
         }
       }
       if (!entry.colorHex && !entry.icon) delete visuals[subjectId];
@@ -775,12 +894,21 @@ export function mountSettingsModal({
 
     if (control === "theme-file-input") {
       const file = target.files?.[0];
-      if (!file || file.size > 8192) return;
+      target.value = "";
+      if (!file) return;
+      if (file.size > 8192) {
+        uiState.themeNotice = tSettings(currentLocale(), "invalidValue");
+        renderFull();
+        return;
+      }
       file.text().then(text => {
         uiState.themeImportText = text;
-        const ta = dialog.querySelector("[data-theme-import-input]");
-        if (ta) ta.value = text;
-      }).catch(() => {});
+        uiState.themeNotice = "";
+        renderFull();
+      }).catch(() => {
+        uiState.themeNotice = tSettings(currentLocale(), "invalidValue");
+        renderFull();
+      });
       return;
     }
 
@@ -790,7 +918,7 @@ export function mountSettingsModal({
       if (!file) return;
       const load = file.size > 262144 ? Promise.resolve("") : file.text();
       load.then(text => {
-        const preview = previewPreferencesImport(text, controller.resolvedDraft().values);
+        const preview = profilePreview(text);
         uiState.importNotice = "";
         if (!preview.ok) {
           uiState.pendingImport = null;
@@ -801,6 +929,7 @@ export function mountSettingsModal({
         }
         renderFull();
       }).catch(() => {
+        uiState.pendingImport = null;
         uiState.importError = tSettings(currentLocale(), "invalidValue");
         renderFull();
       });
@@ -906,21 +1035,29 @@ export function mountSettingsModal({
         renderFull();
         return;
       case "theme-create": {
-        const values = controller.resolvedDraft().values;
-        const next = duplicateTheme(listAllThemes()[0], values.customThemes);
-        next.name = `${next.name.replace(/ copy$/, "")} ${values.customThemes.length + 1}`;
-        uiState.editingThemeId = next.id;
-        uiState.themeNotice = "";
-        controller.batchSet({customThemes: [...values.customThemes, next], themeId: next.id});
+        try {
+          const values = controller.resolvedDraft().values;
+          const next = duplicateTheme(listAllThemes()[0], values.customThemes);
+          next.name = `${next.name.replace(/ copy$/, "")} ${values.customThemes.length + 1}`;
+          uiState.editingThemeId = next.id;
+          uiState.themeNotice = "";
+          controller.batchSet({customThemes: [...values.customThemes, next], themeId: next.id});
+        } catch (err) {
+          uiState.themeNotice = err?.message || tSettings(locale, "invalidValue");
+        }
         renderFull();
         return;
       }
       case "theme-duplicate": {
-        const values = controller.resolvedDraft().values;
-        const next = duplicateTheme(selectedThemePack(), values.customThemes);
-        uiState.editingThemeId = null;
-        uiState.themeNotice = tSettings(locale, "themeAdded");
-        controller.batchSet({customThemes: [...values.customThemes, next], themeId: next.id});
+        try {
+          const values = controller.resolvedDraft().values;
+          const next = duplicateTheme(selectedThemePack(), values.customThemes);
+          uiState.editingThemeId = null;
+          uiState.themeNotice = tSettings(locale, "themeAdded");
+          controller.batchSet({customThemes: [...values.customThemes, next], themeId: next.id});
+        } catch (err) {
+          uiState.themeNotice = err?.message || tSettings(locale, "invalidValue");
+        }
         renderFull();
         return;
       }
@@ -953,11 +1090,15 @@ export function mountSettingsModal({
         return;
       }
       case "theme-share": {
-        const code = encodeThemeCode(selectedThemePack());
-        uiState.themeImportOpen = true;
-        uiState.themeImportText = code;
-        uiState.themeNotice = tSettings(locale, "themeCodeCopied");
-        try { await navigator.clipboard?.writeText(code); } catch { /* shown in box */ }
+        try {
+          const code = encodeThemeCode(selectedThemePack());
+          uiState.themeImportOpen = true;
+          uiState.themeImportText = code;
+          uiState.themeNotice = tSettings(locale, "themeCodeCopied");
+          try { await navigator.clipboard?.writeText(code); } catch { /* shown in box */ }
+        } catch (err) {
+          uiState.themeNotice = err?.message || tSettings(locale, "invalidValue");
+        }
         renderFull();
         return;
       }
@@ -988,10 +1129,16 @@ export function mountSettingsModal({
           nextList = list.map(x => x.id === p.id ? p : x);
           nextId = p.id;
         } else {
-          const copy = duplicateTheme(p, list);
-          copy.name = p.name;
-          nextList = [...list, copy];
-          nextId = copy.id;
+          try {
+            const copy = duplicateTheme(p, list);
+            copy.name = p.name;
+            nextList = [...list, copy];
+            nextId = copy.id;
+          } catch (err) {
+            uiState.themeNotice = err?.message || tSettings(locale, "invalidValue");
+            renderFull();
+            return;
+          }
         }
         uiState.themeImportOpen = false;
         uiState.themeImportText = "";
@@ -1140,8 +1287,22 @@ export function mountSettingsModal({
         return;
       }
       case "settings-export-json":
+        if(profile){
+          try{await profile.export()}catch(error){saveErrorMsg=String(error);renderFull()}
+          return;
+        }
         downloadFile(preferencesDownload(getClient?.() ?? {}, getUserSettings?.() ?? {}));
         return;
+      case "retry-profile":
+        if (controller.getStatus().dirty) return;
+        await profile.retry();
+        controller.open({...getUserSettings?.(), ...profile.goals});
+        renderFull();
+        return;
+      case "restore-profile":
+        try {uiState.pendingImport=profilePreview({version:1,preferences:await profile.backup()});uiState.importError=""}
+        catch {uiState.importError="No valid settings backup available."}
+        renderFull();return;
       case "settings-import-json":
         dialog.querySelector('[data-control="preferences-file"]')?.click();
         return;
@@ -1263,9 +1424,18 @@ export function mountSettingsModal({
       uiState.pendingImport = null;
       uiState.importError = "";
       uiState.importNotice = "";
-      controller.open(userSettings);
+      uiState.colorWarning = getColorWarning?.() || "";
+      controller.open(profile ? {...(userSettings??getUserSettings?.()),...profile.goals} : userSettings);
       renderFull(true);
       if (!dialog.open) dialog.showModal();
+    },
+    setColorWarning(message = "") {
+      uiState.colorWarning = String(message || "");
+      const colorWarnEl = dialog.querySelector("[data-color-warning]");
+      if (colorWarnEl) {
+        colorWarnEl.textContent = uiState.colorWarning;
+        colorWarnEl.hidden = !uiState.colorWarning;
+      }
     },
     refreshExternal(userSettings = null) {
       if (!dialog.open) return;

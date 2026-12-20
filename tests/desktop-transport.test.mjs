@@ -192,6 +192,7 @@ test("Desktop settings keeps failed update message visible and manages launch at
   const state = {phase:"ready",version:"0.1.4",next:"0.1.5",installable:true};
   let Settings;
   let autostartChecks = 0, autostartWrites = [];
+  let shortcuts = "";
   globalThis.document = {documentElement:{lang:"en-GB"}};
   globalThis.HTMLElement = class {
     isConnected = true;
@@ -210,7 +211,7 @@ test("Desktop settings keeps failed update message visible and manages launch at
   });
   registerSettings(async (command, args) => {
     if (command === "update_status") return state;
-    if (command === "shortcut_status") return "";
+    if (command === "shortcut_status") return shortcuts;
     if (command === "launch_at_login") {
       if (args?.enabled === null) { autostartChecks++; return true; }
       autostartWrites.push(args.enabled);
@@ -236,9 +237,11 @@ test("Desktop settings keeps failed update message visible and manages launch at
   assert.equal(loginStatus.textContent, "Saved");
 
   settings.attrs["data-locale"] = "es-ES";
+  shortcuts = "unavailable";
   settings.refreshLocale();
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(nodes['[data-label="autostart"]'].textContent, "Abrir automáticamente al iniciar sesión en el sistema");
+  assert.match(nodes.small.textContent, /Quick Capture/);
 });
 
 test("Native clock forwards trayMode, quiet hours, overtime deadline, and localized defaults", async () => {

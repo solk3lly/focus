@@ -221,7 +221,7 @@
   outline-offset: 3px;
 }
 @media (prefers-reduced-motion: reduce) {
-  :where(.button,.btn,#submit) { transition: none; }
+  :root:not([data-motion="off"]) :where(.button,.btn,#submit) { transition: none; }
 }
 
 /* Workspace notifications and bottom navigation share geometry, each app supplies its palette. */

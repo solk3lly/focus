@@ -2,11 +2,23 @@
 
 Release history is organized by product, newest first. All publication timestamps use **UTC** (note that `v0.1.4` and `v0.1.5` fall on `2026-12-20` in `UTC+08:00`).
 
-GitHub branches have separate histories. `main` tracks the Web app, `desktop` tracks Focus Desktop (`v0.1.2`–`v0.1.9`), and `improvements/study-workflows` points to `v0.1.4` (`88921a2`).
+GitHub branches have separate histories. `main` tracks the Web app, `desktop` tracks Focus Desktop, and `improvements/study-workflows` points to `v0.1.4` (`88921a2`).
 
 ## Focus Desktop
 
 Desktop release assets (`focus-linux-x86_64`, `focus-linux-x86_64.sig`, `latest.json`) are updates for **existing Linux x86-64 installations** requiring local PostgreSQL. They are not first-time installers. Automatic GitHub source archives are repository snapshots, not Desktop installers.
+
+### v0.2.0 — 2026-12-20 UTC
+
+**Dot & Dash brings local Markdown notes to Focus Desktop.**
+
+- Open a folder, search by text or tag, follow backlinks and switch between source, live preview and reading views. Preview equations and local images, then export a PDF.
+- Pair a folder with a study account to save passages from Odd Subject Reader with a link to the source. Revisit notes from Focus session details and Daily Notes.
+- Open Quick Capture from the tray even when desktop shortcuts are unavailable. Keep a draft if the destination folder is missing.
+- Local notes and Settings work while PostgreSQL is offline. Focus and Odd Subject still require the local database.
+- Fixed Appearance and Themes across all 71 theme packs: readable light-mode sidebar/chrome, accent, raised surface, danger, and Ruang control-border contrast; Settings `.button-light:hover` override; stretched color/search/icon button heights; `themeId` reset preserving custom themes; `customCss` inline precedence; `separateModeThemes` hiding global hex overrides; Odd Subject light/dark preview switching; live contrast warning banner; Theme Studio validation and 24-theme limit handling; live picker/hex sync and error clearing; `reduceMotion: "off"`, `contentFont`/`contentFontScale`, ring `timerFontScale`, and Settings `glassOpacity`; plus `theme-boot.js` on Odd Subject.
+
+Existing web notes stay where they are. Back up your files before using the optional offline migration tool.
 
 ### v0.1.9 — 2026-12-20 UTC
 

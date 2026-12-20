@@ -64,3 +64,55 @@ test("local font IDs and layout preferences are reversible", () => {
   apply({}, {safeMode: true});
   assert.equal(root.dataset.motion, undefined);
 });
+
+test("customCss overrides inline theme tokens and separateModeThemes ignores hidden global hex overrides", () => {
+  const styleNodes = new Map();
+  const css = {};
+  const root = {
+    dataset: {resolvedMode: "light", accent: "spruce"},
+    style: {
+      getPropertyValue: k => css[k] ?? "",
+      setProperty: (k, v) => { css[k] = v; },
+      removeProperty: k => { delete css[k]; },
+    },
+    ownerDocument: {
+      head: {appendChild: el => { styleNodes.set(el.id, el); }},
+      getElementById: id => styleNodes.get(id) ?? null,
+      createElement: () => ({id: "", textContent: ""}),
+    },
+  };
+  const cust = installCustomization({root, product: "focus", getSettings: () => ({})});
+  cust.apply({themeId: "lunar-graphite", customCss: "--accent: #0f766e;"});
+  assert.equal(css["--accent"], "#0f766e");
+  assert.match(styleNodes.get("focus-custom-tokens")?.textContent ?? "", /--accent: #0f766e;/);
+
+  cust.apply({separateModeThemes: true, accentHex: "#ff0000", lightOverrides: {}, darkOverrides: {}});
+  assert.equal(css["--accent"], undefined);
+
+  cust.apply({separateModeThemes: true, accentHex: "#ff0000", lightOverrides: {accentHex: "#123456"}});
+  assert.equal(css["--accent"], "#123456");
+
+  cust.apply({}, {safeMode: true});
+  assert.equal(css["--accent"], undefined);
+  assert.equal(styleNodes.get("focus-custom-tokens")?.textContent ?? "", "");
+});
+
+test("Odd Subject mode switch followed by dispose prevents clearing back to stale light tokens", () => {
+  const css = {"--paper": "#f8f7f2"};
+  const root = {
+    dataset: {resolvedMode: "light"},
+    style: {
+      getPropertyValue: k => css[k] ?? "",
+      setProperty: (k, v) => { css[k] = v; },
+      removeProperty: k => { delete css[k]; },
+    },
+  };
+  const cust = installCustomization({root, product: "odd-subject", getSettings: () => ({themeId: "spruce"})});
+  assert.equal(css["--paper"], "#fcfcf8");
+  // Simulate applyOddSurfaceMode disposing before applying dark base palette
+  cust.dispose();
+  root.dataset.resolvedMode = "dark";
+  css["--paper"] = "#161e26";
+  cust.preview({themeId: ""});
+  assert.equal(css["--paper"], "#161e26");
+});

@@ -641,6 +641,7 @@ function topicWorkspace(topic) {
     ${meta?.prerequisites?.length ? `<p>${text('prerequisites')} ${meta.prerequisites.map(link).join('')}</p>` : ''}
     ${next ? `<p>${t('Berikutnya','Up next')} ${link(next.id)}</p>`:''}
     ${related.length ? `<p>${t('Topik terkait','Related topics')} ${related.map(r=>link(r.id)).join('')}</p>`:''}
+    ${globalThis.focusDesktop?.bridge?`<button data-dd-kind="topic" data-dd-id="${esc(topic.id)}" data-dd-title="${esc(topic.title)}">Dot &amp; Dash · Related notes</button>`:''}
     <topic-history data-id="${esc(topic.id)}"></topic-history>`;
 }
 function detailView() {
@@ -701,16 +702,28 @@ function visitDetail(next) {
 let oddUserSettings = {};
 let oddFocusSubjects = [];
 let oddLastProductTracked = false;
+let oddColorWarning = '';
+let oddSurfaceMode = null;
+let oddSettingsModal = null;
 const oddCustomization = installCustomization({
   root: document.documentElement,
   product: 'odd-subject',
   getSettings: () => getEffectiveSettings({userSettings: oddUserSettings}).values,
+  onWarning: message => {
+    oddColorWarning = message;
+    oddSettingsModal?.setColorWarning?.(message);
+  },
 });
 
 function applyOddSurfaceMode(appearanceVal, accentVal) {
   const mode = appearanceVal === 'auto'
     ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
     : appearanceVal;
+  // Clear cached pre-switch inline tokens before writing the new mode palette so clear() never reverts to the previous mode.
+  if (oddSurfaceMode !== mode) {
+    oddCustomization.dispose();
+    oddSurfaceMode = mode;
+  }
   document.documentElement.dataset.appearance = appearanceVal;
   document.documentElement.dataset.accent = accentVal;
   document.documentElement.dataset.resolvedMode = mode;
@@ -725,11 +738,12 @@ function applyOddSurfaceMode(appearanceVal, accentVal) {
 }
 
 const oddSettingsDialog = document.querySelector('#settings-dialog');
-const oddSettingsModal = oddSettingsDialog
+oddSettingsModal = oddSettingsDialog
   ? mountSettingsModal({
       dialog: oddSettingsDialog,
       getClient: () => getClientState(),
       getUserSettings: () => oddUserSettings,
+      getColorWarning: () => oddColorWarning,
       getContext: () => ({
         subjects: oddFocusSubjects,
         userEmail: cloud.enabled ? createAccountAuth().getUserEmail() : '',

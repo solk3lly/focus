@@ -135,3 +135,11 @@ body[data-timer-view="compact"] .timer-views { margin:0; }
 body[data-timer-view="compact"] .timer-stage :is(.timer-orbit,.timer-intention,.mode-picker) { display:none; }
 body[data-timer-view="compact"] .timer-stage .timer-actions { gap:6px; flex-wrap:wrap; }
 body[data-timer-view="compact"] .timer-stage .button { padding:6px 10px; min-height:32px; }
+.dd-capture {width:min(92vw,520px);color:var(--ink,#223);background:var(--panel,#fff);border:1px solid var(--line,#aaa);padding:22px;border-radius:16px;margin:auto;box-shadow:0 10px 48px #0002;overflow-wrap:anywhere}
+.dd-capture[open]{display:grid;gap:14px}
+.dd-capture::backdrop{background:#17202b55}
+.dd-capture textarea{width:100%;min-height:9em;font:inherit;line-height:1.55;background:var(--canvas);border:1px solid var(--line,#aaa);color:inherit;border-radius:8px;padding:10px}
+.dd-capture footer{display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap}
+.dd-capture button,button[data-dd-kind]{font:inherit;font-size:14px;cursor:pointer;border:1px solid var(--line,#bbb);background:var(--panel,#fff);color:var(--ink,#223);border-radius:8px;padding:8px 12px}
+.dd-capture [data-save]{background:var(--accent,#184b37);color:var(--accent-ink,#fff)}
+.dd-capture button:disabled{opacity:.55}

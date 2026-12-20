@@ -4,6 +4,12 @@ const {normalizeSettingsLocale, tSettings} = await import(sharedPrefix + "settin
 const t = (id, en) => document.documentElement.lang.startsWith("id") ? id : en;
 
 export const releaseNotes = {
+  "0.2.0": () => [
+    t("Buka folder Markdown di Dot & Dash. Cari catatan berdasarkan isi atau tag, lihat pratinjau rumus, dan ekspor ke PDF.", "Open a Markdown folder in Dot & Dash. Search by text or tag, preview equations and export to PDF."),
+    t("Pasangkan folder dengan akun belajar untuk menyimpan kutipan Reader dan menelusuri catatan dari sesi Focus atau Daily Notes.", "Pair a folder with your study account to save Reader passages and find related notes from Focus sessions or Daily Notes."),
+    t("Gunakan Quick Capture dari tray. Catatan lokal dan Pengaturan tetap tersedia saat PostgreSQL tidak aktif.", "Use Quick Capture from the tray. Local notes and Settings stay available when PostgreSQL is offline."),
+    t("Memperbaiki kontras bilah samping, tombol saat diarahkan, pratinjau warna, Theme Studio, dan token gaya kustom di Pengaturan Tampilan dan Tema untuk seluruh paket tema.", "Fixed sidebar contrast, button hover states, colour previews, Theme Studio validation, and custom style token precedence in Appearance and Themes across all theme packs.")
+  ],
   "0.1.9": () => [
     t("Satu sistem Pengaturan terpadu untuk Focus, Odd Subject, dan Desktop dengan navigasi bilah samping berikon, 12 kategori jelas tanpa singkatan, draf pratinjau langsung, urungkan, konfirmasi batal, dan lokalisasi 6 bahasa.", "One unified Settings system across Focus, Odd Subject, and Desktop with icon sidebar navigation, 12 clear categories without abbreviations, live preview drafts, undo, discard confirmation, and full 6-language copy."),
     t("Setiap pengaturan kompleks kini memakai kontrol visual manusiawi (galeri tema, studio warna, chip hari istirahat, perekam tombol pintasan, pemilih waktu jam tenang, urutan kartu dan menu, pemilih zona waktu) serta seluruh fitur terhubung nyata end-to-end.", "Every complex setting now uses dedicated visual controls (theme gallery, colour studio, rest-day chips, shortcut key recorder, quiet-hours time pickers, card and navigation reorderers, searchable time zone picker) wired end-to-end."),
@@ -266,7 +272,12 @@ export function registerSettings(invoke, restartBlock = () => null) {
           "": tSettings(l, "desktopSuggestedShortcuts"),
           pending: tSettings(l, "desktopShortcutsPending"),
           stopping: "…",
-          unavailable: tSettings(l, "desktopShortcutsUnavailable"),
+          unavailable: tSettings(l, "desktopShortcutsUnavailable") + " " + ({
+            "id-ID": "Pilih Quick Capture di menu tray.",
+            "es-ES": "Usa Quick Capture en la bandeja del sistema.",
+            "fr-FR": "Utilisez Quick Capture dans la zone de notification.",
+            "ru-RU": "Выберите Quick Capture в системном трее.",
+          }[l] ?? "Choose Quick Capture in the system tray."),
         })[shortcuts] ?? shortcuts;
         keys.onclick = () => run("shortcuts_enable", {enable: !enabled});
         if (this.isConnected) this.timeout = setTimeout(refresh, activePhases.includes(state.phase) ? 200 : 1200);

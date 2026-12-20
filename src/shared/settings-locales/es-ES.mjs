@@ -226,7 +226,7 @@ export default {
     },
     accent: {
       label: "Color de acento base",
-      description: "Selecciona una paleta de acento integrada de Focus. Elegir un acento base borra el paquete de tema personalizado.",
+      description: "Selecciona una paleta de acento integrada de Focus. Elegir un acento base borra el paquete de tema seleccionado.",
       choices: {spruce: "Verde Abeto", cobalt: "Azul Cobalto", ochre: "Ocre Cálido"},
     },
     themeId: {label: "Paquete de tema", description: "Aplica una paleta coordinada Clara y Oscura en Focus y Odd Subject."},

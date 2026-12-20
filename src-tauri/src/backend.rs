@@ -120,6 +120,7 @@ pub struct Backend {
     attempts: u32,
     reset: Instant,
     catalog: Catalog,
+    pub account: Option<String>,
     pub session: Option<String>,
 }
 impl Backend {
@@ -136,6 +137,7 @@ impl Backend {
             reset: Instant::now(),
             catalog: Catalog::new(),
             session: None,
+            account: None,
         }
     }
     fn login(&mut self, signup: bool, body: &Value) -> Outcome {
@@ -216,6 +218,7 @@ impl Backend {
             return Err(error.into());
         }
         self.digest = Some(digest);
+        self.account = Some(user.clone());
         self.session = Some(id.clone());
         Ok(Reply::ok(
             json!({"user":{"id":user,"email":email},"sessionId":id}),
@@ -289,11 +292,13 @@ impl Backend {
             return Err(invalid());
         };
         tx.commit()?;
+        self.account = Some(user);
         self.session = Some(id);
         Ok(reply)
     }
 
     fn forget(&mut self) {
+        self.account = None;
         self.session = None;
         self.digest = None;
         // The database has already revoked the token. A locked keyring cannot

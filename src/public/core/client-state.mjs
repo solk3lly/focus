@@ -163,6 +163,9 @@ function applyMerge(base, patch) {
 }
 
 function notify(source = "local") {
+  if (source === "remote" || source === "reset") {
+    currentState = globalThis.focusDesktop?.applyPreferences?.(currentState) ?? currentState;
+  }
   globalThis.focusClientState = currentState;
   for (const listener of listeners) {
     try { listener(currentState, source); } catch { /* listener errors must not break sync */ }
@@ -278,13 +281,36 @@ export function patchClientState(patch, options = {}) {
   currentState = applyMerge(currentState, patch);
   notify("local");
   if (options.persist === false) return Promise.resolve(true);
+  const desktop = globalThis.focusDesktop;
+  let localSave;
+  if(desktop?.splitPatch){
+    const {local,remote}=desktop.splitPatch(patch,currentState);
+    patch=remote;
+    if(Object.keys(local).length){
+      const save=()=>desktop.profile.saveDirect(local).then(()=>{
+        desktop.preferenceError=false;
+        document.getElementById("file-retry")?.remove();
+        return true;
+      },()=>{
+        desktop.preferenceError=true;
+        const btn=document.getElementById("file-retry")||document.createElement("button");
+        btn.id="file-retry";
+        btn.textContent="Local settings not saved · Retry";
+        btn.onclick=save;
+        document.body.append(btn);
+        return false;
+      });
+      localSave=save();
+    }
+    if(!Object.keys(patch).length)return localSave??Promise.resolve(true);
+  }
   queuedPatch = combine(queuedPatch, structuredClone(patch));
   queuedOptions = {...options,sessionId:options.sessionId || globalThis.focusSession?.sessionId || globalThis.focusSessionId};
   const result = new Promise(resolve => waiters.push(resolve));
   clearTimeout(flushTimer);
   if (options.immediate || options.keepalive) void flushClientState();
   else if (!flushing) flushTimer = setTimeout(flushClientState, options.delayMs ?? 120);
-  return result;
+  return localSave ? Promise.all([localSave,result]).then(values=>values.every(Boolean)) : result;
 }
 
 if (typeof window !== "undefined") {

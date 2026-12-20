@@ -1,0 +1,194 @@
+[data-folder-progress] :is(.livePreview) {
+  background: var(--rail);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 16px;
+  display: grid;
+  gap: 12px;
+  margin-top: 8px;
+}
+[data-folder-progress] :is(.livePreview b) {
+  color: var(--accent);
+}
+[data-folder-progress] :is(.styleGrid, .paletteGrid) {
+  display: grid;
+  gap: 7px;
+  grid-template-columns: repeat(5, 1fr);
+}
+[data-folder-progress] :is(.styleGrid button, .paletteGrid button) {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  font-size: 12px;
+  min-height: 65px;
+  padding: 10px 7px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+[data-folder-progress]
+  :is(.styleGrid button[aria-pressed='true'], .paletteGrid button[aria-pressed='true']) {
+  background: var(--selected);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+[data-folder-progress] :is(.styleGrid .meter) {
+  margin-block: auto;
+}
+[data-folder-progress] :is(.paletteGrid span) {
+  display: grid;
+  place-items: center;
+  color: white;
+  height: 22px;
+  width: 100%;
+  border-radius: 6px;
+}
+[data-folder-progress] :is(.swatches) {
+  margin: 12px 0;
+}
+[data-folder-progress] :is(.swatches > div) {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 6px;
+  gap: 4px;
+}
+[data-folder-progress] :is(.controls) {
+  display: grid;
+  gap: 8px;
+  font-size: 13px;
+  padding: 8px 0;
+}
+[data-folder-progress] :is(.controls select) {
+  min-width: 120px;
+  background: var(--bg);
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+[data-folder-progress] :is(.controls label > span) {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+[data-folder-progress] :is(.prefChecks) {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  padding: 12px 0;
+  font-size: 13px;
+}
+.meter {
+  background: var(--line);
+  height: var(--thick);
+  width: 100%;
+  position: relative;
+  border-radius: var(--curve);
+  overflow: hidden;
+  flex: none;
+}
+.meter > div {
+  height: 100%;
+  border-radius: inherit;
+  transition: width 0.2s ease-out;
+  background: var(--tone);
+}
+.meter.Flow > div {
+  background-image: var(--fill);
+  background-size: 200% 100%;
+  animation: flowColor var(--tempo) linear infinite var(--direction);
+}
+.meter.Stripes > div {
+  background-image: repeating-linear-gradient(135deg, #ffffff4d 0 6px, transparent 6px 12px);
+  background-size: 17px 100%;
+  animation: moveStripes var(--tempo) linear infinite var(--direction);
+}
+.meter.Segments {
+  mask: linear-gradient(to right, #000 calc(100% - 2px), transparent 0) 0 0 / calc(100% / var(--slices))
+    100%;
+}
+.meter.Wave {
+  height: 20px;
+  background: linear-gradient(var(--line), var(--line)) center/100% 2px no-repeat;
+}
+.meter.Wave > div {
+  background: var(--wave) left center/var(--waveSize) 20px repeat-x;
+  animation: moveWave var(--tempo) linear infinite var(--direction);
+}
+.meter.pendingMeter > div {
+  position: relative;
+  animation: busyMeter 1.3s ease-in-out infinite alternate;
+}
+.meter.still > div {
+  animation: none;
+  transition: none;
+}
+@keyframes moveWave {
+  to {
+    background-position: calc(-1 * var(--waveSize)) center;
+  }
+}
+@keyframes flowColor {
+  to {
+    background-position: 200% 0;
+  }
+}
+@keyframes moveStripes {
+  to {
+    background-position: -17px 0;
+  }
+}
+@keyframes busyMeter {
+  from {
+    left: 0;
+  }
+  to {
+    left: 62%;
+  }
+}
+[data-folder-progress] {
+  width: 100%;
+  min-width: 0;
+  --bg: var(--raised);
+  --rail: var(--canvas);
+  --selected: var(--accent-tint);
+  font-size: 13px;
+}
+[data-folder-progress] h3 {
+  margin: 14px 0 7px;
+  font-size: 14px;
+}
+[data-folder-progress] :is(.swatches, .flexLine, .swatches > div, .controls label) {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+[data-folder-progress] button {
+  background: transparent;
+  color: inherit;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 6px;
+}
+[data-folder-progress] :is(.styleGrid, .paletteGrid) {
+  grid-template-columns: repeat(auto-fit, minmax(70px, 1fr));
+}
+[data-folder-progress] svg {
+  width: 15px;
+  height: 15px;
+}
+[data-folder-progress] input[type='text'] {
+  width: 68px;
+}
+[data-folder-progress] input[type='color'] {
+  width: 25px;
+}
+.settings-item:has([data-folder-progress]) {
+  display: block;
+}
+@media (prefers-reduced-motion: reduce) {
+  .meter > div {
+    animation: none !important;
+    transition: none;
+  }
+}

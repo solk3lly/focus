@@ -55,6 +55,13 @@ export function getCategoryMeta(locale, sectionId) {
 
 export function getSettingMeta(locale, key) {
   const cat = getSettingsCatalogue(locale);
+  const labels = {
+    folderProgress:["Folder progress","Progres membuka folder","Progreso de carpeta","Progression du dossier","Ход открытия папки"],
+    notesFontSize:["Editor font size","Ukuran huruf editor","Tamaño de texto","Taille du texte","Размер шрифта"],
+    dailyCalendar:["Daily Notes at midnight","Catatan harian mulai tengah malam","Notas diarias a medianoche","Notes quotidiennes à minuit","Ежедневные заметки с полуночи"],
+    notesWrap:["Wrap long lines","Bungkus baris panjang","Ajuste de línea","Retour à la ligne","Перенос строк"],
+  };
+  if (Object.hasOwn(labels,key)) return {label:"Dot & Dash · "+labels[key][({id:1,es:2,fr:3,ru:4})[locale.slice(0,2)]||0],description:"",choices:{}};
   const entry = cat.settings?.[key] ?? enGB.settings?.[key];
   return {
     label: entry?.label ?? key,
@@ -65,6 +72,7 @@ export function getSettingMeta(locale, key) {
 
 export function getChoiceLabel(locale, key, value) {
   const meta = getSettingMeta(locale, key);
+  if(value==="dot-dash")return "Dot & Dash";
   const str = String(value);
   if (Object.hasOwn(meta.choices, str)) return meta.choices[str];
   const cat = getSettingsCatalogue(locale);

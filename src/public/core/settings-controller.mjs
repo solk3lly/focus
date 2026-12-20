@@ -101,8 +101,10 @@ export async function fetchUserSettingsAndSubjects({fetchFn = globalThis.fetch?.
     }).catch(() => null),
   ]);
   let userSettings = {};
+  let settingsAvailable = false;
   if (settingsRes?.ok) {
-    const rows = await settingsRes.json().catch(() => []);
+    const rows = await settingsRes.json().catch(() => null);
+    settingsAvailable = Array.isArray(rows);
     const row = Array.isArray(rows) ? rows[0] : null;
     if (row) {
       userSettings = {
@@ -124,7 +126,7 @@ export async function fetchUserSettingsAndSubjects({fetchFn = globalThis.fetch?.
       subjects = rows.filter(r => r && !r.archived).map(r => ({id: r.id, name: r.name, color: r.color}));
     }
   }
-  return {userSettings, subjects};
+  return {userSettings, subjects, settingsAvailable};
 }
 
 export async function saveUserSettingsDirect(values, {fetchFn = globalThis.fetch?.bind(globalThis)} = {}) {
@@ -166,6 +168,8 @@ export function createSettingsController({
 } = {}) {
   const isSafeMode = typeof rawSafeMode === "function" ? rawSafeMode : () => Boolean(rawSafeMode);
   const isDesktop = typeof rawDesktop === "function" ? rawDesktop : () => Boolean(rawDesktop);
+  const profile = globalThis.focusDesktop?.profile;
+  let profileRevision = profile?.revision;
   let baseClient = structuredClone(getClient() ?? {});
   let baseUserSettings = structuredClone(getUserSettings() ?? {});
   let initialResolved = resolveEffectiveSettings({
@@ -227,6 +231,7 @@ export function createSettingsController({
   }
 
   function open(overrideUserSettings = null) {
+    profileRevision = profile?.revision;
     baseClient = structuredClone(getClient() ?? {});
     baseUserSettings = structuredClone(overrideUserSettings ?? getUserSettings() ?? {});
     draftEntries = new Map();
@@ -474,7 +479,11 @@ export function createSettingsController({
       uiPreferencesUnset,
     } = buildRegistryPatch(persistEntries, liveClient);
 
-    if (Object.keys(userSettingsPatch).length) {
+    if (profile) {
+      const changes = Object.fromEntries([...persistEntries.keys()].map(k=>[k,status.resolved.values[k]]));
+      const saved = await profile.applyProfile(changes, profileRevision, saveUserSettings);
+      profileRevision = saved.revision;
+    } else if (Object.keys(userSettingsPatch).length) {
       await saveUserSettings(status.resolved.values);
     }
 
@@ -490,7 +499,7 @@ export function createSettingsController({
     if (uiPreferencesUnset.length) patch.ui_preferences_unset = uiPreferencesUnset;
 
     if (Object.keys(patch).length) {
-      const ok = await persistClientState(patch, {immediate: true});
+      const ok = await persistClientState(patch, {immediate: true, persist: !profile});
       if (!ok) {
         return {ok: false, reason: "network"};
       }

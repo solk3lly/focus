@@ -44,6 +44,7 @@ body.odd-subject .settings-dialog {
   --sm-accent-tint: var(--surface-selected, var(--accent-tint, #e1ebf2));
   --sm-accent-ink: var(--button-strong-text, var(--accent-ink, #ffffff));
   --sm-danger: var(--text-danger, var(--danger, #a12634));
+  --sm-danger-tint: color-mix(in srgb, var(--text-danger, var(--danger, #a12634)) 12%, transparent);
 }
 
 .settings-dialog::backdrop {
@@ -119,6 +120,8 @@ body.odd-subject .settings-dialog {
 .settings-search__input {
   flex: 1;
   min-width: 0;
+  min-height: 34px;
+  padding: 4px 0;
   border: 0;
   background: transparent;
   color: var(--sm-ink);
@@ -173,7 +176,8 @@ body.odd-subject .settings-dialog {
   background: var(--sm-surface);
 }
 
-.settings-nav__item.is-active {
+.settings-nav__item.is-active,
+.settings-nav__item.is-active:hover {
   background: var(--sm-accent-tint);
   border-color: color-mix(in srgb, var(--sm-accent) 32%, transparent);
   color: var(--sm-accent);
@@ -453,10 +457,13 @@ body.odd-subject .settings-dialog {
 .settings-dialog .button-light {
   background: var(--sm-bg);
   border-color: var(--sm-line);
+  color: var(--sm-ink);
 }
 
 .settings-dialog .button-light:hover:not(:disabled) {
+  background: var(--sm-chrome);
   border-color: var(--sm-control-line);
+  color: var(--sm-ink);
 }
 
 .settings-dialog .button-primary {
@@ -467,6 +474,7 @@ body.odd-subject .settings-dialog {
 
 .settings-dialog .button-primary:hover:not(:disabled) {
   background: var(--sm-accent-hover);
+  border-color: var(--sm-accent-hover);
 }
 
 .settings-dialog .button:disabled,
@@ -481,6 +489,8 @@ body.odd-subject .settings-dialog {
   justify-content: center;
   width: 34px;
   height: 34px;
+  min-height: 34px;
+  flex: 0 0 34px;
   border: 1px solid transparent;
   border-radius: var(--sm-radius-ctrl);
   background: transparent;
@@ -845,14 +855,18 @@ body.odd-subject .settings-dialog {
 .settings-color-inline input[type="color"] {
   width: 28px;
   height: 28px;
+  min-height: 0;
   padding: 1px;
   border: 1px solid var(--sm-control-line);
   border-radius: 5px;
   background: transparent;
+  cursor: pointer;
 }
 
 .settings-color-inline input[type="text"] {
   width: 82px;
+  height: 28px;
+  min-height: 0;
   padding: 3px 6px;
   border: 1px solid var(--sm-control-line);
   border-radius: 5px;
@@ -873,6 +887,7 @@ body.odd-subject .settings-dialog {
 .settings-color-swatch {
   width: 36px;
   height: 36px;
+  min-height: 0;
   padding: 2px;
   border: 1px solid var(--sm-control-line);
   border-radius: var(--sm-radius-ctrl);
@@ -886,6 +901,7 @@ body.odd-subject .settings-dialog {
   padding: 3px 8px;
   border-radius: 999px;
   background: var(--sm-chrome);
+  color: var(--sm-ink);
 }
 
 .settings-contrast-pill.is-low {

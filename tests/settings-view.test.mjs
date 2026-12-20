@@ -180,3 +180,177 @@ test("export and import preview are reversible, skip retired keys, and report br
     assert.deepEqual(buildRegistryPatch(resetEntries(resolved, selector)).uiPreferencesUnset, ["contrast"]);
   }
 });
+
+test("appearance controls protect custom themes on themeId reset, show contrast pills, and explain disabled search results", () => {
+  const resolved = resolveEffectiveSettings({
+    clientState: {
+      ui_preferences: {
+        themeId: "lunar-graphite",
+        accentHex: "#ffff00",
+        separateModeThemes: false,
+        oddThemeMode: "follow",
+      },
+    },
+  });
+  const html = renderCategoryBody("appearance", {
+    resolved,
+    locale: "en-GB",
+    errors: {customThemes: "Custom theme error"},
+    uiState: {colorWarning: "Low contrast warning"},
+    overriddenCount: 2,
+  });
+  // Color warning banner and customThemes error slot appear without wiring customThemes to themeId reset
+  assert.match(html, /data-color-warning[^>]*>Low contrast warning</);
+  assert.match(html, /data-error-for="customThemes"[^>]*>Custom theme error</);
+  assert.doesNotMatch(html, /data-reset-extra="customThemes"/);
+  // Contrast pill displays for accentHex even when bgHex is empty
+  assert.match(html, /data-contrast-for="accentHex"[^>]*>[\d.]+:1</);
+
+  // Disabled controls reached via search show explanatory hints
+  const searchResolved = resolveEffectiveSettings({
+    clientState: {ui_preferences: {separateModeThemes: false, oddThemeMode: "follow"}},
+  });
+  const searchHtml = renderSearchResults(
+    searchLocalizedSettings("override", "en-GB", {desktop: false}),
+    {query: "override", resolved: searchResolved, locale: "en-GB", desktop: false},
+  );
+  assert.match(searchHtml, /data-control="mode-override-hex"[^>]*disabled/);
+  assert.match(searchHtml, /Turn on Separate Light and Dark Themes/);
+
+  const oddSearchHtml = renderSearchResults(
+    searchLocalizedSettings("odd subject theme pack", "en-GB", {desktop: false}),
+    {query: "odd subject theme pack", resolved: searchResolved, locale: "en-GB", desktop: false},
+  );
+  assert.match(oddSearchHtml, /data-setting-key="oddThemeId"[^>]*disabled/);
+  assert.match(oddSearchHtml, /Odd Subject currently follows your main theme selection/);
+});
+
+test("settings modal validates Theme Studio, handles 24-theme limit, and updates color warning in place", async () => {
+  const {mountSettingsModal} = await import("../src/public/views/settings-modal.mjs");
+  const {duplicateTheme, FOCUS_THEME_PRESETS} = await import("../src/shared/theme-packs.mjs");
+
+  const makeEl = (tag = "div", props = {}) => {
+    const attrs = new Map();
+    const listeners = new Map();
+    const el = {
+      tagName: tag.toUpperCase(),
+      dataset: {},
+      innerHTML: "",
+      textContent: "",
+      hidden: false,
+      open: false,
+      value: "",
+      disabled: false,
+      classList: {
+        set: new Set(),
+        add(...cs) { cs.forEach(c => this.set.add(c)); },
+        remove(...cs) { cs.forEach(c => this.set.delete(c)); },
+        toggle(c, on) { if (on ?? !this.set.has(c)) this.set.add(c); else this.set.delete(c); },
+        contains(c) { return this.set.has(c); },
+      },
+      addEventListener(type, fn) { if (!listeners.has(type)) listeners.set(type, []); listeners.get(type).push(fn); },
+      removeEventListener(type, fn) { listeners.set(type, (listeners.get(type) ?? []).filter(x => x !== fn)); },
+      dispatch(type, event = {}) { for (const fn of listeners.get(type) ?? []) fn({preventDefault() {}, stopPropagation() {}, ...event}); },
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.get(k) ?? null; },
+      showModal() { this.open = true; },
+      close() { this.open = false; },
+      focus() {},
+      contains() { return true; },
+      querySelector(sel) { return nodes.get(sel) ?? null; },
+      querySelectorAll(sel) { return lists.get(sel) ?? []; },
+      closest() { return null; },
+      ...props,
+    };
+    return el;
+  };
+
+  const nodes = new Map();
+  const lists = new Map();
+  const warnEl = makeEl("output", {hidden: true});
+  nodes.set("[data-color-warning]", warnEl);
+  nodes.set(".settings-shell", makeEl("div"));
+  nodes.set("[data-settings-pane]", makeEl("div"));
+  const editor = makeEl("div", {
+    dataset: {themeStudioEditor: "custom-one"},
+    querySelector(sel) { return sel === "[data-studio-name]" ? nameInput : null; },
+    querySelectorAll(sel) {
+      if (sel === '[data-studio-hex-mode="light"]') return [badHexInput];
+      if (sel === '[data-studio-hex-mode="dark"]') return [validDarkHexInput];
+      return [];
+    },
+  });
+  const nameInput = makeEl("input", {value: "   "});
+  const badHexInput = makeEl("input", {value: "not-a-hex", dataset: {studioHexToken: "accent"}});
+  const validDarkHexInput = makeEl("input", {value: "#91d1aa", dataset: {studioHexToken: "accent"}});
+  nodes.set("[data-theme-studio-editor]", editor);
+
+  const customOne = {...structuredClone(FOCUS_THEME_PRESETS[0]), id: "custom-one", name: "Custom One"};
+  let client = {appearance: "light", accent: "spruce", locale: "en-GB", ui_preferences: {customThemes: [customOne], themeId: "custom-one"}};
+  const dialog = makeEl("dialog", {ownerDocument: makeEl("document")});
+
+  const modal = mountSettingsModal({
+    dialog,
+    getClient: () => client,
+    getUserSettings: () => ({}),
+    getColorWarning: () => "Initial warning",
+    saveUserSettings: async () => true,
+    persistClientState: async () => true,
+    isSafeMode: () => false,
+    isDesktop: () => false,
+  });
+
+  modal.open({section: "appearance"});
+  assert.match(nodes.get("[data-settings-pane]").innerHTML, /Initial warning/);
+
+  // setColorWarning updates existing node in place without rebuilding the pane
+  const prevPaneHtml = nodes.get("[data-settings-pane]").innerHTML;
+  modal.setColorWarning("Low contrast for accent");
+  assert.equal(warnEl.textContent, "Low contrast for accent");
+  assert.equal(warnEl.hidden, false);
+  assert.equal(nodes.get("[data-settings-pane]").innerHTML, prevPaneHtml);
+
+  // Open Theme Studio for custom-one first so uiState.editingThemeId is active
+  const editStudioBtn = makeEl("button", {dataset: {action: "theme-edit"}});
+  editStudioBtn.closest = () => editStudioBtn;
+  dialog.dispatch("click", {target: editStudioBtn});
+  assert.match(nodes.get("[data-settings-pane]").innerHTML, /data-theme-studio-editor="custom-one"/);
+
+  // Blank name rejected in Theme Studio (keeps editor open with notice)
+  const saveStudioBtn = makeEl("button", {dataset: {action: "theme-studio-save"}});
+  saveStudioBtn.closest = () => saveStudioBtn;
+  dialog.dispatch("click", {target: saveStudioBtn});
+  assert.match(nodes.get("[data-settings-pane]").innerHTML, /Enter a valid value\./);
+  assert.match(nodes.get("[data-settings-pane]").innerHTML, /data-theme-studio-editor="custom-one"/);
+
+  // Invalid hex rejected in Theme Studio (keeps editor open, names bad token)
+  nameInput.value = "Renamed";
+  dialog.dispatch("click", {target: saveStudioBtn});
+  assert.match(nodes.get("[data-settings-pane]").innerHTML, /light accent/);
+  assert.match(nodes.get("[data-settings-pane]").innerHTML, /data-theme-studio-editor="custom-one"/);
+
+  // Low-contrast Theme Studio save keeps editor open with warning notice
+  badHexInput.value = "#ffffff";
+  dialog.dispatch("click", {target: saveStudioBtn});
+  assert.match(nodes.get("[data-settings-pane]").innerHTML, /Low contrast in light mode/);
+  assert.match(nodes.get("[data-settings-pane]").innerHTML, /data-theme-studio-editor="custom-one"/);
+
+  // 24-theme limit on theme-create shows inline notice instead of throwing
+  const fullList = [];
+  for (let i = 0; i < 24; i++) fullList.push(duplicateTheme(FOCUS_THEME_PRESETS[0], fullList));
+  client = {appearance: "light", accent: "spruce", locale: "en-GB", ui_preferences: {customThemes: fullList, themeId: fullList[0].id}};
+  modal.open({section: "appearance"});
+  const createBtn = makeEl("button", {dataset: {action: "theme-create"}});
+  createBtn.closest = () => createBtn;
+  dialog.dispatch("click", {target: createBtn});
+  await Promise.resolve();
+  assert.match(nodes.get("[data-settings-pane]").innerHTML, /keep up to 24 copies/);
+
+  // Oversized theme file shows inline notice and clears file input value
+  const fileInput = makeEl("input", {dataset: {control: "theme-file-input"}, value: "big.json", files: [{size: 9000}]});
+  dialog.dispatch("change", {target: fileInput});
+  assert.equal(fileInput.value, "");
+  assert.match(nodes.get("[data-settings-pane]").innerHTML, /Enter a valid value\./);
+
+  modal.dispose();
+});

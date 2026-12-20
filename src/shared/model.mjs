@@ -70,13 +70,13 @@ export function goalForDay(settings = {}, prefs = {}, date = "") {
   return Number.isFinite(custom) && custom >= 15 && custom <= 1440 ? custom : base;
 }
 
-export function studyDay(time = Date.now(), tz = getActiveTimeZone()) {
+export function studyDay(time = Date.now(), tz = getActiveTimeZone(), startHour = getActiveDayStartHour()) {
   const ms = time instanceof Date ? time.getTime() : Number(time);
   const offset = timeZoneOffsetMs(ms, tz);
   const localMs = ms + offset;
   const utcDay = Math.floor(localMs / DAY_MS);
   const msInDay = localMs - utcDay * DAY_MS;
-  return formatUtcDay(msInDay < getActiveDayStartHour() * 3600000 ? utcDay - 1 : utcDay);
+  return formatUtcDay(msInDay < startHour * 3600000 ? utcDay - 1 : utcDay);
 }
 
 export const dayStart = (date, tz = getActiveTimeZone()) => cachedStudyDayStart(date, tz);

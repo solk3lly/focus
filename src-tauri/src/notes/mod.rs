@@ -1,0 +1,456 @@
+mod attachments;
+pub(crate) mod files;
+mod index;
+mod pdf;
+mod recovery;
+mod workspace;
+use workspace::ensure_dir;
+mod scan;
+#[cfg(test)]
+mod tests;
+use files::*;
+use rand_core::{OsRng, RngCore};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::{
+    fs::{self, File},
+    io::{Error, ErrorKind, Result},
+    path::{Path, PathBuf},
+    sync::Mutex,
+    time::{SystemTime, UNIX_EPOCH},
+};
+fn stamp() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis()
+}
+fn invalid() -> Error {
+    Error::other("Invalid or expired file access")
+}
+struct Workspace {
+    id: String,
+    root: File,
+    key: String,
+    single: Option<String>,
+    scan: scan::Scan,
+    index: index::Index,
+    name: String,
+}
+pub struct Notes {
+    storage: PathBuf,
+    active: Option<Workspace>,
+    account: Option<String>,
+    intent: Option<(String, Value)>,
+    pub dropped: Option<PathBuf>,
+}
+impl Notes {
+    pub fn new(storage: PathBuf) -> Self {
+        Self {
+            storage,
+            active: None,
+            account: None,
+            intent: None,
+            dropped: None,
+        }
+    }
+    pub fn bind_account(&mut self, account: Option<String>) {
+        if self.account.is_some() && self.account != account {
+            self.active = None;
+            self.dropped = None;
+            self.intent = None;
+        }
+        self.account = account;
+    }
+    fn authorized_bridge(&mut self, arg: &Value) -> Result<Value> {
+        let owner = arg["owner"].as_str().unwrap_or_default();
+        if !owner.is_empty() && self.account.as_deref() != Some(owner) {
+            return Err(invalid());
+        }
+        self.bridge(arg)
+    }
+    fn grant(&mut self, path: PathBuf, file: bool) -> Result<Value> {
+        let path = path.canonicalize()?;
+        let name = path
+            .file_name()
+            .and_then(|x| x.to_str())
+            .unwrap_or("/")
+            .to_string();
+        if file && (!path.is_file() || !valid(&name) || !markdown(&name)) {
+            return Err(invalid());
+        }
+        let folder = if file { path.parent().unwrap() } else { &path };
+        if !folder.is_dir() {
+            return Err(invalid());
+        }
+        let root = File::open(folder)?;
+        let id = format!("{:x}", OsRng.next_u64());
+        let key = hash(folder.as_os_str().as_encoded_bytes());
+        let single = file.then(|| name.clone());
+        if !file {
+            private_dir(&self.storage)?;
+            let recent = self.storage.join("recent.json");
+            let mut paths = self.recent()?;
+            paths.retain(|p| p != folder);
+            paths.insert(0, folder.to_owned());
+            paths.truncate(6);
+            atomic(&recent, &serde_json::to_vec(&paths)?, !recent.try_exists()?)?;
+        }
+        self.active = Some(Workspace {
+            id: id.clone(),
+            root,
+            key,
+            single: single.clone(),
+            scan: Default::default(),
+            index: Default::default(),
+            name: name.clone(),
+        });
+        Ok(json!({"id":id,"name":name,"single":single}))
+    }
+    fn recent(&self) -> Result<Vec<PathBuf>> {
+        let file = self.storage.join("recent.json");
+        if !file.try_exists()? {
+            return Ok(vec![]);
+        }
+        Ok(serde_json::from_slice(&fs::read(file)?)?)
+    }
+    // Only the native Save As dialog supplies the destination. Never give
+    // a single-file workspace access to a sibling via a caller-supplied path.
+    fn save_copy(&mut self, arg: &Value, dest: PathBuf) -> Result<Value> {
+        let w = self
+            .active
+            .as_ref()
+            .filter(|w| arg["id"] == w.id)
+            .ok_or_else(invalid)?;
+        let source = w.single.as_deref().ok_or_else(invalid)?;
+        let name = dest
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(invalid)?;
+        if arg["path"] != source || !dest.is_absolute() || !valid(name) || !markdown(name) {
+            return Err(invalid());
+        }
+        let draft = self
+            .storage
+            .join(&w.key)
+            .join(hash(source.as_bytes()))
+            .join("draft.json");
+        let text = arg["text"].as_str().ok_or_else(invalid)?;
+        let parent = File::open(dest.parent().ok_or_else(invalid)?)?;
+        let dir = Dir::open(&parent, Path::new("."))?;
+        write_note(&dir.path().join(name), text, "", &self.storage)?;
+        let next = self.grant(dest, true)?;
+        // The saved copy is authoritative even if the backup cannot be removed.
+        let _ = recovery::discard(&draft);
+        Ok(next)
+    }
+    fn run(&mut self, arg: Value) -> Result<Value> {
+        let op = arg["op"].as_str().ok_or_else(invalid)?;
+        if op == "drop" {
+            let path = self.dropped.take().ok_or_else(invalid)?;
+            return self.grant(path, false);
+        }
+        if op == "recent" {
+            let paths = self.recent()?;
+            return Ok(json!(paths
+                .iter()
+                .map(|p| p.file_name().unwrap_or_default().to_string_lossy())
+                .collect::<Vec<_>>()));
+        }
+        if op == "close" {
+            self.active = None;
+            return Ok(Value::Null);
+        }
+        let w = self
+            .active
+            .as_mut()
+            .filter(|w| arg["id"] == w.id)
+            .ok_or_else(invalid)?;
+        let path = arg["path"].as_str().unwrap_or("");
+        if let Some(ref single) = w.single {
+            if path != single
+                || !matches!(
+                    op,
+                    "read"
+                        | "preview"
+                        | "save"
+                        | "draft"
+                        | "discard"
+                        | "history"
+                        | "version"
+                        | "stat"
+                )
+            {
+                return Err(invalid());
+            }
+        }
+        let store = self.storage.join(&w.key);
+        match op {
+            "ensure" => {
+                return workspace::ensure(&w.root, path, arg["text"].as_str().unwrap_or(""))
+            }
+            "rename" | "resume-rename" => return workspace::rename(&w.root, &store, &arg),
+            "library" => {
+                let file = store.join("library.json");
+                if let Some(value) = arg.get("data") {
+                    private_dir(&store)?;
+                    atomic(&file, &serde_json::to_vec(value)?, !file.try_exists()?)?;
+                }
+                let mut data: Value = if file.try_exists()? {
+                    serde_json::from_slice(&fs::read(&file)?)?
+                } else {
+                    json!({})
+                };
+                if !file.try_exists()? {
+                    let dir = Dir::open(&w.root, Path::new("."))?;
+                    if let Ok(source) = read_text(&dir.path().join(".dotdash-library.json")) {
+                        if let Ok(meta) = serde_json::from_str::<Value>(&source) {
+                            for key in ["pins", "favorites"] {
+                                if let Some(items) = meta[key].as_array() {
+                                    data[key] = json!(items
+                                        .iter()
+                                        .filter_map(Value::as_str)
+                                        .filter(|s| valid(s) && markdown(s))
+                                        .collect::<Vec<_>>());
+                                }
+                            }
+                        }
+                    }
+                }
+                data["resume"] = json!(store.join("rename.json").try_exists()?);
+                return Ok(data);
+            }
+            "index" => return w.index.batch(&w.root, &arg),
+            "paste" | "image" | "image-linked" | "pending-images" => {
+                return attachments::handle(&w.root, &store, &arg)
+            }
+            "drafts" => return recovery::draft_paths(&self.storage.join(&w.key)),
+            "scan" => return w.scan.page(&w.root, &w.id, &arg),
+            "trashed" => return recovery::trashed(&w.root),
+            "restore" => return recovery::restore(&w.root, path),
+            _ => (),
+        }
+        if !valid(path) {
+            return Err(invalid());
+        }
+        let local = self.storage.join(&w.key).join(hash(path.as_bytes()));
+        let draft = local.join("draft.json");
+        let history = local.join("history");
+        let text = arg["text"].as_str().unwrap_or("");
+        let rev = arg["revision"].as_str().unwrap_or("");
+        if op == "recover" && markdown(path) {
+            let saved: Value = serde_json::from_slice(&fs::read(draft)?)?;
+            if saved["path"] != path || !saved["text"].is_string() {
+                return Err(invalid());
+            }
+            return Ok(saved);
+        }
+        if op == "discard" {
+            recovery::discard(&draft)?;
+            return Ok(Value::Null);
+        }
+        let p = Path::new(path);
+        let dir = Dir::open(&w.root, p.parent().unwrap())?;
+        let target = dir.path().join(p.file_name().unwrap());
+        if op == "mkdir" {
+            fs::create_dir(&target)?;
+            return Ok(Value::Null);
+        }
+        if matches!(op, "move" | "trash") {
+            let meta = fs::symlink_metadata(&target)?;
+            if !(meta.is_dir() || meta.is_file() && markdown(path)) {
+                return Err(invalid());
+            }
+            if op == "trash" {
+                return recovery::trash(&w.root, &target, path);
+            }
+            let to = arg["to"].as_str().ok_or_else(invalid)?;
+            if !valid(to) || meta.is_file() && !markdown(to) {
+                return Err(invalid());
+            }
+            let dest = Path::new(to);
+            let d = Dir::open(&w.root, dest.parent().unwrap())?;
+            move_new(&target, &d.path().join(dest.file_name().unwrap()))?;
+            return Ok(Value::Null);
+        }
+        if !markdown(path) {
+            return Err(invalid());
+        }
+        match op {
+            "preview" => {
+                use std::{io::Read, os::unix::fs::OpenOptionsExt};
+                let stream = fs::OpenOptions::new()
+                    .read(true)
+                    .custom_flags(
+                        (rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK).bits() as i32,
+                    )
+                    .open(target)?;
+                if !stream.metadata()?.is_file() {
+                    return Err(invalid());
+                }
+                let mut bytes = vec![];
+                stream.take(65536).read_to_end(&mut bytes)?;
+                Ok(json!(String::from_utf8_lossy(&bytes)))
+            }
+            "stat" => {
+                let m = fs::symlink_metadata(target)?;
+                if !m.is_file() {
+                    return Err(invalid());
+                }
+                Ok(json!([
+                    m.len(),
+                    m.modified()?
+                        .duration_since(UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_nanos()
+                        .to_string()
+                ]))
+            }
+            "read" => {
+                let content = read_text(&target)?;
+                reconcile(&target, &history)?;
+                let saved: Option<Value> = if draft.try_exists()? {
+                    let value: Value = serde_json::from_slice(&fs::read(&draft)?)?;
+                    if value["text"] == content {
+                        recovery::discard(&draft)?;
+                        None
+                    } else {
+                        Some(value)
+                    }
+                } else {
+                    None
+                };
+                Ok(json!({"text":content,"revision":hash(content.as_bytes()),"draft":saved}))
+            }
+            "draft" => {
+                private_dir(&local)?;
+                let data = json!({"path":path,"text":text,"revision":rev});
+                atomic(&draft, &serde_json::to_vec(&data)?, !draft.try_exists()?)?;
+                Ok(Value::Null)
+            }
+            "history" => Ok(json!(recovery::version_names(&history)?)),
+            "version" => {
+                let key = arg["key"].as_str().ok_or_else(invalid)?;
+                if !valid(key) || key.contains('/') {
+                    return Err(invalid());
+                }
+                Ok(json!(read_text(&history.join(key))?))
+            }
+            "save" | "create" => {
+                if op == "save" && (rev.is_empty() || !arg["text"].is_string()) {
+                    return Err(invalid());
+                }
+                write_note(
+                    &target,
+                    text,
+                    if op == "create" { "" } else { rev },
+                    &history,
+                )?;
+                if op == "save" && draft.try_exists()? {
+                    let data: Value = serde_json::from_slice(&fs::read(&draft)?)?;
+                    if data["text"] == text {
+                        recovery::discard(&draft)?
+                    }
+                }
+                Ok(json!({"revision":hash(text.as_bytes())}))
+            }
+            _ => Err(invalid()),
+        }
+    }
+}
+pub fn picker(mode: &str) -> Result<Option<PathBuf>> {
+    pick_at(mode, None)
+}
+fn pick_at(mode: &str, initial: Option<PathBuf>) -> Result<Option<PathBuf>> {
+    let mut cmd = std::process::Command::new("/usr/bin/zenity");
+    if let Some(folder) = initial {
+        cmd.arg(format!("--filename={}/", folder.display()));
+    }
+    cmd.arg("--file-selection");
+    match mode {
+        "folder" => cmd.args(["--directory", "--title=Open Folder"]),
+        "copy" => cmd.args([
+            "--save",
+            "--title=Save a new Markdown copy",
+            "--filename=Copy.md",
+            "--file-filter=Markdown | *.md *.markdown *.MD",
+        ]),
+        "pdf" => cmd.args(["--save", "--filename=Note.pdf", "--title=Export PDF"]),
+        "export" => cmd.args([
+            "--save",
+            "--confirm-overwrite",
+            "--filename=focus-settings.json",
+        ]),
+        _ => cmd.args([
+            "--title=Open Markdown",
+            "--file-filter=Markdown | *.md *.markdown *.MD",
+        ]),
+    };
+    let out = cmd.output()?;
+    if out.status.code() == Some(1) {
+        return Ok(None);
+    }
+    if !out.status.success() {
+        return Err(Error::other("File chooser unavailable"));
+    }
+    let raw = String::from_utf8(out.stdout).map_err(|_| invalid())?;
+    Ok(Some(PathBuf::from(raw.trim_end_matches('\n'))))
+}
+#[tauri::command]
+pub async fn note_command(
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+    arg: Value,
+) -> std::result::Result<Value, String> {
+    use tauri::Manager;
+    let op = arg["op"].as_str().unwrap_or_default();
+    let bridge = matches!(
+        op,
+        "intent" | "capture-draft" | "capture-folder" | "current" | "capture" | "pair"
+    );
+    if !window.url().is_ok_and(|u| {
+        u.scheme() == "tauri"
+            && u.host_str() == Some("localhost")
+            && (u.path() == "/dot-dash/"
+                || bridge && matches!(u.path(), "/" | "/focus/" | "/auth" | "/auth.html"))
+    }) {
+        return Err("Notes workspace required".into());
+    }
+    if op == "pdf" {
+        return pdf::export(window).await;
+    }
+    tauri::async_runtime::spawn_blocking(move || -> Result<Value> {
+        let state = app.state::<Mutex<Notes>>();
+        if bridge {
+            if arg["op"] == "capture-folder" {
+                let Some(path) = picker("folder")? else {
+                    return Ok(Value::Null);
+                };
+                return state.lock().unwrap().grant(path, false);
+            }
+            return state.lock().unwrap().authorized_bridge(&arg);
+        }
+        if let Some(mode @ ("folder" | "file")) = arg["op"].as_str() {
+            let initial = if let Some(index) = arg["recent"].as_u64() {
+                state.lock().unwrap().recent()?.get(index as usize).cloned()
+            } else {
+                None
+            };
+            let Some(path) = pick_at(mode, initial)? else {
+                return Ok(Value::Null);
+            };
+            return state.lock().unwrap().grant(path, mode == "file");
+        }
+        if arg["op"] == "copy" {
+            let Some(dest) = picker("copy")? else {
+                return Ok(Value::Null);
+            };
+            return state.lock().unwrap().save_copy(&arg, dest);
+        }
+        let mut notes = state.lock().unwrap();
+        notes.run(arg)
+    })
+    .await
+    .map_err(|_| "Notes unavailable".to_string())?
+    .map_err(|e| e.to_string())
+}

@@ -12,7 +12,7 @@ import {
   normalizeSettingsLocale,
   tSettings,
 } from "../../shared/settings-locales.mjs";
-import {listAllThemes} from "../../shared/theme-packs.mjs";
+import {basePalette, listAllThemes, resolveThemeTokens} from "../../shared/theme-packs.mjs";
 import {parseCustomCssTokens} from "../../shared/custom-css.mjs";
 import {contrastRatio, normalizeHex} from "../../shared/color-contrast.mjs";
 import {DEFAULT_SHORTCUT_BINDINGS, detectShortcutConflicts} from "../core/shortcuts.mjs";
@@ -313,27 +313,49 @@ function renderThemeGallery(def, resolved, locale, uiState) {
     </div>`;
 }
 
+function activeModeForPreview(resolved) {
+  const pref = resolved?.values?.appearance;
+  if (pref === "dark" || pref === "light") return pref;
+  return globalThis.document?.documentElement?.dataset?.resolvedMode === "dark" ? "dark" : "light";
+}
+
+function resolveModePalette(resolved, mode) {
+  const v = resolved?.values ?? {};
+  const id = (v.separateModeThemes && v[mode + "ThemeId"]) || v.themeId || "";
+  if (id) return resolveThemeTokens(id, mode, v.customThemes);
+  const accent = resolveThemeTokens(v.accent || "spruce", mode).accent;
+  return {...basePalette[mode], accent};
+}
+
 function renderColorHex(def, value, resolved, locale) {
   const meta = getSettingMeta(locale, def.key);
-  const pickerVal = normalizeHex(value) || "#1f5c3e";
+  const mode = activeModeForPreview(resolved);
+  const palette = resolveModePalette(resolved, mode);
+  const defaultByKey = {bgHex: palette.panel, fgHex: palette.ink, mutedHex: palette.muted, accentHex: palette.accent};
+  const pickerVal = normalizeHex(value) || defaultByKey[def.key] || palette.accent || "#1f5c3e";
+  const disabled = Boolean(resolved.values.separateModeThemes);
   let contrastNote = "";
-  const bg = normalizeHex(resolved.values.bgHex);
+  const bg = normalizeHex(resolved.values.bgHex) || palette.panel;
   const fg = normalizeHex(value);
-  if (fg && bg && def.key !== "bgHex") {
-    const ratio = contrastRatio(fg, bg);
-    contrastNote = `<span class="settings-contrast-pill${ratio < 4.5 ? " is-low" : ""}">${ratio.toFixed(1)}:1</span>`;
+  if (def.key !== "bgHex") {
+    const ratio = fg && bg ? contrastRatio(fg, bg) : 0;
+    contrastNote = `<span class="settings-contrast-pill${ratio < 4.5 ? " is-low" : ""}" data-contrast-for="${escapeHtml(def.key)}" data-contrast-bg="${escapeHtml(palette.panel)}"${fg && bg ? "" : " hidden"}>${fg && bg ? `${ratio.toFixed(1)}:1` : ""}</span>`;
   }
   return `
     <div class="settings-color-control">
-      <input type="color" class="settings-color-swatch" data-control="color-picker" data-for-key="${escapeHtml(def.key)}" value="${escapeHtml(pickerVal)}" aria-label="${escapeHtml(tSettings(locale, "colorPickerLabel", {label: meta.label}))}">
-      <input type="text" class="settings-input settings-input--hex" data-setting-key="${escapeHtml(def.key)}" data-control="setting-edit" value="${escapeHtml(value)}" placeholder="${escapeHtml(tSettings(locale, "colorCodePlaceholder"))}" maxlength="7" spellcheck="false" aria-label="${escapeHtml(meta.label)}">
-      ${value ? `<button type="button" class="button button-light button-sm" data-action="color-clear" data-key="${escapeHtml(def.key)}">${escapeHtml(tSettings(locale, "clearValue"))}</button>` : ""}
+      <input type="color" class="settings-color-swatch" data-control="color-picker" data-for-key="${escapeHtml(def.key)}" value="${escapeHtml(pickerVal)}" aria-label="${escapeHtml(tSettings(locale, "colorPickerLabel", {label: meta.label}))}"${disabled ? " disabled" : ""}>
+      <input type="text" class="settings-input settings-input--hex" data-setting-key="${escapeHtml(def.key)}" data-control="setting-edit" value="${escapeHtml(value)}" placeholder="${escapeHtml(tSettings(locale, "colorCodePlaceholder"))}" maxlength="7" spellcheck="false" aria-label="${escapeHtml(meta.label)}"${disabled ? " disabled" : ""}>
+      ${value ? `<button type="button" class="button button-light button-sm" data-action="color-clear" data-key="${escapeHtml(def.key)}"${disabled ? " disabled" : ""}>${escapeHtml(tSettings(locale, "clearValue"))}</button>` : ""}
       ${contrastNote}
     </div>`;
 }
 
-function renderModeOverrides(def, value, locale) {
+function renderModeOverrides(def, value, resolved, locale) {
   const mode = def.key === "lightOverrides" ? "light" : "dark";
+  const palette = resolveModePalette(resolved, mode);
+  const disabled = !resolved?.values?.separateModeThemes;
+  const bg = normalizeHex(value?.bgHex) || palette.panel;
+  const defaults = {accentHex: palette.accent, bgHex: palette.panel, fgHex: palette.ink, mutedHex: palette.muted};
   const fields = [
     ["accentHex", tSettings(locale, "accentColour")],
     ["bgHex", tSettings(locale, "backgroundColour")],
@@ -344,18 +366,26 @@ function renderModeOverrides(def, value, locale) {
     <div class="settings-mode-overrides" data-setting-key="${escapeHtml(def.key)}">
       ${fields.map(([subKey, subLabel]) => {
         const current = value?.[subKey] ?? "";
-        const picker = normalizeHex(current) || (mode === "dark" ? "#1c221f" : "#1f5c3e");
+        const picker = normalizeHex(current) || defaults[subKey] || "#1f5c3e";
+        const fg = normalizeHex(current);
+        const showRatio = subKey !== "bgHex" && fg && bg;
+        const ratio = showRatio ? contrastRatio(fg, bg) : 0;
+        const pill = subKey !== "bgHex"
+          ? `<span class="settings-contrast-pill${ratio < 4.5 ? " is-low" : ""}" data-mode-contrast-for="${escapeHtml(def.key)}:${subKey}" data-contrast-bg="${escapeHtml(palette.panel)}"${showRatio ? "" : " hidden"}>${showRatio ? `${ratio.toFixed(1)}:1` : ""}</span>`
+          : "";
         return `
           <div class="settings-mode-override-row">
             <span class="settings-mode-override-row__label">${escapeHtml(subLabel)}</span>
             <div class="settings-color-control">
-              <input type="color" class="settings-color-swatch" data-control="mode-override-picker" data-key="${escapeHtml(def.key)}" data-subkey="${subKey}" value="${escapeHtml(picker)}" aria-label="${escapeHtml(tSettings(locale, "colorPickerLabel", {label: subLabel}))}">
-              <input type="text" class="settings-input settings-input--hex" data-control="mode-override-hex" data-key="${escapeHtml(def.key)}" data-subkey="${subKey}" value="${escapeHtml(current)}" placeholder="${escapeHtml(tSettings(locale, "colorCodePlaceholder"))}" maxlength="7" spellcheck="false" aria-label="${escapeHtml(subLabel)}">
-              ${current ? `<button type="button" class="button button-light button-sm" data-action="mode-override-clear" data-key="${escapeHtml(def.key)}" data-subkey="${subKey}">${escapeHtml(tSettings(locale, "clearValue"))}</button>` : ""}
+              <input type="color" class="settings-color-swatch" data-control="mode-override-picker" data-key="${escapeHtml(def.key)}" data-subkey="${subKey}" value="${escapeHtml(picker)}" aria-label="${escapeHtml(tSettings(locale, "colorPickerLabel", {label: subLabel}))}"${disabled ? " disabled" : ""}>
+              <input type="text" class="settings-input settings-input--hex" data-control="mode-override-hex" data-key="${escapeHtml(def.key)}" data-subkey="${subKey}" value="${escapeHtml(current)}" placeholder="${escapeHtml(tSettings(locale, "colorCodePlaceholder"))}" maxlength="7" spellcheck="false" aria-label="${escapeHtml(subLabel)}"${disabled ? " disabled" : ""}>
+              ${current ? `<button type="button" class="button button-light button-sm" data-action="mode-override-clear" data-key="${escapeHtml(def.key)}" data-subkey="${subKey}"${disabled ? " disabled" : ""}>${escapeHtml(tSettings(locale, "clearValue"))}</button>` : ""}
+              ${pill}
             </div>
           </div>`;
       }).join("")}
-    </div>`;
+    </div>
+    ${disabled ? `<p class="settings-hint">${escapeHtml(tSettings(locale, "separateThemesDisabledNote"))}</p>` : ""}`;
 }
 
 function renderRange(def, value, locale) {
@@ -760,17 +790,23 @@ function renderControlWidget(def, resolved, locale, context, uiState) {
       return renderThemeGallery(def, resolved, locale, uiState);
     case "theme-select": {
       const themes = listAllThemes(resolved.values.customThemes);
-      const disabled = (def.key === "oddThemeId" && resolved.values.oddThemeMode !== "custom")
-        || ((def.key === "lightThemeId" || def.key === "darkThemeId") && !resolved.values.separateModeThemes);
+      const isOdd = def.key === "oddThemeId";
+      const isMode = def.key === "lightThemeId" || def.key === "darkThemeId";
+      const disabled = (isOdd && resolved.values.oddThemeMode !== "custom")
+        || (isMode && !resolved.values.separateModeThemes);
+      const hint = disabled
+        ? `<p class="settings-hint">${escapeHtml(tSettings(locale, isOdd ? "oddThemeFollowNote" : "separateThemesDisabledNote"))}</p>`
+        : "";
       return `<select class="settings-select" data-setting-key="${escapeHtml(def.key)}" data-control="setting-edit" aria-label="${escapeHtml(getSettingMeta(locale, def.key).label)}"${disabled ? " disabled" : ""}>
         <option value="">${escapeHtml(tSettings(locale, "useDefault"))}</option>
         ${themes.map(p => `<option value="${escapeHtml(p.id)}"${p.id === value ? " selected" : ""}>${escapeHtml(p.name)}</option>`).join("")}
-      </select>`;
+      </select>${hint}`;
     }
     case "color-hex":
       return renderColorHex(def, value, resolved, locale);
     case "mode-overrides":
-      return renderModeOverrides(def, value, locale);
+      return renderModeOverrides(def, value, resolved, locale);
+    case "folder-progress": return '<div data-folder-progress></div>';
     case "range":
       return renderRange(def, value, locale);
     case "segmented":
@@ -847,12 +883,12 @@ export function renderSettingCard(def, {resolved, locale, errors = {}, context =
     ? ["hiddenCards"]
     : def.key === "navOrder"
       ? ["hiddenNavTabs"]
-      : def.key === "themeId"
-        ? ["customThemes"]
-        : [];
+      : [];
+  // Keep customThemes validation errors visible on the theme gallery card without deleting custom themes when resetting themeId.
+  const extraErrorKeys = def.key === "themeId" ? ["customThemes", ...extraReset] : extraReset;
   const isSwitchRow = def.control === "switch";
   const widget = renderControlWidget(def, resolved, norm, context, uiState);
-  const extraErrors = extraReset.map(k => validationBanner(k, errors)).join("");
+  const extraErrors = extraErrorKeys.map(k => validationBanner(k, errors)).join("");
 
   if (isSwitchRow) {
     const meta = getSettingMeta(norm, def.key);
@@ -898,7 +934,7 @@ export function renderPrivacyDataActions({locale, context = {}, uiState = {}, re
     importPreviewHtml = `<output class="settings-inline-status" role="status">${escapeHtml(importNotice)}</output>`;
   } else if (pending) {
     const skipped = pending.skippedKeys?.length
-      ? `<p class="settings-hint">${escapeHtml(tSettings(norm, "importSkippedNote", {count: pending.skippedKeys.length}))}</p>`
+      ? `<p class="settings-hint">${escapeHtml(tSettings(norm, "importSkippedNote", {count: pending.skippedKeys.length}))} · ${escapeHtml(pending.skippedKeys.join(", "))}</p>`
       : "";
     if (!pending.changes.length) {
       importPreviewHtml = `<div class="settings-import-box">${skipped}<p class="settings-hint">${escapeHtml(tSettings(norm, "importNoChanges"))}</p></div>`;
@@ -925,6 +961,7 @@ export function renderPrivacyDataActions({locale, context = {}, uiState = {}, re
       <div class="settings-btn-row">
         <button type="button" class="button button-light" data-action="settings-export-json">${iconSvg("download", "icon icon-sm")}<span>${escapeHtml(tSettings(norm, "exportSettings"))}</span></button>
         <button type="button" class="button button-light" data-action="settings-import-json">${iconSvg("upload", "icon icon-sm")}<span>${escapeHtml(tSettings(norm, "importSettings"))}</span></button>
+        ${globalThis.focusDesktop?.profile ? '<button type="button" class="button" data-action="restore-profile">'+(norm.startsWith("id")?"Pulihkan pengaturan sebelumnya":"Restore previous settings")+'</button>' : ""}
         <input type="file" accept="application/json,.json" data-control="preferences-file" hidden>
       </div>
       ${importPreviewHtml}
@@ -976,6 +1013,10 @@ export function renderCategoryBody(sectionId, {resolved, locale, errors = {}, co
     extra = renderPrivacyDataActions({locale: norm, context, uiState, resolved});
   }
 
+  const colorWarningBanner = sectionId === "appearance"
+    ? `<output class="settings-banner is-warning" data-color-warning role="status"${uiState?.colorWarning ? "" : " hidden"}>${escapeHtml(uiState?.colorWarning ?? "")}</output>`
+    : "";
+
   return `
     <div class="settings-pane__header">
       <div>
@@ -988,6 +1029,7 @@ export function renderCategoryBody(sectionId, {resolved, locale, errors = {}, co
       </button>
     </div>
     <div class="settings-list">
+      ${colorWarningBanner}
       ${defs.map(d => renderSettingCard(d, {resolved, locale: norm, errors, context, uiState})).join("")}
       ${extra}
     </div>`;

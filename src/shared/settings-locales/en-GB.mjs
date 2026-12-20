@@ -226,7 +226,7 @@ export default {
     },
     accent: {
       label: "Base accent colour",
-      description: "Select a built-in Focus accent palette. Choosing a base accent clears any custom theme pack.",
+      description: "Select a built-in Focus accent palette. Choosing a base accent clears any selected theme pack.",
       choices: {spruce: "Spruce Green", cobalt: "Cobalt Blue", ochre: "Warm Ochre"},
     },
     themeId: {

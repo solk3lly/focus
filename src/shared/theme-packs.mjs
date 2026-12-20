@@ -1,4 +1,4 @@
-import {deriveAccentTokens,normalizeHex,contrastRatio,mixHex} from "./color-contrast.mjs";
+import {deriveAccentTokens,ensureReadableColor,hexToOklch,normalizeHex,contrastRatio,mixHex,relativeLuminance} from "./color-contrast.mjs";
 // On disk the public and shared directories are siblings. Both mount at the web root.
 const {THEME_OPTIONS,getThemeTokens}=await import(import.meta.url.startsWith("file:")?"../public/study/themes.mjs":"../study/themes.mjs");
 export const basePalette={
@@ -12,6 +12,20 @@ function palette(mode,color,overrides={}) {
   return {...base,...deriveAccentTokens(color,mode,base.panel),stage:mixHex("#09120f",color,.16),
     stageInk:"#f3f1e4",stageMuted:"#b9c8be",stageKey:"#d2f39c"};
 }
+function ensureAccentContrast(color,panel,mode) {
+  let accent=ensureReadableColor(color,panel,4.5).hex;
+  const target=mode==="dark"?"#ffffff":"#000000";
+  for(let i=0;i<100;i++){
+    const tint=mixHex(panel,accent,.1);
+    if(contrastRatio(accent,panel)>=4.5&&contrastRatio(accent,tint)>=4.5) return accent;
+    accent=mixHex(accent,target,.04);
+  }
+  return accent;
+}
+function isAlertHue(hex) {
+  const {C,h}=hexToOklch(hex);
+  return C>=.08&&(h<=45||h>=335);
+}
 export const FOCUS_THEME_PRESETS=[
   ["spruce","Spruce","#1f5c3e","#91d1aa"],["cobalt","Cobalt","#1f5382","#96c7f2"],
   ["ochre","Ochre","#864314","#f0b67d"],["paper-ink","Paper & ink","#30312d","#f2f0da"],
@@ -20,8 +34,29 @@ export const FOCUS_THEME_PRESETS=[
 ].map(([id,name,light,dark])=>({id,name,version:1,light:palette("light",light),dark:palette("dark",dark)}));
 function cataloguePalette(id,mode) {
   const t=getThemeTokens(id,mode);
-  return palette(mode,t.accentMain,{canvas:t.paperStrong,panel:t.paper,raised:t.surfaceRaised,chrome:t.headerSurface,
-    ink:t.textMain,muted:t.textSubtle,line:t.line,controlLine:t.controlBorder,danger:t.textDanger});
+  const panel=t.paper;
+  const canvas=t.paperStrong;
+  const ink=t.textMain;
+  // Sela light tokens map headerSurface to ink900 (dark navbar), whereas Focus pairs chrome with ink/muted.
+  const chromeOk=contrastRatio(ink,t.headerSurface)>=7&&contrastRatio(t.textSubtle,t.headerSurface)>=4.5;
+  const chrome=chromeOk
+    ? t.headerSurface
+    : mode==="dark"
+      ? mixHex(panel,"#000000",.28)
+      : mixHex(canvas,ink,.04);
+  const raised=mode==="light"&&relativeLuminance(t.surfaceRaised)<relativeLuminance(panel)
+    ? mixHex(panel,"#ffffff",.6)
+    : t.surfaceRaised;
+  const muted=contrastRatio(t.textSubtle,chrome)>=4.5
+    ? t.textSubtle
+    : ensureReadableColor(t.textSubtle,chrome,4.5).hex;
+  const dangerSource=isAlertHue(t.textDanger)?t.textDanger:basePalette[mode].danger;
+  const danger=ensureReadableColor(dangerSource,panel,4.5).hex;
+  const controlBase=ensureReadableColor(t.controlBorder,panel,3).hex;
+  const controlLine=contrastRatio(controlBase,canvas)>=3?controlBase:ensureReadableColor(controlBase,canvas,3).hex;
+  const accent=ensureAccentContrast(t.textAccent||t.accentMain,panel,mode);
+  return palette(mode,accent,{canvas,panel,raised,chrome,
+    ink,muted,line:t.line,controlLine,danger});
 }
 const catalogue=THEME_OPTIONS.map(({key:id,name})=>({id,name,version:1,
   light:cataloguePalette(id,"light"),dark:cataloguePalette(id,"dark")}));

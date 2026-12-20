@@ -1,13 +1,14 @@
 const t = (id, en) => document.documentElement.lang.startsWith("id") ? id : en;
 
 export async function readyToLeave(desktop, client, writes, {quit = false} = {}) {
+  if (desktop?.settingsBusy?.() || (desktop?.flushNotes && !await desktop.flushNotes())) return false;
   if (desktop?.app && !await desktop.app.prepareQuit()) return false;
   if (client && (!await client.flushClientState() || !await client.clientStateSaved())) return false;
   if (quit && client?.getClientState().timer_pending.length) return false;
   return !writes() && !desktop?.librarySaving?.() && !desktop?.timerBusy?.();
 }
 
-export async function connectOddTimer(desktop, client) {
+export async function connectSharedTimer(desktop, client) {
   const {timerReading} = await import("./core/timer.mjs");
   const {createPostgresClient} = await import("./core/postgres-client.mjs");
   const {transitionStartOrToggle, transitionFinishStudy, transitionEndRest, serializeRemoteDraft} = await import("./core/timer-session.mjs");
@@ -15,6 +16,8 @@ export async function connectOddTimer(desktop, client) {
   const api = createPostgresClient({storage: null});
   let draft, busy = false, problem = false, snapshot, saving = false;
   desktop.timerBusy = () => saving;
+  desktop.sharedActive = () => draft?.timer?.active;
+  desktop.loadStudyDay = day => api.loadProgress({view:"calendar",day});
 
   function timerOpts() {
     const ui = client.getClientState().ui_preferences || {};
@@ -98,7 +101,10 @@ export async function connectOddTimer(desktop, client) {
             draft = changed;
           }
         }
-      } else if (toggle && !timer) location.assign("/focus/#timer");
+      } else if (toggle && !timer) {
+        saving = false;
+        await desktop.switchProject("focus",{hash:"#timer"});
+      }
       desktop.syncTimer(draft?.timer || {}, draft?.idleGap);
       problem = false;
     } catch { problem = true; }

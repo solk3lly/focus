@@ -50,9 +50,10 @@ cpSync("../src/shared","web/shared",{recursive:true});
 cpSync("ui","web",{recursive:true});
 cpSync("web/odd-subject/favicon.svg","web/study/favicon.svg");
 mkdirSync("web/focus");
-for (const [file,target] of [["index.html","focus/index.html"],["odd-subject/index.html","index.html"],["auth.html","auth.html"]]) {
+await import("./notes-ui/build.mjs");
+for (const [file,target] of [["notes/index.html","dot-dash/index.html"],["index.html","focus/index.html"],["odd-subject/index.html","index.html"],["auth.html","auth.html"]]) {
   const html = read("web/"+file).replace(/<script\b[^>]*><\/script>/g,"")
-    .replace("</head>",'<link rel="stylesheet" href="/desktop.css"><script type="module" src="/desktop.mjs"></script></head>');
+    .replace("</head>",'<link rel="stylesheet" href="/desktop.css"><link rel="stylesheet" href="/folder-progress.css"><script type="module" src="/desktop.mjs"></script></head>');
   writeFileSync("web/"+target,html);
 }
 cpSync("web/index.html","web/odd-subject/index.html");

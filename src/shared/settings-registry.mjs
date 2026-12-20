@@ -465,3 +465,23 @@ export function validatePreferencesImport(raw) {
     return {ok: false, errors: [error.message], skippedKeys: []};
   }
 }
+
+// Registered by the desktop shell only. Web clients keep their v1 registry.
+export function registerNotesPreferences(){
+  if(definitions.has("folderProgress"))return;
+  definitions.get("defaultProduct").choices.push("dot-dash");
+  const ranges={height:[4,12],radius:[0,99],segments:[10,40],amplitude:[1,8],wavelength:[14,55],speed:[0.5,2]};
+  const check=progress=>Object.keys(progress).every(key=>{
+    const v=progress[key];
+    if(Object.hasOwn(ranges,key))return typeof v==="number"&&v>=ranges[key][0]&&v<=ranges[key][1];
+    if(key==="style")return ["Classic","Flow","Stripes","Segments","Wave"].includes(v);
+    if(key==="direction")return ["normal","reverse","alternate"].includes(v);
+    if(key==="colors")return Array.isArray(v)&&v.length>0&&v.length<=4&&v.every(c=>/^#[0-9a-f]{6}$/i.test(c));
+    return ["reduced","percent","eta","rate","file"].includes(key)&&typeof v==="boolean";
+  });
+  add("workspace","folderProgress",{}, {check,control:"folder-progress",desktopOnly:true});
+  add("workspace","notesFontSize",16,{...range(12,32),control:"range",unit:"pixels",desktopOnly:true});
+  add("workspace","notesWrap",true,{control:"switch",desktopOnly:true});
+  add("workspace","dailyCalendar",false,{control:"switch",desktopOnly:true});
+  for(const def of SETTINGS_REGISTRY.slice(-4))definitions.set(def.key,def);
+}

@@ -226,7 +226,7 @@ export default {
     },
     accent: {
       label: "Warna aksen dasar",
-      description: "Pilih palet aksen bawaan Focus. Memilih aksen dasar akan menghapus paket tema kustom.",
+      description: "Pilih palet aksen bawaan Focus. Memilih aksen dasar akan menghapus paket tema yang dipilih.",
       choices: {spruce: "Hijau Cemara", cobalt: "Biru Kobalt", ochre: "Okre Hangat"},
     },
     themeId: {

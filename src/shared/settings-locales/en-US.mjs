@@ -51,7 +51,7 @@ export default merge(enGB, {
     },
     accent: {
       label: "Base accent color",
-      description: "Select a built-in Focus accent palette. Choosing a base accent clears any custom theme pack.",
+      description: "Select a built-in Focus accent palette. Choosing a base accent clears any selected theme pack.",
     },
     themeId: {
       description: "Apply a coordinated Light and Dark color palette across Focus and Odd Subject.",

@@ -114,7 +114,10 @@ export function installCustomization({
     clear();
     if (safeMode || !root?.style?.setProperty) return;
     const mode = root.dataset.resolvedMode === "dark" ? "dark" : "light";
-    const v = settings.separateModeThemes ? {...settings, ...settings[mode + "Overrides"]} : settings;
+    const modeOverrides = settings[mode + "Overrides"] ?? {};
+    const v = settings.separateModeThemes
+      ? {...settings, accentHex: "", bgHex: "", fgHex: "", mutedHex: "", ...modeOverrides}
+      : settings;
 
     let id = (v.separateModeThemes && v[mode + "ThemeId"]) || v.themeId || "";
     const isOddCustom = product === "odd-subject" && v.oddThemeMode === "custom";
@@ -190,6 +193,10 @@ export function installCustomization({
     if (v.customCss) {
       const parsed = parseCustomCssTokens(v.customCss);
       syncCustomCss(parsed.cssText);
+      // Apply validated tokens inline after theme/font/scale tokens so customCss overrides them instead of losing to inline specificity.
+      for (const [name, value] of Object.entries(parsed.tokens)) {
+        set(name, value);
+      }
       if (parsed.errors.length) {
         warnings.push(`Custom style tokens: ${parsed.errors[0].message} (line ${parsed.errors[0].line})`);
       }

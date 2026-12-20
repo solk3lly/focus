@@ -4,7 +4,9 @@ mod catalog;
 mod checks;
 mod database;
 mod native_update;
+mod notes;
 mod session_store;
+mod settings_file;
 mod shortcuts;
 mod timer;
 mod updates;
@@ -23,19 +25,25 @@ use timer::Timer;
 #[tauri::command]
 async fn request(app: AppHandle, request: Request) -> Result<Reply, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let state = app.state::<Mutex<Backend>>();
+        let state = app
+            .try_state::<Mutex<Backend>>()
+            .ok_or_else(|| "Study service unavailable".to_string())?;
         let mut backend = state.lock().unwrap();
         let reply = backend.handle(request).unwrap_or_else(|failure| failure);
         let clock = app.state::<Mutex<Timer>>();
         let mut timer = clock.lock().unwrap();
         if timer.session != backend.session {
+            app.state::<Mutex<notes::Notes>>()
+                .lock()
+                .unwrap()
+                .bind_account(backend.account.clone());
             *timer = Timer::default();
             timer.session = backend.session.clone();
         }
-        reply
+        Ok(reply)
     })
     .await
-    .map_err(|_| "Local request failed".into())
+    .map_err(|_| "Local request failed".to_string())?
 }
 
 #[tauri::command]
@@ -84,6 +92,23 @@ fn show_workspace(app: AppHandle) {
 fn quit_after_save(app: AppHandle) {
     app.exit(0);
 }
+fn quick_capture(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let hidden = !w.is_visible().unwrap_or(true);
+        show(app);
+        let _ = w.eval(format!(
+            "window.focusDesktop?.capture?.({{hidden:{hidden}}})"
+        ));
+    }
+}
+#[tauri::command]
+fn capture_done(app: AppHandle) {
+    if app.tray_by_id("focus").is_some() {
+        if let Some(w) = app.get_webview_window("main") {
+            let _ = w.hide();
+        }
+    }
+}
 fn tray(app: &AppHandle) -> tauri::Result<()> {
     let open = MenuItem::with_id(app, "show", "Show Focus", true, None::<&str>)?;
     let toggle_item = MenuItem::with_id(
@@ -93,8 +118,9 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
         true,
         None::<&str>,
     )?;
+    let capture = MenuItem::with_id(app, "quick-capture", "Quick Capture", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit Focus", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open, &toggle_item, &quit])?;
+    let menu = Menu::with_items(app, &[&open, &toggle_item, &capture, &quit])?;
     app.manage(open);
     TrayIconBuilder::with_id("focus")
         .icon(app.default_window_icon().unwrap().clone())
@@ -104,11 +130,35 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
         .on_menu_event(|app, event| match event.id().as_ref() {
             "show" => show(app),
             "toggle" => toggle(app),
+            "quick-capture" => quick_capture(app),
             "quit" => request_quit(app),
             _ => (),
         })
         .build(app)?;
     Ok(())
+}
+#[tauri::command]
+async fn start_study(app: AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<Mutex<database::Database>>();
+        let db = state.lock().unwrap();
+        if app.try_state::<Mutex<Backend>>().is_none() {
+            db.migrate().map_err(|error| {
+                let reason = error.to_string();
+                if reason.contains("Migration history") {
+                    "Migration history mismatch"
+                } else if reason.contains("Backup") {
+                    "Database backup failed"
+                } else {
+                    "Local PostgreSQL unavailable"
+                }
+            })?;
+            app.manage(Mutex::new(Backend::new(db.clone())));
+        }
+        Ok::<(), String>(())
+    })
+    .await
+    .map_err(|_| "Study service unavailable".to_string())?
 }
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Both desktop builds share the web application's primary database by default.
@@ -137,12 +187,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .manage(Mutex::new(shortcuts::Shortcuts::default()))
         .invoke_handler(tauri::generate_handler![
             request,
+            start_study,
+            notes::note_command,
+            settings_file::settings_profile,
             open_resource,
             timer::sync_timer,
             window_controls::timer_view,
             window_controls::launch_at_login,
             quit_after_save,
             show_workspace,
+            capture_done,
             updates::check_updates,
             updates::update_status,
             updates::install_update,
@@ -151,20 +205,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             shortcuts::shortcut_status
         ])
         .setup(move |app| {
-            if let Err(error)=db.migrate(){
-                let message=if error.to_string().contains("Migration history") {
-                    "Focus database versions disagree. Check that the desktop and database use matching releases."
-                } else if error.to_string().contains("Backup") {
-                    "Focus could not verify the safety backup. Check free disk space and PostgreSQL client tools."
-                } else {
-                    "Focus could not open or migrate the local database. Check the focus-web-postgres user service, disk space and database permissions, then reopen Focus."
-                };
-                eprintln!("{message}");
-                let _=std::process::Command::new("/usr/bin/zenity").args(["--error","--title=Focus","--text",message]).status();
-                return Err(message.into());
-            }
-            app.manage(Mutex::new(Backend::new(db)));
-            // Finish migrations and register the session service before loading any page.
+            app.manage(Mutex::new(db));
+            app.manage(Mutex::new(notes::Notes::new(
+                app.path().app_local_data_dir()?.join("notes"),
+            )));
+            app.manage(settings_file::Profile(Mutex::new(
+                app.path().app_config_dir()?,
+            )));
             tauri::WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
                 .initialization_script(if std::env::args().any(|a| a == "--safe-mode") {
                     "window.focusSafeMode = true;"
@@ -189,6 +236,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             Ok(())
         })
+        .on_webview_event(|webview, event| {
+            if let tauri::WebviewEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
+                if paths.len() == 1 && webview.url().is_ok_and(|u| u.path() == "/dot-dash/") {
+                    webview
+                        .state::<Mutex<notes::Notes>>()
+                        .lock()
+                        .unwrap()
+                        .dropped = Some(paths[0].clone());
+                    let _ = webview.eval("window.dispatchEvent(new Event('notes-drop'))");
+                }
+            }
+        })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
@@ -198,8 +257,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         })
         .build(context)?
-        .run(|app,event| {
-            if let tauri::RunEvent::ExitRequested { api,code:None,.. }=event {
+        .run(|app, event| {
+            if let tauri::RunEvent::ExitRequested {
+                api, code: None, ..
+            } = event
+            {
                 api.prevent_exit();
                 request_quit(app);
             }

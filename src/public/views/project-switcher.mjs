@@ -1,4 +1,4 @@
-import {FOCUS_HOME, ODD_HOME} from "../core/project-routes.mjs";
+import {NOTES_HOME, FOCUS_HOME, ODD_HOME} from "../core/project-routes.mjs";
 
 const copy = {
   en: ["Switch project", "Make time for learning.", "A library for everything you want to learn."],
@@ -22,7 +22,11 @@ const projects = [
   {id: "odd-subject", name: "Odd Subject", href: ODD_HOME},
 ];
 
+if (globalThis.__TAURI__) projects.push({id:"dot-dash",name:"Dot & Dash",href:NOTES_HOME});
+const notesCopy = {en:"Write in local Markdown files.",id:"Tulis catatan Markdown di perangkat.",fr:"Écrire en Markdown localement.",es:"Escribe en Markdown local.",ru:"Локальные заметки Markdown."};
+
 const marks = {
+  "dot-dash": {paper:"#244bca", ink:"#fff", drawing:'<circle cx="24" cy="50" r="12"/><rect x="45" y="38" width="46" height="24" rx="12"/>'},
   "focus": {
     paper: "#204782", ink: "#f4f3da",
     drawing: `<g transform="translate(16 0) skewX(-18)">
@@ -63,9 +67,9 @@ class ProjectSwitcher extends HTMLElement {
       </button>
       <div class="project-options" popover="auto" role="group" aria-label="${label}">
         ${projects.map((project, index) => `
-          <a href="${auth ? "/auth?next=" + encodeURIComponent(project.href) : project.href}" ${project === active ? 'aria-current="true"' : ""}>
+          <a href="${auth && project.id !== "dot-dash" ? "/auth?next=" + encodeURIComponent(project.href) : project.href}" ${project === active ? 'aria-current="true"' : ""}>
             ${projectMark(project.id)}
-            <span>${project.name}<small>${descriptions[index]}</small></span>
+            <span>${project.name}<small>${descriptions[index] ?? notesCopy[lang]}</small></span>
             ${project === active ? '<svg width="19" height="19" aria-hidden="true"><path d="m3 10 4 4 9-10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>' : ""}
           </a>`).join("")}
       </div>`;

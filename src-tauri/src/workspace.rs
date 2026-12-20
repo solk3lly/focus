@@ -78,6 +78,10 @@ fn range(s: &str) -> Result<(i64, i64), Reply> {
 fn read(tx: &mut Transaction, t: &str, q: &Params, req: &Request) -> Outcome {
     let mut header = None;
     let rows = match t {
+        "study_sessions" if q.contains_key("id") => tx.query(
+            "select jsonb_build_object('id',id,'date',date,'started',segments->0->0) from public.study_sessions where id=$1",
+            &[&equal(q,"id")?],
+        )?,
         "reading_positions" => tx.query(
             "select to_jsonb(r) from public.reading_positions r where material_id=$1",
             &[&equal(q, "material_id")?],

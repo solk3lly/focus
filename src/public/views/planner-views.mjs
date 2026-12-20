@@ -272,6 +272,7 @@ export function sessionDetailMarkup(data, date, id, index = null, prefs = {}) {
     <p>${dateLabel(date, dayLabel)}, ${sessionKinds[session.kind] ?? "Session"}</p>
     <dl class="calendar-totals"><div><dt>Study</dt><dd class="tabular">${duration(session.durationSeconds ?? 0, durFmt)}</dd></div></dl>
     ${times ? `<ul class="calendar-session-times" aria-label="Study intervals">${times}</ul>` : "<p>Start time unavailable.</p>"}
+    ${globalThis.focusDesktop?.bridge ? `<button class="button button-light" data-dd-kind="session" data-dd-id="${html(id)}" data-dd-title="${html(name)}">Dot &amp; Dash · Related notes</button>` : ""}
     ${button("Edit session", "session-edit", `data-id="${html(id)}"`, "button button-light")}
   </div>`;
 }

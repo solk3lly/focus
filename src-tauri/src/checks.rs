@@ -114,7 +114,7 @@ fn desktop_account_flow() {
     }
     let draft = call(app, "GET", "/api/data/active_timer", json!({}), 200);
     assert_eq!(draft.body[0]["draft"]["updatedAt"], 200);
-    let data = json!({"version":1,"ownerId":uid,"updatedAt":1,"subjects":[{"id":"math","title":"Math"}],"topics":[{"id":"sets","subjectId":"math","title":"Sets"}],"collections":[],"mastery":[],"roadmaps":[],"tryouts":[],"resources":[],"notes":[],"legacy":{"importFingerprint":null,"snapshot":null,"stageRecords":[],"tryoutIds":[],"timerDecision":null}});
+    let data = json!({"version":1,"ownerId":uid,"updatedAt":1,"subjects":[{"id":"math","title":"Math"}],"topics":[{"id":"sets","subjectId":"math","title":"Sets"}],"collections":[],"mastery":[{"topicId":"sets","level":"practicing","updatedAt":1}],"roadmaps":[],"tryouts":[],"resources":[],"notes":[],"legacy":{"importFingerprint":null,"snapshot":null,"stageRecords":[],"tryoutIds":[],"timerDecision":null}});
     let save = json!({"p_data":data,"p_expected_revision":0,"p_expected_user_id":uid});
     call(
         app,
@@ -141,6 +141,25 @@ fn desktop_account_flow() {
     );
     let history = call(app, "GET", "/api/data/study_sessions", json!({}), 200);
     assert_eq!(history.body.as_array().unwrap().len(), 1);
+    let linked = call(
+        app,
+        "GET",
+        "/api/data/study_sessions?id=eq.session",
+        json!({}),
+        200,
+    );
+    assert_eq!(linked.body[0]["started"], 10000);
+    assert_eq!(
+        call(
+            app,
+            "GET",
+            "/api/data/study_sessions?id=eq.absent",
+            json!({}),
+            200
+        )
+        .body,
+        json!([])
+    );
     let reading = json!({"p_position":{"materialId":"sets","contentVersion":"v1","pageId":"p1","anchorId":"","offset":0.5,"clientUpdatedAt":1},"p_expected_revision":0,"p_expected_user_id":uid});
     call(
         app,

@@ -57,6 +57,7 @@ async fn bind(
     let mut closed = session.receive_closed().await?.fuse();
     let mut activated = portal.receive_activated().await?.fuse();
     let keys = [
+        NewShortcut::new("quick-capture", "Quick Capture").preferred_trigger("CTRL+ALT+n"),
         NewShortcut::new("show", "Show Focus").preferred_trigger("CTRL+ALT+f"),
         NewShortcut::new("timer", "Start or pause the Focus timer").preferred_trigger("CTRL+ALT+s"),
     ];
@@ -80,6 +81,7 @@ async fn bind(
             _=stop=>return session.close().await,
             _=closed.next()=>return Ok(()),
             event=activated.next()=>match event.as_ref().map(|a|a.shortcut_id()){
+                Some("quick-capture")=>crate::quick_capture(app),
                 Some("show")=>crate::show(app),
                 Some("timer")=>crate::toggle(app),
                 None=>return session.close().await,

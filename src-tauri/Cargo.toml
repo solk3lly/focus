@@ -1,6 +1,6 @@
 [package]
 name = "focus-desktop"
-version = "0.1.9"
+version = "0.2.0"
 edition = "2021"
 publish = false
 
@@ -8,6 +8,11 @@ publish = false
 tauri-build = "2"
 
 [dependencies]
+base64 = "0.21"
+gtk = "0.19"
+webkit2gtk = "3.1"
+rustix = {version="1",features=["fs"]}
+tempfile = "3"
 tauri = { version = "2", features = ["tray-icon","custom-protocol"] }
 tauri-plugin-updater = "2"
 tauri-plugin-single-instance = "2"

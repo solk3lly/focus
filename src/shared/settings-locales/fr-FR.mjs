@@ -226,7 +226,7 @@ export default {
     },
     accent: {
       label: "Couleur d’accentuation de base",
-      description: "Sélectionnez une palette intégrée de Focus. Ce choix efface tout thème personnalisé.",
+      description: "Sélectionnez une palette intégrée de Focus. Ce choix efface tout thème sélectionné.",
       choices: {spruce: "Vert Épicéa", cobalt: "Bleu Cobalt", ochre: "Ocre Chaud"},
     },
     themeId: {label: "Pack de thème", description: "Applique une palette coordonnée Claire et Sombre sur Focus et Odd Subject."},
