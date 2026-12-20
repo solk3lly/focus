@@ -474,3 +474,24 @@ fn auto_rename_inbox_deduplicates_without_clobber() {
         .unwrap();
     assert_eq!(out4["path"], r4["path"]);
 }
+
+#[test]
+fn session_op_persists_inside_private_storage_only() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = vault(&tmp, "vault");
+    let cfg = tempfile::tempdir().unwrap();
+    let mut n = Notes::new(cfg.path().into());
+    let id = n.grant(root.clone(), false).unwrap()["id"].clone();
+
+    assert!(n.run(json!({"op":"session","id":id})).unwrap().is_null());
+    let payload = json!({
+        "tabs": [{"id":"t1","type":"home"},{"id":"t2","type":"file","path":"a.md","kind":"markdown"}],
+        "activeTab": "t2",
+        "sidebarOpen": true,
+        "inspectorOpen": false
+    });
+    n.run(json!({"op":"session","id":id,"data":payload})).unwrap();
+    assert_eq!(n.run(json!({"op":"session","id":id})).unwrap(), payload);
+    // Must NEVER write any file or dotfile into the user's vault directory!
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
+}

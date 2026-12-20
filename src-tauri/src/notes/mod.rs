@@ -273,6 +273,23 @@ impl Notes {
                 data["resume"] = json!(store.join("rename.json").try_exists()?);
                 return Ok(data);
             }
+            "session" => {
+                let file = store.join("session.json");
+                if let Some(value) = arg.get("data") {
+                    let bytes = serde_json::to_vec(value)?;
+                    if bytes.len() > 131_072 {
+                        return Err(invalid());
+                    }
+                    private_dir(&store)?;
+                    atomic(&file, &bytes, !file.try_exists()?)?;
+                    return Ok(value.clone());
+                }
+                return if file.try_exists()? {
+                    Ok(serde_json::from_slice(&fs::read(&file)?)?)
+                } else {
+                    Ok(Value::Null)
+                };
+            }
             "index" => return w.index.batch(&w.root, &arg),
             "paste" | "image" | "image-linked" | "pending-images" => {
                 return attachments::handle(&w.root, &store, &arg)

@@ -188,8 +188,19 @@ test('Settings controller saves and cancels offline, then exports and restores t
   assert.equal(restored.warnings.length, 0)
   const portable = SETTINGS_REGISTRY.filter((d) => !d.webOnly)
   assert.equal(Object.keys(restored.preferences).length, portable.length)
-  assert.equal(portable.length, 101)
+  assert.equal(portable.length, 105)
   assert.doesNotMatch(exported, /device|timer_pending|sessionId|\/home\//)
+  assert.equal(restored.preferences.notesZoom, 100)
+  assert.equal(restored.preferences.notesQuickCapture, false)
+  assert.equal(restored.preferences.notesStartup.mode, 'home')
+  assert.equal(restored.preferences.notesHome.widgets.length, 9)
+  assert.throws(() =>
+    decodeProfile({
+      version: 2,
+      preferences: { dotDash: { notesStartup: { mode: 'bogus', pages: [] } } },
+    }),
+  )
+  assert.throws(() => decodeProfile({ version: 2, preferences: { dotDash: { notesZoom: 999 } } }))
   file = null
   const other = profileStore(io)
   await other.load()

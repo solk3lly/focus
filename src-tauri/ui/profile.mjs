@@ -13,7 +13,16 @@ const { detectShortcutConflicts } = await import(
   typeof window === 'undefined' ? '../../src/public/core/shortcuts.mjs' : '/core/shortcuts.mjs'
 )
 const groups = ['shared', 'focus', 'oddSubject', 'dotDash']
-const notes = new Set(['notesWrap', 'notesFontSize', 'folderProgress','dailyCalendar'])
+const notes = new Set([
+  'notesWrap',
+  'notesFontSize',
+  'folderProgress',
+  'dailyCalendar',
+  'notesHome',
+  'notesStartup',
+  'notesZoom',
+  'notesQuickCapture',
+])
 const group = (d) =>
   notes.has(d.key)
     ? 'dotDash'

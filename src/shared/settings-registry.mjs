@@ -483,5 +483,21 @@ export function registerNotesPreferences(){
   add("workspace","notesFontSize",16,{...range(12,32),control:"range",unit:"pixels",desktopOnly:true});
   add("workspace","notesWrap",true,{control:"switch",desktopOnly:true});
   add("workspace","dailyCalendar",false,{control:"switch",desktopOnly:true});
-  for(const def of SETTINGS_REGISTRY.slice(-4))definitions.set(def.key,def);
+  const widgetIds=["quick-actions","recent","pinned","inbox","tasks","favorites","tags","folders","stats"];
+  const defaultHome={greeting:true,subtitle:"",widgets:widgetIds.map(id=>({id,enabled:true}))};
+  const checkHome=h=>isPlainObject(h)
+    &&typeof h.greeting==="boolean"
+    &&typeof h.subtitle==="string"&&h.subtitle.length<=160
+    &&Array.isArray(h.widgets)&&h.widgets.length<=widgetIds.length
+    &&new Set(h.widgets.map(w=>w?.id)).size===h.widgets.length
+    &&h.widgets.every(w=>isPlainObject(w)&&widgetIds.includes(w.id)&&typeof w.enabled==="boolean");
+  const checkStartup=s=>isPlainObject(s)
+    &&["home","continue","specific"].includes(s.mode)
+    &&Array.isArray(s.pages)&&s.pages.length<=24
+    &&s.pages.every(p=>typeof p==="string"&&p.length>0&&p.length<=512&&!p.startsWith(".")&&!p.includes(".."));
+  add("workspace","notesHome",defaultHome,{check:checkHome,control:"home-layout",desktopOnly:true});
+  add("workspace","notesStartup",{mode:"home",pages:[]},{check:checkStartup,control:"startup-mode",desktopOnly:true});
+  add("workspace","notesZoom",100,{...range(50,200),control:"range",unit:"percent",desktopOnly:true});
+  add("workspace","notesQuickCapture",false,{control:"switch",desktopOnly:true});
+  for(const def of SETTINGS_REGISTRY.slice(-8))definitions.set(def.key,def);
 }
