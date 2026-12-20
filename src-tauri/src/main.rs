@@ -192,6 +192,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let instance = format!("{}.desktop", context.config().identifier);
     tauri::Builder::default()
+        .register_asynchronous_uri_scheme_protocol("ddfile", |ctx, request, responder| {
+            notes::stream::handle_protocol(ctx.app_handle(), request, responder);
+        })
         .plugin(
             tauri_plugin_single_instance::Builder::new()
                 .dbus_id(instance)

@@ -115,6 +115,16 @@ pub fn classify_file(path: &str) -> &'static str {
         _ => "binary",
     }
 }
+pub fn is_editable_text(path: &str) -> bool {
+    matches!(classify_file(path), "markdown" | "code")
+        || matches!(file_ext(path).as_str(), "csv" | "tsv" | "jsonl" | "ndjson")
+}
+pub fn is_blocked_executable(path: &str) -> bool {
+    matches!(
+        file_ext(path).as_str(),
+        "sh" | "bash" | "zsh" | "fish" | "appimage" | "desktop" | "run" | "bin" | "exe" | "msi"
+    )
+}
 pub fn valid(path: &str) -> bool {
     !path.is_empty()
         && path.split('/').all(|s| {

@@ -9,7 +9,7 @@
     "windows": [{"label":"main", "create":false, "title":"Focus", "url":"dot-dash/?launch=1", "width":1160,"height":780,"minWidth":340,"minHeight":480,"focus":false}],
     "security": {
       "capabilities": [{"identifier":"desktop","windows":["main"],"permissions":[]}],
-      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost; worker-src 'self' blob:; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'self'"
+      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: ddfile: http://ddfile.localhost; media-src 'self' blob: ddfile: http://ddfile.localhost; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost ddfile: http://ddfile.localhost; worker-src 'self' blob:; object-src 'none'; frame-src blob: data:; base-uri 'none'; form-action 'self'"
     }
   },
   "plugins": {"updater":{"pubkey":"dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDY0MDUxNDdDQzg2NDI5NEYKUldSUEtXVElmQlFGWk5WNXo4bkpsTmFkSngwUThEN1RzVHh6YXNORWRuRUUyMS9Sb0hVQ3BCS2cK","requireSignedVersion":true,"allowDowngrades":false}},

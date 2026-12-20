@@ -373,3 +373,35 @@ fn classify_file_maps_all_supported_kinds() {
     assert!(is_hidden_segment("desktop.ini"));
     assert!(!is_hidden_segment("notes.md"));
 }
+
+#[test]
+fn editable_text_ops_support_code_and_reject_hidden_or_binary() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = vault(&tmp, "vault");
+    let cfg = tempfile::tempdir().unwrap();
+    fs::write(root.join("script.py"), "print('hi')\n").unwrap();
+    fs::write(root.join("notes.txt"), "hello\n").unwrap();
+    fs::write(root.join(".env"), "SECRET=1\n").unwrap();
+    fs::write(root.join("archive.zip"), b"PK\x03\x04\x00\x01").unwrap();
+
+    let mut n = Notes::new(cfg.path().into());
+    let id = n.grant(root.clone(), false).unwrap()["id"].clone();
+    let read_py = n
+        .run(json!({"op":"read","id":id,"path":"script.py"}))
+        .unwrap();
+    assert_eq!(read_py["text"], "print('hi')\n");
+    let rev = read_py["revision"].as_str().unwrap();
+    n.run(json!({"op":"save","id":id,"path":"script.py","text":"print('ok')\n","revision":rev}))
+        .unwrap();
+    assert_eq!(fs::read_to_string(root.join("script.py")).unwrap(), "print('ok')\n");
+    assert!(n.run(json!({"op":"read","id":id,"path":"notes.txt"})).is_ok());
+    assert!(n.run(json!({"op":"read","id":id,"path":".env"})).is_err());
+    assert!(n.run(json!({"op":"read","id":id,"path":"archive.zip"})).is_err());
+    assert!(n
+        .run(json!({"op":"open-external","id":id,"path":".env","app":"system"}))
+        .is_err());
+    fs::write(root.join("run.sh"), "#!/bin/sh\necho hi\n").unwrap();
+    assert!(n
+        .run(json!({"op":"open-external","id":id,"path":"run.sh","app":"system"}))
+        .is_err());
+}

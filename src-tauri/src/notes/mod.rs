@@ -3,6 +3,7 @@ pub(crate) mod files;
 mod index;
 mod pdf;
 mod recovery;
+pub mod stream;
 mod workspace;
 use workspace::ensure_dir;
 mod scan;
@@ -109,6 +110,11 @@ impl Notes {
             }
         }
     }
+    pub fn active_root_for(&self, id: &str) -> Option<(File, Option<String>)> {
+        let w = self.active.as_ref().filter(|w| w.id == id)?;
+        let root = w.root.try_clone().ok()?;
+        Some((root, w.single.clone()))
+    }
     fn authorized_bridge(&mut self, arg: &Value) -> Result<Value> {
         let owner = arg["owner"].as_str().unwrap_or_default();
         if !owner.is_empty() && self.account.as_deref() != Some(owner) {
@@ -133,7 +139,7 @@ impl Notes {
         {
             return Err(invalid());
         }
-        if file && (!path.is_file() || !valid(&name) || !markdown(&name)) {
+        if file && (!path.is_file() || !valid(&name)) {
             return Err(invalid());
         }
         let folder = if file { path.parent().unwrap() } else { &path };
@@ -223,6 +229,7 @@ impl Notes {
                         | "history"
                         | "version"
                         | "stat"
+                        | "open-external"
                 )
             {
                 return Err(invalid());
@@ -282,7 +289,7 @@ impl Notes {
         let history = local.join("history");
         let text = arg["text"].as_str().unwrap_or("");
         let rev = arg["revision"].as_str().unwrap_or("");
-        if op == "recover" && markdown(path) {
+        if op == "recover" && is_editable_text(path) {
             let saved: Value = serde_json::from_slice(&fs::read(draft)?)?;
             if saved["path"] != path || !saved["text"].is_string() {
                 return Err(invalid());
@@ -300,16 +307,69 @@ impl Notes {
             fs::create_dir(&target)?;
             return Ok(Value::Null);
         }
+        if op == "open-external" {
+            let meta = fs::symlink_metadata(&target)?;
+            if !meta.is_file() && !meta.is_dir() {
+                return Err(invalid());
+            }
+            let root_real = fs::read_link(format!("/proc/self/fd/{}", {
+                use std::os::unix::io::AsRawFd;
+                w.root.as_raw_fd()
+            }))?;
+            let real = root_real.join(p).canonicalize()?;
+            if !real.starts_with(&root_real) {
+                return Err(invalid());
+            }
+            let app_kind = arg["app"].as_str().unwrap_or("system");
+            match app_kind {
+                "vscode" => {
+                    let bin = if Path::new("/usr/bin/code").exists() {
+                        "/usr/bin/code"
+                    } else {
+                        "code"
+                    };
+                    std::process::Command::new(bin)
+                        .arg("--")
+                        .arg(&real)
+                        .spawn()
+                        .map_err(|_| Error::other("VS Code not found on PATH"))?;
+                }
+                "reveal" => {
+                    let parent = if meta.is_dir() {
+                        real.as_path()
+                    } else {
+                        real.parent().unwrap_or(root_real.as_path())
+                    };
+                    std::process::Command::new("/usr/bin/xdg-open")
+                        .arg(parent)
+                        .spawn()
+                        .map_err(|_| Error::other("File manager unavailable"))?;
+                }
+                "system" => {
+                    if is_blocked_executable(path) {
+                        return Err(Error::other(
+                            "Executable files cannot be opened directly. Use Reveal in File Manager.",
+                        ));
+                    }
+                    std::process::Command::new("/usr/bin/xdg-open")
+                        .arg(&real)
+                        .spawn()
+                        .map_err(|_| Error::other("System app unavailable"))?;
+                }
+                _ => return Err(invalid()),
+            }
+            return Ok(json!(true));
+        }
         if matches!(op, "move" | "trash") {
             let meta = fs::symlink_metadata(&target)?;
-            if !(meta.is_dir() || meta.is_file() && markdown(path)) {
+            if !(meta.is_dir() || meta.is_file()) {
                 return Err(invalid());
             }
             if op == "trash" {
                 return recovery::trash(&w.root, &target, path);
             }
             let to = arg["to"].as_str().ok_or_else(invalid)?;
-            if !valid(to) || meta.is_file() && !markdown(to) {
+            if !valid(to) {
                 return Err(invalid());
             }
             let dest = Path::new(to);
@@ -317,7 +377,7 @@ impl Notes {
             move_new(&target, &d.path().join(dest.file_name().unwrap()))?;
             return Ok(Value::Null);
         }
-        if !markdown(path) {
+        if !is_editable_text(path) {
             return Err(invalid());
         }
         match op {
