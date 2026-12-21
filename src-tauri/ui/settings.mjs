@@ -4,6 +4,12 @@ const {normalizeSettingsLocale, tSettings} = await import(sharedPrefix + "settin
 const t = (id, en) => document.documentElement.lang.startsWith("id") ? id : en;
 
 export const releaseNotes = {
+  "0.2.1": () => [
+    t("Buka beberapa catatan dalam tab, atur widget Beranda, dan gunakan Quick Open untuk menemukan file.", "Open notes in tabs, arrange Home widgets and find files with Quick Open."),
+    t("Baca PDF, EPUB, dokumen Office, dan lembar kerja secara luring di Dot & Dash.", "Read PDFs, EPUBs, Office documents and spreadsheets offline in Dot & Dash."),
+    t("Draf, sesi tab, dan posisi baca EPUB kini terpisah per akun dan folder. Draf dan sesi lama tanpa informasi akun tetap tersimpan dan tidak diimpor otomatis.", "Drafts, tab sessions and EPUB positions are now separate for each account and folder. Older drafts and sessions without account information stay on disk and are not imported automatically."),
+    t("Memperbaiki penamaan catatan otomatis, pemulihan tab duplikat, urutan file, dan pencarian berkas takarir video.", "Fixed automatic note naming, duplicate tabs on restore, file sorting and video subtitle detection.")
+  ],
   "0.2.0": () => [
     t("Buka folder Markdown di Dot & Dash. Cari catatan berdasarkan isi atau tag, lihat pratinjau rumus, dan ekspor ke PDF.", "Open a Markdown folder in Dot & Dash. Search by text or tag, preview equations and export to PDF."),
     t("Pasangkan folder dengan akun belajar untuk menyimpan kutipan Reader dan menelusuri catatan dari sesi Focus atau Daily Notes.", "Pair a folder with your study account to save Reader passages and find related notes from Focus sessions or Daily Notes."),

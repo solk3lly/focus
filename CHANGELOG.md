@@ -8,6 +8,18 @@ GitHub branches have separate histories. `main` tracks the Web app, `desktop` tr
 
 Desktop release assets (`focus-linux-x86_64`, `focus-linux-x86_64.sig`, `latest.json`) are updates for **existing Linux x86-64 installations** requiring local PostgreSQL. They are not first-time installers. Automatic GitHub source archives are repository snapshots, not Desktop installers.
 
+### v0.2.1 — 2026-12-21 UTC
+
+**Dot & Dash now opens notes and documents in separate tabs.**
+
+- Arrange nine Home widgets, search files with Quick Open and run commands from the command palette.
+- Edit code and text, read PDFs and EPUBs, preview Office documents and spreadsheets, and play local media offline.
+- Restore tabs without duplicates and keep drafts, sessions and EPUB reading positions separate for each account and folder.
+- Fixed automatic titles for notes with long Unicode names or incomplete Markdown, inconsistent file sorting, and subtitle lookup in folders with dots in their names.
+- Improved handling of damaged folder metadata, incomplete Parquet reads and deeply nested ODT documents.
+
+**Before updating**, save any open drafts. Older drafts and sessions without account information remain on disk and are not imported automatically. Accounts that open the same folder still share its files, saved version history and library.
+
 ### v0.2.0 — 2026-12-20 UTC
 
 **Dot & Dash brings local Markdown notes to Focus Desktop.**
