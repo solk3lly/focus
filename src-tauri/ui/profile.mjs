@@ -185,16 +185,17 @@ export function profileStore(io) {
           pending = !!raw.device?.pending
           seeded = raw.device?.seeded ?? Boolean(owner)
           damaged = false
+          return
         } catch {
-          damaged = true
+          // Keep the revision for recovery, but drop the previous account's state.
         }
-      else {
-        values = {}
-        owner = undefined
-        pending = false
-        seeded = false
-        damaged = false
-      }
+      values = {}
+      owner = undefined
+      pending = false
+      seeded = false
+      damaged = hasFile
+      project = undefined
+      reloadGoals = undefined
     },
     backup: async () => decodeProfile((await fileIO('backup', {})).text).preferences,
     export: () =>

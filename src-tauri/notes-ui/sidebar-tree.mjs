@@ -19,7 +19,8 @@ export function sortTreeEntries(entries) {
       const aIsDir = i < aParts.length - 1 || Boolean(a.dir) || dirSet.has(aPrefix)
       const bIsDir = i < bParts.length - 1 || Boolean(b.dir) || dirSet.has(bPrefix)
       if (aIsDir !== bIsDir) return aIsDir ? -1 : 1
-      return aParts[i].localeCompare(bParts[i])
+      // Distinct NFC and NFD filenames can collate equally.
+      return aParts[i].localeCompare(bParts[i]) || (aParts[i] < bParts[i] ? -1 : 1)
     }
     if (aParts.length !== bParts.length) return aParts.length - bParts.length
     return Number(Boolean(b.dir)) - Number(Boolean(a.dir))

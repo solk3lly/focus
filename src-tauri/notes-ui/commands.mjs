@@ -1,3 +1,4 @@
+import { validNotesPath } from '../../src/shared/notes-path.mjs'
 import {
   Heading1,
   Heading2,
@@ -109,7 +110,7 @@ export function rankQuickOpen(
   const results = []
   for (const file of files) {
     const { path } = file
-    if (file.dir || /(^|\/)\./.test(path)) continue
+    if (file.dir || !validNotesPath(path)) continue
     let score = 0
     if (terms.length) {
       const doc = docs.get(path)

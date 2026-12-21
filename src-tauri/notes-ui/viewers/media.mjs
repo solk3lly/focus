@@ -1,3 +1,4 @@
+import { validNotesPath } from '../../../src/shared/notes-path.mjs'
 import { relativePath } from '../../ui/notes/links.mjs'
 
 export function imageMarkdown(note, path) {
@@ -6,9 +7,8 @@ export function imageMarkdown(note, path) {
 }
 
 export function workspaceFileUrl(workspaceId, path) {
+  if (!workspaceId || !validNotesPath(path)) throw Error('Invalid workspace path')
   const parts = path.split('/')
-  if (!workspaceId || parts.some((p) => !p || p.startsWith('.') || p.includes('\\')))
-    throw Error('Invalid workspace path')
   return 'ddfile://localhost/' + [workspaceId, ...parts].map(encodeURIComponent).join('/')
 }
 export function imageDecoderStrategy(ext) {
@@ -32,7 +32,8 @@ export function srtToVtt(srt) {
   )
 }
 export function subtitleFiles(movie, paths) {
-  const prefix = movie.slice(0, movie.lastIndexOf('.') + 1).toLowerCase()
+  const hasExtension = movie.lastIndexOf('.') > movie.lastIndexOf('/')
+  const prefix = (hasExtension ? movie.slice(0, movie.lastIndexOf('.') + 1) : movie + '.').toLowerCase()
   return [...paths].filter(
     (p) => p.toLowerCase().startsWith(prefix) && /^(?:[^/]+\.)?(srt|vtt)$/i.test(p.slice(prefix.length)),
   )

@@ -14,8 +14,12 @@ export function pdfDocumentOptions(url) {
   }
 }
 export function computePdfScale(w, h, width, height, mode) {
-  if (mode === 'fit-width') return width / w
-  if (mode === 'fit-page') return Math.min(width / w, height / h)
+  if (mode === 'fit-width' || mode === 'fit-page') {
+    if (w <= 0 || width <= 0 || (mode === 'fit-page' && (h <= 0 || height <= 0))) return 1
+    const scale = mode === 'fit-width' ? width / w : Math.min(width / w, height / h)
+    return Number.isFinite(scale) && scale > 0 ? scale : 1
+  }
+  if (!Number.isFinite(mode)) return 1
   return Math.max(0.5, Math.min(4, mode / 100))
 }
 export function foliateSandboxPolicy() {

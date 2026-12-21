@@ -9,7 +9,7 @@ export function fileOption(file) {
   return { id: file.path, label, group: parts.join('/') || '/', icon: fileKindIcon(file.kind) }
 }
 
-export function Options({ items, onSelect, onDismiss, inline = false }) {
+export function Options({ label, items, onSelect, onDismiss, inline = false }) {
   const [active, setActive] = useState(0)
   const list = useRef()
   useEffect(() => {
@@ -31,7 +31,7 @@ export function Options({ items, onSelect, onDismiss, inline = false }) {
     return () => window.removeEventListener('keydown', key, true)
   }, [items, active, onSelect, onDismiss, inline])
   return (
-    <div className="dd-options" role="listbox" ref={list}>
+    <div className="dd-options" role="listbox" aria-label={label} ref={list}>
       {items.length ? (
         items.map(({ id, label, group, icon: Icon, shortcut }, i) => (
           <button
@@ -88,6 +88,7 @@ export function CommandPalette({ commands, onRun, onClose, quickCapture }) {
         onChange={(e) => set(e.target.value)}
       />
       <Options
+        label="Commands"
         key={query}
         items={filterCommands(commands, query)}
         onSelect={(c) => onRun(c.id)}
@@ -105,7 +106,14 @@ export function InlineEditorMenu({ trigger, items, onSelect, onDismiss }) {
   }
   return (
     <div className="dd-inline" style={style}>
-      <Options inline key={trigger.query} items={items} onSelect={onSelect} onDismiss={onDismiss} />
+      <Options
+        label={trigger.type === 'wiki' ? 'Notes' : 'Commands'}
+        inline
+        key={trigger.query}
+        items={items}
+        onSelect={onSelect}
+        onDismiss={onDismiss}
+      />
     </div>
   )
 }
@@ -140,6 +148,7 @@ export function LinkDialog({ initialTab = 'web', files, docs, onInsertWeb, onIns
             onChange={(e) => set(e.target.value)}
           />
           <Options
+            label="Internal notes"
             key={query}
             items={rankQuickOpen(files, docs, { query }).map(fileOption)}
             onSelect={(c) => onInsertInternal(c.id)}

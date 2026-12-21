@@ -13,7 +13,8 @@ export function convertOdt(source) {
     'table-cell': 'td',
     'line-break': 'br',
   }
-  function render(node) {
+  function render(node, depth = 0) {
+    if (depth > 512) throw Error('ODT nesting exceeds 512 levels')
     if (node.nodeType === 3)
       return node.nodeValue.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
     if (
@@ -25,7 +26,7 @@ export function convertOdt(source) {
       node.localName === 'h'
         ? 'h' + Math.min(6, Math.max(1, Number(node.getAttribute('text:outline-level')) || 1))
         : tags[node.localName]
-    const content = Array.from(node.childNodes, render).join('')
+    const content = Array.from(node.childNodes, (child) => render(child, depth + 1)).join('')
     if (node.localName === 's') return ' '
     if (node.localName === 'tab') return '\t'
     if (tag === 'br') return '<br>'

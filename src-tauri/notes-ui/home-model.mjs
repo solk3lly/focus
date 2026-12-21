@@ -35,7 +35,7 @@ export function normalizeHome(raw) {
   const widgets = []
   if (Array.isArray(raw?.widgets)) {
     for (const item of raw.widgets) {
-      if (!item || typeof item.id !== 'string' || !WIDGET_META[item.id] || seen.has(item.id)) {
+      if (!item || typeof item.id !== 'string' || !Object.hasOwn(WIDGET_META, item.id) || seen.has(item.id)) {
         continue
       }
       seen.add(item.id)

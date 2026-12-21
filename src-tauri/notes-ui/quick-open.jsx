@@ -13,7 +13,7 @@ export function QuickOpen({ files, docs, recentPaths, openPaths, pins, onOpen, o
         value={query}
         onChange={(e) => set(e.target.value)}
       />
-      <Options key={query} items={items} onSelect={(c) => onOpen(c.id)} onDismiss={onClose} />
+      <Options label="Files" key={query} items={items} onSelect={(c) => onOpen(c.id)} onDismiss={onClose} />
     </Picker>
   )
 }

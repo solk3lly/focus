@@ -30,6 +30,21 @@ fn stamp() -> u128 {
 fn invalid() -> Error {
     Error::other("Invalid or expired file access")
 }
+fn library_data(mut data: Value) -> Result<Value> {
+    let object = data.as_object_mut().ok_or_else(invalid)?;
+    for key in ["pins", "favorites"] {
+        // Older renames wrote null for a missing list.
+        if object.get(key).is_some_and(Value::is_null) {
+            object.remove(key);
+        } else if let Some(items) = object.get_mut(key) {
+            items
+                .as_array_mut()
+                .ok_or_else(invalid)?
+                .retain(|p| p.as_str().is_some_and(valid));
+        }
+    }
+    Ok(data)
+}
 struct Workspace {
     id: String,
     root: File,
@@ -60,15 +75,14 @@ impl Notes {
         let _ = notes.restore_active();
         notes
     }
-    fn scope_file(&self) -> PathBuf {
+    fn scope_dir(&self) -> PathBuf {
         match self.account.as_deref().filter(|a| !a.is_empty()) {
-            Some(account) => self
-                .storage
-                .join("accounts")
-                .join(hash(account.as_bytes()))
-                .join("active-folder.json"),
-            None => self.storage.join("local").join("active-folder.json"),
+            Some(account) => self.storage.join("accounts").join(hash(account.as_bytes())),
+            None => self.storage.join("local"),
         }
+    }
+    fn scope_file(&self) -> PathBuf {
+        self.scope_dir().join("active-folder.json")
     }
     pub fn restore_active(&mut self) -> Result<Option<Value>> {
         let file = self.scope_file();
@@ -213,7 +227,7 @@ impl Notes {
             return Err(invalid());
         }
         let draft = self
-            .storage
+            .scope_dir()
             .join(&w.key)
             .join(hash(source.as_bytes()))
             .join("draft.json");
@@ -232,16 +246,19 @@ impl Notes {
             let path = self.dropped.take().ok_or_else(invalid)?;
             return self.grant(path, false);
         }
-        if op == "close" {
-            self.active = None;
-            let _ = recovery::discard(&self.scope_file());
-            return Ok(Value::Null);
-        }
+        // Account binding can change while an explicit local grant stays active.
+        // Never attribute legacy unscoped drafts or sessions to the next opener.
+        let scope = self.scope_dir();
         let w = self
             .active
             .as_mut()
             .filter(|w| arg["id"] == w.id)
             .ok_or_else(invalid)?;
+        if op == "close" {
+            self.active = None;
+            let _ = recovery::discard(&self.scope_file());
+            return Ok(Value::Null);
+        }
         let path = arg["path"].as_str().unwrap_or("");
         if let Some(ref single) = w.single {
             if path != single
@@ -262,7 +279,9 @@ impl Notes {
                 return Err(invalid());
             }
         }
+        // Rename recovery and the history of saved files follow the shared vault.
         let store = self.storage.join(&w.key);
+        let personal = scope.join(&w.key);
         match op {
             "ensure" => {
                 return workspace::ensure(&w.root, path, arg["text"].as_str().unwrap_or(""))
@@ -272,16 +291,16 @@ impl Notes {
             "rename" | "resume-rename" => return workspace::rename(&w.root, &store, &arg),
             "library" => {
                 let file = store.join("library.json");
-                if let Some(value) = arg.get("data") {
+                let exists = file.try_exists()?;
+                let mut data = if let Some(value) = arg.get("data") {
+                    let clean = library_data(value.clone())?;
                     private_dir(&store)?;
-                    atomic(&file, &serde_json::to_vec(value)?, !file.try_exists()?)?;
-                }
-                let mut data: Value = if file.try_exists()? {
-                    serde_json::from_slice(&fs::read(&file)?)?
+                    atomic(&file, &serde_json::to_vec(&clean)?, !exists)?;
+                    clean
+                } else if exists {
+                    library_data(serde_json::from_slice(&fs::read(&file)?)?)?
                 } else {
-                    json!({})
-                };
-                if !file.try_exists()? {
+                    let mut data = json!({});
                     let dir = Dir::open(&w.root, Path::new("."))?;
                     if let Ok(source) = read_text(&dir.path().join(".dotdash-library.json")) {
                         if let Ok(meta) = serde_json::from_str::<Value>(&source) {
@@ -296,7 +315,8 @@ impl Notes {
                             }
                         }
                     }
-                }
+                    data
+                };
                 data["resume"] = json!(store.join("rename.json").try_exists()?);
                 return Ok(data);
             }
@@ -305,21 +325,22 @@ impl Notes {
                     if classify_file(path) != "epub" {
                         return Err(invalid());
                     }
-                    store.join(format!("book-{}.json", hash(path.as_bytes())))
+                    personal.join(format!("book-{}.json", hash(path.as_bytes())))
                 } else {
-                    store.join("session.json")
+                    personal.join("session.json")
                 };
                 if let Some(value) = arg.get("data") {
                     let bytes = serde_json::to_vec(value)?;
-                    if bytes.len() > 131_072 {
+                    if !value.is_object() || bytes.len() > 131_072 {
                         return Err(invalid());
                     }
-                    private_dir(&store)?;
+                    private_dir(&personal)?;
                     atomic(&file, &bytes, !file.try_exists()?)?;
                     return Ok(value.clone());
                 }
                 return if file.try_exists()? {
-                    Ok(serde_json::from_slice(&fs::read(&file)?)?)
+                    let data: Value = serde_json::from_slice(&fs::read(&file)?)?;
+                    data.is_object().then_some(data).ok_or_else(invalid)
                 } else {
                     Ok(Value::Null)
                 };
@@ -328,7 +349,7 @@ impl Notes {
             "paste" | "image" | "image-linked" | "pending-images" => {
                 return attachments::handle(&w.root, &store, &arg)
             }
-            "drafts" => return recovery::draft_paths(&self.storage.join(&w.key)),
+            "drafts" => return recovery::draft_paths(&personal),
             "scan" => return w.scan.page(&w.root, &w.id, &arg),
             "trashed" => return recovery::trashed(&w.root),
             "restore" => return recovery::restore(&w.root, path),
@@ -337,13 +358,18 @@ impl Notes {
         if !valid(path) {
             return Err(invalid());
         }
-        let local = self.storage.join(&w.key).join(hash(path.as_bytes()));
+        let key = hash(path.as_bytes());
+        let local = personal.join(&key);
         let draft = local.join("draft.json");
-        let history = local.join("history");
+        let history = store.join(key).join("history");
         let text = arg["text"].as_str().unwrap_or("");
         let rev = arg["revision"].as_str().unwrap_or("");
         if op == "recover" && is_editable_text(path) {
-            let saved: Value = serde_json::from_slice(&fs::read(draft)?)?;
+            let saved: Value = match fs::read(draft) {
+                Ok(bytes) => serde_json::from_slice(&bytes)?,
+                Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Value::Null),
+                Err(e) => return Err(e),
+            };
             if saved["path"] != path || !saved["text"].is_string() {
                 return Err(invalid());
             }

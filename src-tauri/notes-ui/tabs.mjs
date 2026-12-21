@@ -106,18 +106,27 @@ export function applyStartup(startup, sessionState, availableFiles) {
   const lookup = (path) => {
     if (!availableFiles) return null
     if (availableFiles instanceof Map) return availableFiles.get(path) || null
-    return availableFiles[path] || null
+    return Object.hasOwn(availableFiles, path) ? availableFiles[path] : null
   }
   if (mode === 'continue' && Array.isArray(sessionState?.tabs) && sessionState.tabs.length) {
     const tabs = []
+    const ids = new Set()
+    const paths = new Set()
+    const restoreId = (saved) => {
+      let id = saved
+      while (typeof id !== 'string' || !id || ids.has(id)) id = nextId()
+      ids.add(id)
+      return id
+    }
     for (const raw of sessionState.tabs.slice(0, MAX_TABS)) {
       if (raw?.type === 'home') {
-        tabs.push({ id: typeof raw.id === 'string' && raw.id ? raw.id : nextId(), type: 'home' })
+        tabs.push({ id: restoreId(raw.id), type: 'home' })
       } else if (raw?.type === 'file' && typeof raw.path === 'string') {
         const entry = lookup(raw.path)
-        if (!entry || entry.dir) continue
+        if (!entry || entry.dir || paths.has(raw.path)) continue
+        paths.add(raw.path)
         tabs.push({
-          id: typeof raw.id === 'string' && raw.id ? raw.id : nextId(),
+          id: restoreId(raw.id),
           type: 'file',
           path: raw.path,
           kind: entry.kind || raw.kind || 'markdown',

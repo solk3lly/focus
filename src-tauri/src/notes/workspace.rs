@@ -55,11 +55,15 @@ pub fn sanitize_file_stem(title: &str) -> String {
         &collapsed
     };
     let trimmed = no_ext
-        .trim_start_matches('.')
+        .trim_start_matches(['.', ' '])
         .trim_end_matches(|c: char| c == '.' || c.is_whitespace())
         .trim();
     let mut out = String::new();
     for ch in trimmed.chars().take(120) {
+        // Reserve space for the longest collision suffix on Linux (NAME_MAX).
+        if out.len() + ch.len_utf8() + " 999.md".len() > 255 {
+            break;
+        }
         out.push(ch);
     }
     out.trim_end_matches(|c: char| c == '.' || c.is_whitespace())
@@ -113,7 +117,7 @@ pub fn auto_rename_inbox(root: &File, store: &Path, arg: &Value) -> Result<Value
         if !valid(&to) {
             return Err(invalid());
         }
-        if fs::symlink_metadata(dir.path().join(&name)).is_ok() {
+        if occupied(&dir.path().join(&name))? {
             continue;
         }
         let req = json!({"op":"rename","path":from,"to":to,"edits":edits});
@@ -124,6 +128,13 @@ pub fn auto_rename_inbox(root: &File, store: &Path, arg: &Value) -> Result<Value
         }
     }
     Err(Error::other("Unable to find free note name in Inbox"))
+}
+fn occupied(path: &Path) -> Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
 }
 fn at(root: &File, path: &str) -> Result<(Dir, PathBuf)> {
     if !valid(path) {
@@ -148,7 +159,7 @@ pub fn rename(root: &File, store: &Path, arg: &Value) -> Result<Value> {
     if arg["op"] == "rename" {
         let meta = fs::symlink_metadata(&src)?;
         if !(meta.is_dir() || meta.is_file())
-            || fs::symlink_metadata(&dst).is_ok()
+            || occupied(&dst)?
             || to.starts_with(&(from.clone() + "/"))
             || !plan["edits"].is_array()
         {
@@ -165,7 +176,8 @@ pub fn rename(root: &File, store: &Path, arg: &Value) -> Result<Value> {
         };
         if identity(&src).ok().as_ref() == Some(&plan["identity"]) {
             if let Err(err) = move_new(&src, &dst) {
-                if err.kind() == ErrorKind::AlreadyExists {
+                // Only cancel a failed move while the original is still in place.
+                if identity(&src).ok().as_ref() == Some(&plan["identity"]) {
                     let _ = recovery::discard(&journal);
                 }
                 return Err(err);
@@ -201,7 +213,7 @@ pub fn rename(root: &File, store: &Path, arg: &Value) -> Result<Value> {
     if prefs.try_exists()? {
         let mut v: Value = serde_json::from_slice(&fs::read(&prefs)?)?;
         for key in ["pins", "favorites"] {
-            if let Some(paths) = v[key].as_array_mut() {
+            if let Some(paths) = v.get_mut(key).and_then(Value::as_array_mut) {
                 for p in paths {
                     if let Some(s) = p.as_str() {
                         if s == from || s.starts_with(&(from.clone() + "/")) {

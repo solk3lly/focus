@@ -546,3 +546,99 @@ fn single_file_identifies_viewer() {
     assert_eq!(grant["kind"], "code");
     assert_eq!(grant["size"], 12);
 }
+
+#[test]
+fn private_state_follows_the_account_even_with_the_same_folder() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = vault(&tmp, "vault");
+    fs::write(root.join("x.md"), "saved").unwrap();
+    let mut n = Notes::new(tmp.path().join("cfg"));
+    let id = n.grant(root.clone(), false).unwrap()["id"].clone();
+    let call = |id: &Value, op: &str| json!({"op":op,"id":id,"path":"x.md"});
+    n.run(json!({"op":"draft","id":id,"path":"x.md","text":"local"}))
+        .unwrap();
+    n.bind_account(Some("A".into()));
+    assert!(n.run(call(&id, "recover")).unwrap().is_null());
+    let a = n.grant(root.clone(), false).unwrap()["id"].clone();
+    n.run(json!({"id":a,"op":"draft","path":"x.md","text":"private"}))
+        .unwrap();
+    n.run(json!({"id":a,"op":"session","data":{"tabs":["x.md"]}}))
+        .unwrap();
+    n.bind_account(Some("B".into()));
+    let b = n.grant(root, false).unwrap()["id"].clone();
+    assert!(n.run(call(&a, "close")).is_err());
+    assert!(n.run(json!({"op":"close"})).is_err());
+    assert!(n.scope_file().exists());
+    assert_eq!(n.run(call(&b, "drafts")).unwrap(), json!([]));
+    assert!(n.run(call(&b, "read")).unwrap()["draft"].is_null());
+    assert!(n.run(call(&b, "session")).unwrap().is_null());
+    n.run(call(&b, "discard")).unwrap();
+    n.bind_account(Some("A".into()));
+    let restored = json!(n.active.as_ref().unwrap().id);
+    assert_eq!(
+        n.run(call(&restored, "recover")).unwrap()["text"],
+        "private"
+    );
+    assert_eq!(
+        n.run(call(&restored, "session")).unwrap()["tabs"],
+        json!(["x.md"])
+    );
+}
+
+#[test]
+fn corrupt_metadata_does_not_disable_the_workspace() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = vault(&tmp, "vault");
+    let mut n = Notes::new(tmp.path().join("cfg"));
+    let id = n.grant(root.clone(), false).unwrap()["id"].clone();
+    let store = n.storage.join(&n.active.as_ref().unwrap().key);
+    private_dir(&store).unwrap();
+    let file = store.join("library.json");
+    fs::write(&file, "[]").unwrap();
+    assert!(n.run(json!({"op":"library","id":id})).is_err());
+    assert!(n.run(json!({"op":"library","id":id,"data":true})).is_err());
+    assert_eq!(fs::read_to_string(&file).unwrap(), "[]");
+    let data = json!({"pins":["x.md",".git/config",42],"favorites":["../outside","img.png"]});
+    fs::write(&file, r#"{"favorites":null}"#).unwrap();
+    assert_eq!(n.run(json!({"op":"library","id":id})).unwrap(), json!({"resume":false}));
+    fs::write(&file, data.to_string()).unwrap();
+    assert_eq!(
+        n.run(json!({"op":"library","id":id})).unwrap()["pins"],
+        json!(["x.md"])
+    );
+    n.run(json!({"op":"library","id":id,"data":data})).unwrap();
+    let saved: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    assert_eq!(saved, json!({"pins":["x.md"],"favorites":["img.png"]}));
+    assert!(n.run(json!({"op":"session","id":id,"data":[]})).is_err());
+    let dir = root.join(".dotdash-trash/bad");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("item"), "").unwrap();
+    for path in [".git/config", "../outside"] {
+        fs::write(dir.join("original"), path).unwrap();
+        assert_eq!(n.run(json!({"op":"trashed","id":id})).unwrap(), json!([]));
+    }
+}
+
+#[test]
+fn auto_rename_limits_utf8_bytes_and_leaves_no_failed_journal() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = vault(&tmp, "vault");
+    let mut n = Notes::new(tmp.path().join("cfg"));
+    let id = n.grant(root.clone(), false).unwrap()["id"].clone();
+    let title = "😀".repeat(120);
+    for suffix in [".md", " 2.md"] {
+        let path = n.run(json!({"op":"create-untitled","id":id})).unwrap()["path"].clone();
+        let bad = json!({"op":"rename","id":id,"path":path,"to":title,"edits":[]});
+        assert!(n.run(bad).is_err());
+        assert_eq!(
+            n.run(json!({"op":"library","id":id})).unwrap()["resume"],
+            false
+        );
+        let out = n
+            .run(json!({"op":"auto-rename","id":id,"path":path,"title":title}))
+            .unwrap();
+        assert_eq!(out["path"], format!("Inbox/{}{suffix}", "😀".repeat(62)));
+        assert!(root.join(out["path"].as_str().unwrap()).exists());
+    }
+    assert_eq!(workspace::sanitize_file_stem(". .private"), "private");
+}

@@ -41,9 +41,14 @@ pub fn trashed(root: &File) -> Result<Value> {
         if !valid(&key) {
             continue;
         }
-        let d = Dir::open(root, &Path::new(".dotdash-trash").join(&key))?;
-        if d.path().join("item").try_exists()? {
-            list.push(json!({"key":key,"path":read_text(&d.path().join("original"))?}))
+        let Ok(d) = Dir::open(root, &Path::new(".dotdash-trash").join(&key)) else {
+            continue;
+        };
+        let Ok(original) = read_text(&d.path().join("original")) else {
+            continue;
+        };
+        if valid(&original) && d.path().join("item").try_exists()? {
+            list.push(json!({"key":key,"path":original}))
         }
     }
     Ok(json!(list))

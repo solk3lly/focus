@@ -1,8 +1,11 @@
 // Deterministic, zero-AI structural & linguistic auto-title engine for Dot & Dash.
 // Ported from original Dot & Dash (src/auto-title.mjs) with pure Markdown/text handling.
 
-const ZERO_WIDTH_RE =
-  /[\u00AD\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFE0E\uFE0F\uFEFF]/g
+// Keep joiners inside emoji sequences when sanitizing filenames.
+const INVISIBLE_STEM_RE =
+  /[\u00AD\u200B\u200C\u200E\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFE0E\uFE0F\uFEFF]/g
+const STRAY_JOINER_RE =
+  /(?<!\p{Extended_Pictographic}\p{Emoji_Modifier}?)\u200D|\u200D(?!\p{Extended_Pictographic})/gu
 const DIVIDER_RE = /^\s*(?:[-*_=\u2014\u2013~]{3,}|\u2500{2,})\s*$/
 const CODE_FENCE_RE = /^\s*(?:`{3,}|~{3,})[a-zA-Z0-9_+#.-]*\s*$/
 const EMPTY_TASK_RE = /^\s*(?:[-*+]\s*)?\[[\sxX]?\]\s*$/
@@ -20,9 +23,12 @@ const graphemeSegmenter =
     ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
     : null
 
-function titleWindow(text, maxLen) {
+const utf8 = new TextEncoder()
+
+function titleWindow(text, maxLen, byteLimit = Infinity) {
   let count = 0,
     points = 0,
+    bytes = 0,
     end = 0
   const segments = graphemeSegmenter ? graphemeSegmenter.segment(text) : text
   for (const item of segments) {
@@ -31,6 +37,10 @@ function titleWindow(text, maxLen) {
     if (cluster.length > 1024) break
     points += [...cluster].length
     if (points > 512) break
+    if (byteLimit !== Infinity) {
+      bytes += utf8.encode(cluster).length
+      if (bytes > byteLimit) break
+    }
     end += cluster.length
     count++
   }
@@ -63,13 +73,37 @@ function formatUrlTitle(raw) {
   }
 }
 
+// Scan each incomplete label or URL once, even on long unfinished Markdown lines.
+function unwrapLinks(text, image) {
+  const opener = image ? '![' : '['
+  const parts = []
+  let copied = 0
+  let cursor = 0
+  while (cursor < text.length) {
+    const start = text.indexOf(opener, cursor)
+    if (start < 0) break
+    const label = start + opener.length
+    const end = text.indexOf(']', label)
+    if (end < 0) break
+    cursor = end + 1
+    if (text[cursor] !== '(' || (!image && label === end)) continue
+    const close = text.indexOf(')', cursor + 1)
+    if (close < 0) break
+    if (close === cursor + 1) continue
+    const name = text.slice(label, end)
+    parts.push(text.slice(copied, start), image ? name.trim() : name)
+    copied = cursor = close + 1
+  }
+  return parts.length ? parts.join('') + text.slice(copied) : text
+}
+
 function cleanLine(line) {
   let s = String(line || '')
     .replace(/[\u200B\u2060\uFEFF]/g, '')
     .replace(/\u00A0/g, ' ')
     .trim()
   if (
-    !s.replace(ZERO_WIDTH_RE, '').trim() ||
+    !s.replace(INVISIBLE_STEM_RE, '').replaceAll('\u200D', '').trim() ||
     DIVIDER_RE.test(s) ||
     CODE_FENCE_RE.test(s) ||
     EMPTY_TASK_RE.test(s)
@@ -89,12 +123,11 @@ function cleanLine(line) {
       .trim()
   } while (s !== prev)
 
-  s = s.replace(/\s+#{1,6}$/, '').trim()
+  s = s.replace(/(?<=\s)#{1,6}$/, '').trimEnd()
   if (!s) return ''
   if (BARE_URL_RE.test(s)) return formatUrlTitle(s)
 
-  s = s.replace(/!\[([^\]]*)\]\([^)]+\)/g, (_, alt) => alt.trim())
-  s = s.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+  s = unwrapLinks(unwrapLinks(s, true), false)
   s = s
     .replace(/\*\*([^*]+)\*\*/g, '$1')
     .replace(/__([^_]+)__/g, '$1')
@@ -163,8 +196,8 @@ export function extractAutoTitle(markdownSource, { maxLen = 80 } = {}) {
   if (typeof markdownSource !== 'string' || !markdownSource) return ''
   let source = markdownSource.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')
   if (source.startsWith('---\n')) {
-    const end = source.indexOf('\n---\n', 4)
-    if (end !== -1) source = source.slice(end + 5)
+    const end = /\n---(?:\n|$)/.exec(source)
+    if (end) source = source.slice(end.index + end[0].length)
   }
   for (const raw of source.split('\n')) {
     const cleaned = cleanLine(raw)
@@ -177,12 +210,14 @@ export function extractAutoTitle(markdownSource, { maxLen = 80 } = {}) {
 
 export function sanitizeFileStem(title, maxLen = 120) {
   let s = String(title || '')
-    .replace(ZERO_WIDTH_RE, '')
+    .replace(INVISIBLE_STEM_RE, '')
+    .replace(STRAY_JOINER_RE, '')
     .replace(/[/\\:*?"<>|\x00-\x1f]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
   s = s.replace(/\.(?:md|markdown)$/i, '').trim()
-  s = s.replace(/^\.+/, '').replace(/[. ]+$/, '').trim()
+  s = s.replace(/^[. ]+/, '').replace(/[. ]+$/, '').trim()
   if (!s) return ''
-  return titleWindow(s, maxLen).replace(/[. ]+$/, '').trim()
+  // Match the backend's 255-byte component limit, including " 999.md".
+  return titleWindow(s, maxLen, 248).replace(/[. ]+$/, '').trim()
 }

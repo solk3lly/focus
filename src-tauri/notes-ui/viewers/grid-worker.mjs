@@ -8,7 +8,7 @@ async function load({ ext, url, text }) {
   const { parquetReadObjects } = await import('hyparquet')
   const head = await fetch(url, { method: 'HEAD' })
   const byteLength = Number(head.headers.get('Content-Length'))
-  if (!head.ok || !byteLength) throw Error('Unable to read Parquet metadata')
+  if (!head.ok || !Number.isSafeInteger(byteLength) || byteLength <= 0) throw Error('Unable to read Parquet metadata')
   const file = {
     byteLength,
     async slice(start, end = byteLength) {
@@ -17,7 +17,9 @@ async function load({ ext, url, text }) {
         const stop = Math.min(offset + 2097152, end)
         const r = await fetch(url, { headers: { Range: 'bytes=' + offset + '-' + (stop - 1) } })
         if (r.status !== 206) throw Error('Parquet range unavailable')
-        bytes.set(new Uint8Array(await r.arrayBuffer()), offset - start)
+        const chunk = await r.arrayBuffer()
+        if (chunk.byteLength !== stop - offset) throw Error('Invalid Parquet range length')
+        bytes.set(new Uint8Array(chunk), offset - start)
       }
       return bytes.buffer
     },

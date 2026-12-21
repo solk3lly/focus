@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useId, useRef } from 'react'
 import { Pause, Play, Square, X, Copy, RefreshCw, AlertTriangle, Check } from 'lucide-react'
 import { Progress, defaults } from './progress.jsx'
 import { percent } from '../ui/notes/folder-job.mjs'
@@ -47,6 +47,7 @@ export function FolderScanModal({
   onFinish,
 }) {
   const dialogRef = useRef()
+  const titleId = useId()
   const ui = scanUiState(job, { modalOpen: true, elapsedMs, completionElapsedMs })
 
   useEffect(() => {
@@ -74,6 +75,7 @@ export function FolderScanModal({
   return (
     <dialog
       ref={dialogRef}
+      aria-labelledby={titleId}
       className={'notes-dialog dd-scan-modal' + (ui.showSuccess ? ' is-success' : '')}
       onCancel={(e) => {
         e.preventDefault()
@@ -82,7 +84,9 @@ export function FolderScanModal({
       }}
     >
       <header className="dd-scan-header">
-        <h2>{ui.showSuccess ? 'Folder ready' : ui.showErrorReport ? 'Folder scan report' : 'Open Folder'}</h2>
+        <h2 id={titleId}>
+          {ui.showSuccess ? 'Folder ready' : ui.showErrorReport ? 'Folder scan report' : 'Open Folder'}
+        </h2>
         <button
           type="button"
           className="dd-icon-btn"

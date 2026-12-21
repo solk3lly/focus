@@ -1,3 +1,4 @@
+import {validNotesPath} from "./notes-path.mjs";
 import {validateThemePack, listAllThemes} from "./theme-packs.mjs";
 import {normalizeHex} from "./color-contrast.mjs";
 
@@ -494,7 +495,7 @@ export function registerNotesPreferences(){
   const checkStartup=s=>isPlainObject(s)
     &&["home","continue","specific"].includes(s.mode)
     &&Array.isArray(s.pages)&&s.pages.length<=24
-    &&s.pages.every(p=>typeof p==="string"&&p.length>0&&p.length<=512&&!p.startsWith(".")&&!p.includes(".."));
+    &&s.pages.every(p=>validNotesPath(p)&&p.length<=512);
   add("workspace","notesHome",defaultHome,{check:checkHome,control:"home-layout",desktopOnly:true});
   add("workspace","notesStartup",{mode:"home",pages:[]},{check:checkStartup,control:"startup-mode",desktopOnly:true});
   add("workspace","notesZoom",100,{...range(50,200),control:"range",unit:"percent",desktopOnly:true});
