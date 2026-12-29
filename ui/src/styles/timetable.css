@@ -1,0 +1,260 @@
+/* Timetable Variable-Track Grid */
+.focus-tt-grid {
+  display: grid;
+  grid-template-columns: var(--focus-tt-cols, repeat(7, minmax(0, 1fr)));
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background-color: var(--card-bg);
+  overflow: hidden;
+  flex: 1;
+  min-block-size: 0;
+}
+
+.focus-tt-col {
+  border-inline-end: 1px solid var(--border);
+  min-block-size: 180px;
+  min-inline-size: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+
+.focus-tt-col:last-child {
+  border-inline-end: 0;
+}
+
+.focus-tt-col[data-today="true"] {
+  background-color: var(--surface-subtle);
+}
+
+.focus-tt-head {
+  padding: 0.5rem 0.625rem;
+  border-block-end: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  gap: 0.125rem;
+  white-space: nowrap;
+  min-block-size: 46px;
+}
+
+.focus-tt-head-weekday {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  line-height: 1.2;
+}
+
+.focus-tt-head-date {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  line-height: 1.25;
+}
+
+.focus-tt-col[data-today="true"] .focus-tt-head {
+  border-block-end: 2px solid var(--accent);
+}
+
+.focus-tt-col[data-today="true"] .focus-tt-head-weekday,
+.focus-tt-col[data-today="true"] .focus-tt-head-date {
+  color: var(--accent-fg);
+}
+
+.focus-tt-body {
+  padding: 0.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+  flex: 1 1 auto;
+}
+
+.focus-tt-entry {
+  position: relative;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background-color: var(--canvas-bg);
+  padding: 0.45rem 0.5rem 0.45rem 0.65rem;
+  font-size: 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  text-align: start;
+  cursor: pointer;
+  overflow: hidden;
+  transition: border-color 0.12s ease, background-color 0.12s ease;
+}
+
+.focus-tt-entry-bar {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  inline-size: 2px;
+  background-color: var(--entry-color, var(--accent));
+}
+
+.focus-tt-entry:hover,
+.focus-tt-entry[data-selected="true"] {
+  border-color: var(--accent);
+  background-color: var(--hover-bg);
+}
+
+.focus-tt-entry[data-done="true"] {
+  opacity: 0.55;
+}
+
+.focus-tt-entry-title {
+  color: var(--ink);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+  line-height: 1.3;
+}
+
+.focus-tt-entry[data-done="true"] .focus-tt-entry-title {
+  text-decoration: line-through;
+}
+
+.focus-tt-entry[data-conflict="true"] {
+  border-color: var(--amber);
+}
+
+.focus-tt-entry-conflict {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  color: var(--amber);
+}
+
+/* Time-Scaled Timeline View */
+.focus-tt-timeline {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background-color: var(--card-bg);
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-block-size: 0;
+  overflow: hidden;
+}
+
+.focus-tt-tl-scroll {
+  flex: 1;
+  min-block-size: 0;
+  overflow: auto;
+}
+
+.focus-tt-tl-head-row,
+.focus-tt-tl-allday-row,
+.focus-tt-tl-grid {
+  display: grid;
+  grid-template-columns: 52px var(--focus-tt-tl-cols, repeat(7, minmax(0, 1fr)));
+  min-inline-size: 640px;
+}
+
+.focus-tt-tl-head-row {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  background-color: var(--card-bg);
+  border-block-end: 1px solid var(--border);
+}
+
+.focus-tt-tl-gutter-head,
+.focus-tt-tl-gutter {
+  border-inline-end: 1px solid var(--border);
+  font-size: 0.6875rem;
+  color: var(--text-muted);
+}
+
+.focus-tt-tl-allday-row {
+  border-block-end: 1px solid var(--border);
+  background-color: var(--surface-subtle);
+}
+
+.focus-tt-tl-allday-cell {
+  border-inline-end: 1px solid var(--border);
+  padding: 0.35rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-inline-size: 0;
+}
+
+.focus-tt-tl-allday-cell:last-child,
+.focus-tt-tl-day-col:last-child {
+  border-inline-end: 0;
+}
+
+.focus-tt-tl-hour-label {
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-end;
+  padding-inline-end: 0.45rem;
+  padding-block-start: 0.15rem;
+  border-block-end: 1px solid var(--border-subtle);
+  box-sizing: border-box;
+}
+
+.focus-tt-tl-day-col {
+  position: relative;
+  border-inline-end: 1px solid var(--border);
+  min-inline-size: 0;
+}
+
+.focus-tt-tl-day-col[data-today="true"] {
+  background-color: var(--surface-subtle);
+}
+
+.focus-tt-tl-slot {
+  display: block;
+  inline-size: 100%;
+  border: 0;
+  border-block-end: 1px solid var(--border-subtle);
+  background: transparent;
+  cursor: pointer;
+  padding: 0;
+}
+
+.focus-tt-tl-slot:hover {
+  background-color: var(--hover-bg);
+}
+
+.focus-tt-tl-block {
+  position: absolute;
+  z-index: 2;
+  padding: 0.25rem 0.375rem 0.25rem 0.5rem;
+  gap: 0.08rem;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.focus-tt-tl-block:hover,
+.focus-tt-tl-block[data-selected="true"] {
+  z-index: 3;
+}
+
+.focus-tt-day-toggle {
+  min-block-size: 44px;
+  min-inline-size: 44px;
+  padding-inline: 0.625rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background-color: var(--card-bg);
+  color: var(--ink-secondary);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.focus-tt-day-toggle:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.focus-tt-day-toggle[aria-pressed="true"] {
+  border-color: var(--accent);
+  background-color: var(--accent-soft);
+  color: var(--text-primary);
+  font-weight: 600;
+}

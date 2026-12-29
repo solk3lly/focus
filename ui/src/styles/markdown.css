@@ -1,0 +1,237 @@
+/* Shortcuts for the row in use. They keep their space, so nothing moves when they appear. */
+.focus-topic-rows {
+  container-type: inline-size;
+}
+
+.focus-topic-quick {
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+li:is(:hover, :focus-within) > * > .focus-topic-quick {
+  opacity: 1;
+}
+
+@container (max-width: 640px) {
+  .focus-topic-quick {
+    display: none;
+  }
+}
+
+@media (hover: none) {
+  .focus-topic-quick {
+    display: none;
+  }
+}
+
+/* Topic Row Action Tray & Slide-Out Drawer (Phase E) */
+.focus-topic-tray {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding-inline: 2px;
+  border-inline-end: 1px solid var(--border-subtle);
+  margin-inline-end: 2px;
+}
+
+.focus-topic-tray-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-inline-size: 30px;
+  min-block-size: 30px;
+  padding-inline: 5px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.focus-topic-tray-btn:hover {
+  background-color: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.focus-topic-tray-btn[data-populated="true"] {
+  color: var(--accent-fg);
+}
+
+.focus-topic-tray-btn[data-populated="true"]:hover {
+  background-color: var(--accent-soft);
+}
+
+.focus-drawer-backdrop {
+  position: fixed;
+  inset-block: var(--topbar-h) 0;
+  inset-inline: 0;
+  z-index: 50;
+  background-color: var(--overlay);
+  display: flex;
+  justify-content: flex-end;
+}
+
+.focus-drawer-panel {
+  inline-size: min(480px, 100vw);
+  block-size: 100%;
+  background-color: var(--canvas-bg);
+  border-inline-start: 1px solid var(--border-strong);
+  display: flex;
+  flex-direction: column;
+  min-block-size: 0;
+}
+
+.focus-drawer-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 1rem 1.25rem;
+  border-block-end: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.focus-drawer-body {
+  flex: 1;
+  min-block-size: 0;
+  overflow-y: auto;
+  padding: 1.125rem 1.25rem 1.5rem;
+}
+
+/* Markdown + Offline KaTeX Typography */
+.focus-md-body {
+  font-size: 0.875rem;
+  line-height: 1.6;
+  color: var(--text-primary);
+}
+
+.focus-md-body > * + * {
+  margin-block-start: 0.625rem;
+}
+
+.focus-md-ul,
+.focus-md-ol {
+  padding-inline-start: 1.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.focus-md-ul {
+  list-style: disc;
+}
+
+.focus-md-ol {
+  list-style: decimal;
+}
+
+.focus-md-code {
+  font-family: var(--font-mono);
+  font-size: 0.8125em;
+  padding: 0.1em 0.35em;
+  border-radius: var(--radius-sm);
+  background-color: var(--surface);
+  border: 1px solid var(--border-subtle);
+}
+
+.focus-md-pre {
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  padding: 0.75rem;
+  border-radius: var(--radius-md);
+  background-color: var(--surface);
+  border: 1px solid var(--border);
+  overflow-x: auto;
+}
+
+.focus-md-pre-wrap {
+  position: relative;
+}
+
+.focus-md-lang-badge {
+  position: absolute;
+  inset-block-start: 0.35rem;
+  inset-inline-end: 0.55rem;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  pointer-events: none;
+  user-select: none;
+}
+
+.focus-tok-keyword {
+  color: var(--accent-fg);
+  font-weight: 500;
+}
+
+.focus-tok-string {
+  color: var(--swatch-5);
+}
+
+.focus-tok-comment {
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.focus-tok-number {
+  color: var(--swatch-7);
+}
+
+.focus-tok-type {
+  color: var(--swatch-3);
+}
+
+.focus-tok-fn {
+  color: var(--swatch-1);
+}
+
+.focus-tok-macro {
+  color: var(--swatch-6);
+}
+
+.focus-md-quote {
+  border-inline-start: 2px solid var(--accent);
+  padding-inline-start: 0.75rem;
+  color: var(--text-secondary);
+}
+
+.focus-md-link {
+  color: var(--accent-fg);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.focus-katex-block {
+  display: block;
+  overflow-x: auto;
+  padding-block: 0.25rem;
+}
+
+.focus-md-h1,
+.focus-md-h2,
+.focus-md-h3,
+.focus-md-h4 {
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--text-primary);
+  margin-block: 0.5rem 0.25rem;
+}
+
+.focus-md-h1 { font-size: 1.125rem; }
+.focus-md-h2 { font-size: 1rem; }
+.focus-md-h3 { font-size: 0.9375rem; }
+.focus-md-h4 { font-size: 0.875rem; }
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

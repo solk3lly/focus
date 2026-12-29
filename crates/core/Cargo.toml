@@ -1,0 +1,15 @@
+[package]
+name = "focus-core"
+version = "0.2.0-rc.1"
+edition = "2021"
+license = "GPL-3.0-only"
+description = "Pure domain logic for Focus (no Tauri or SQLite dependencies)"
+
+[dependencies]
+chrono = { version = "0.4", features = ["serde"] }
+chrono-tz = "0.10"
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+
+[dev-dependencies]
+serde_json = "1"

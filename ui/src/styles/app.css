@@ -1,0 +1,10 @@
+@import "tailwindcss";
+@import "./tokens.css";
+@import "./base.css";
+@import "./today.css";
+@import "./controls.css";
+@import "./timetable.css";
+@import "./screens.css";
+@import "./widget.css";
+@import "./markdown.css";
+@import "./appearance.css";

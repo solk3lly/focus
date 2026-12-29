@@ -1,0 +1,505 @@
+/* Cards & Surfaces */
+.focus-card {
+  background-color: var(--card-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.focus-live-dot {
+  display: inline-block;
+  inline-size: 7px;
+  block-size: 7px;
+  border-radius: 9999px;
+  background-color: var(--accent);
+  flex: none;
+  animation: focus-live-pulse 2s ease-in-out infinite;
+}
+
+@keyframes focus-live-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .focus-live-dot {
+    animation: none;
+  }
+}
+
+/* Today Layout (Unboxed 2-Column Editorial Split) */
+.focus-today-shell {
+  inline-size: 100%;
+  min-block-size: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.focus-eyebrow {
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.focus-today-greeting {
+  font-family: var(--font-sans);
+  font-size: clamp(1.75rem, 2.8cqi, 2.75rem);
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  line-height: 1.15;
+  color: var(--text-main);
+}
+
+.focus-quote-line {
+  font-size: 0.8125rem;
+  color: var(--text-muted);
+  margin-block-start: 0.5rem;
+  max-inline-size: 62ch;
+}
+
+/* Fills the window. The timer side sets the least height, below which the page scrolls. */
+.focus-today-grid {
+  flex: 1 0 auto;
+  display: grid;
+  grid-template-rows: minmax(min-content, 1fr);
+  grid-template-columns: minmax(0, 1.35fr) 1px minmax(280px, 0.9fr);
+  gap: var(--section-gap);
+  align-items: stretch;
+}
+
+.focus-vertical-rule {
+  inline-size: 1px;
+  background-color: var(--border);
+  align-self: stretch;
+  min-block-size: 360px;
+}
+
+.focus-today-timer {
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+}
+
+/* `contain: size` keeps a long plan from making the page taller. It scrolls instead. */
+.focus-plan-rail {
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+  contain: size;
+}
+
+.focus-plan-body {
+  flex: 1;
+  min-block-size: 0;
+  overflow-y: auto;
+  padding-inline-end: 0.375rem;
+}
+
+.focus-plan-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  margin-block-end: 0.875rem;
+}
+
+.focus-plan-header h2 {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.focus-tt-entry:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.focus-plan-section {
+  padding-block-end: 0.875rem;
+  margin-block-end: 0.875rem;
+  border-block-end: 1px solid var(--border);
+}
+
+.focus-plan-section:last-child {
+  border-block-end: 0;
+  margin-block-end: 0;
+  padding-block-end: 0;
+}
+
+.focus-plan-section-title {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  margin-block-end: 0.5rem;
+}
+
+.focus-plan-empty {
+  font-size: 0.8125rem;
+  color: var(--text-muted);
+}
+
+.focus-plan-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding-block: 0.2rem;
+  min-block-size: 44px;
+}
+
+.focus-event-square {
+  inline-size: 6px;
+  block-size: 6px;
+  background-color: var(--accent);
+  margin-block-start: 6px;
+  flex-shrink: 0;
+}
+
+.focus-mode-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.5rem;
+  border-block-end: 1px solid var(--border);
+}
+
+.focus-mode-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 44px;
+  padding-block: 0.5rem;
+  padding-inline: 0.125rem;
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: var(--text-muted);
+  border: 0;
+  border-block-end: 2px solid transparent;
+  margin-block-end: -1px;
+  background: transparent;
+  cursor: pointer;
+  transition: color 0.12s ease, border-color 0.12s ease;
+}
+
+.focus-mode-tab:hover:not(:disabled) {
+  color: var(--text-main);
+}
+
+.focus-mode-tab[aria-selected="true"],
+.focus-mode-tab[aria-pressed="true"] {
+  color: var(--text-main);
+  font-weight: 600;
+  border-block-end-color: var(--accent);
+}
+
+.focus-mode-tab:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.focus-timer-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 1.5rem;
+  margin-block-start: 0.5rem;
+}
+
+.focus-timer-clock {
+  container-type: inline-size;
+}
+
+.focus-timer-actions {
+  display: grid;
+  grid-template-columns: repeat(2, 8.25rem);
+  gap: 0.5rem;
+}
+
+.focus-timer-actions .focus-btn {
+  padding-inline: 0.5rem;
+  white-space: nowrap;
+}
+
+.focus-btn-danger.focus-btn-armed,
+.focus-btn-danger.focus-btn-armed:hover:not(:disabled) {
+  background-color: var(--danger);
+  border-color: var(--danger);
+  color: var(--canvas-bg);
+}
+
+.focus-btn-quiet-danger.focus-btn-armed,
+.focus-btn-quiet-danger.focus-btn-armed:hover:not(:disabled) {
+  background-color: var(--danger-soft);
+  color: var(--danger);
+  font-weight: 600;
+}
+
+/* Labels for icons. The script puts them next to the element they describe. */
+.focus-tooltip {
+  position: fixed;
+  z-index: 100;
+  inline-size: max-content;
+  max-inline-size: min(17rem, calc(100vw - 16px));
+  padding: 0.3125rem 0.5rem;
+  border-radius: var(--radius-sm);
+  background-color: var(--surface-inverse);
+  color: var(--ink-inverse);
+  font-size: 0.75rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
+.focus-icon-btn {
+  padding-inline: 0;
+}
+
+.focus-row-icons {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.focus-row-icons .focus-icon-btn:not(.focus-btn-armed, [aria-pressed="true"], :disabled) {
+  opacity: 0.55;
+  color: var(--text-muted);
+  transition: opacity 0.12s ease;
+}
+
+.focus-row-icons .focus-icon-btn:disabled {
+  opacity: 0.25;
+  cursor: default;
+}
+
+:is(.focus-roadmap-row, .focus-row-icons, .focus-topic-rows li, .focus-data-table tr):is(:hover, :focus-within) .focus-icon-btn:not(:disabled) {
+  opacity: 1;
+}
+
+.focus-row-icons .focus-icon-btn:hover:not(.focus-btn-armed, [aria-pressed="true"], :disabled) {
+  color: var(--text-main);
+}
+
+.focus-row-icons .focus-btn-quiet-danger:hover:not(.focus-btn-armed) {
+  color: var(--danger);
+}
+
+.focus-nextup-row.focus-roadmap-row {
+  padding-block: 0;
+}
+
+/* The three icons and the tick that replaces them take the same width. */
+.focus-roadmap-row .focus-row-icons {
+  inline-size: 132px;
+}
+
+.focus-row-main {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 0.625rem;
+  padding-inline: 0.5rem 0;
+  min-inline-size: 0;
+  min-block-size: 60px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.focus-roadmap-row:hover {
+  background-color: var(--surface-hover);
+}
+
+/* Controls that wait for the pointer or the keyboard. */
+.focus-reveal {
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+.focus-plan-row:hover .focus-reveal,
+.focus-plan-row:focus-within .focus-reveal,
+.focus-widget-plan-row:hover .focus-reveal,
+.focus-widget-plan-row:focus-within .focus-reveal,
+.focus-plan-section:hover .focus-plan-section-title .focus-reveal,
+.focus-reveal:focus-within,
+.focus-reveal:focus-visible {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .focus-reveal {
+    opacity: 1;
+  }
+}
+
+.focus-pin-btn[aria-pressed="true"] {
+  color: var(--accent-fg);
+}
+
+/* The list opens over the timer, so that nothing moves. */
+.focus-topic-picker {
+  position: relative;
+  margin-inline-start: -0.5rem;
+}
+
+.focus-topic-button {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  max-inline-size: 100%;
+  min-block-size: 44px;
+  padding-inline: 0.5rem;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-main);
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+
+.focus-topic-button:hover,
+.focus-topic-button[aria-expanded="true"] {
+  background-color: var(--surface-hover);
+}
+
+.focus-topic-popup {
+  position: absolute;
+  z-index: 30;
+  inset-block-start: calc(100% + 4px);
+  inset-inline-start: 0;
+  inline-size: min(30rem, 100%);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background-color: var(--canvas-bg);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.16);
+  overflow: hidden;
+}
+
+.focus-topic-search {
+  padding: 0.625rem;
+  border-block-end: 1px solid var(--border);
+}
+
+.focus-topic-list {
+  position: relative;
+  max-block-size: min(18rem, 45vh);
+  overflow-y: auto;
+  padding-block-end: 0.375rem;
+}
+
+.focus-topic-group {
+  position: sticky;
+  inset-block-start: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  block-size: 32px;
+  padding-inline: 0.75rem;
+  background-color: var(--canvas-bg);
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.focus-topic-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  min-block-size: 36px;
+  padding-inline: 0.75rem;
+  font-size: 0.875rem;
+  color: var(--text-main);
+  cursor: pointer;
+}
+
+.focus-topic-milestone {
+  flex-shrink: 0;
+  max-inline-size: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.75rem;
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+.focus-topic-option:hover,
+.focus-topic-picker:focus-within .focus-topic-option[data-active="true"] {
+  background-color: var(--surface-hover);
+}
+
+.focus-topic-option[aria-selected="true"] {
+  background-color: var(--sidebar-active);
+  font-weight: 600;
+}
+
+.focus-topic-picker:focus-within .focus-topic-option[data-active="true"] {
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+/* The digits fill their space, so a longer time such as 01:30:00 gets smaller digits. */
+.focus-timer-digits {
+  font-family: var(--font-timer);
+  font-variant-numeric: tabular-nums;
+  font-size: clamp(2.25rem, calc(100cqi / (var(--clock-chars, 5) * 0.57)), 9.5rem);
+  white-space: nowrap;
+  font-weight: 600;
+  letter-spacing: -0.04em;
+  line-height: 1.05;
+  color: var(--text-main);
+}
+
+.focus-timer-digits[data-running="true"] {
+  color: var(--accent-fg);
+}
+
+/* Fullscreen Focus Sanctuary */
+.focus-sanctuary {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background-color: var(--canvas-bg);
+  display: flex;
+  flex-direction: column;
+  padding: 1.5rem 2.25rem;
+}
+
+.focus-sanctuary-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.focus-sanctuary-center {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  max-inline-size: 680px;
+  margin-inline: auto;
+}
+
+.focus-sanctuary-digits {
+  font-family: var(--font-timer);
+  font-variant-numeric: tabular-nums;
+  font-size: clamp(4.5rem, 4rem + 4vw, 7.25rem);
+  font-weight: 600;
+  letter-spacing: -0.04em;
+  line-height: 1;
+  margin-block: 1.25rem 2rem;
+  color: var(--text-main);
+}
+
+.focus-sanctuary-digits[data-running="true"] {
+  color: var(--accent-fg);
+}

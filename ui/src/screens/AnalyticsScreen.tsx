@@ -1,0 +1,865 @@
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { api } from "../api";
+import type {
+  AnalyticsOverview,
+  RoadmapSummary,
+  SessionRecord,
+  TodayOverview,
+} from "../types";
+import { addDays } from "../utils/calendar";
+import { formatDuration, formatError, formatHours } from "../utils/format";
+import { Segmented } from "../components/Segmented";
+import { formatDay } from "../utils/repeat";
+import { listAllSessions } from "../utils/sessions";
+import { resolveSwatchColor } from "../utils/builtinThemes";
+
+interface AnalyticsScreenProps {
+  overview: TodayOverview | null;
+  roadmaps: RoadmapSummary[];
+  timezone?: string;
+  refreshSignal: number;
+  onOpenRoadmap: (roadmapId: string) => void;
+  onError: (message: string) => void;
+}
+
+type AnalyticsTab = "overview" | "patterns" | "roadmaps";
+type HeatmapRange = "3M" | "6M" | "1Y";
+type PeriodFilter = "7D" | "30D" | "90D" | "1Y" | "ALL";
+type CompletionKind = "roadmaps" | "milestones" | "topics";
+
+const PERIOD_DAYS: Record<Exclude<PeriodFilter, "ALL">, number> = {
+  "7D": 7,
+  "30D": 30,
+  "90D": 90,
+  "1Y": 365,
+};
+
+function getHourInTimezone(date: Date, timezone?: string): number {
+  if (timezone) {
+    try {
+      const parts = new Intl.DateTimeFormat("en-US", {
+        timeZone: timezone,
+        hour: "numeric",
+        hour12: false,
+      }).formatToParts(date);
+      const hrStr = parts.find((p) => p.type === "hour")?.value;
+      const hr = hrStr ? Number(hrStr) : NaN;
+      if (!Number.isNaN(hr)) return hr === 24 ? 0 : hr % 24;
+    } catch {
+      // Fallback to local hour if timezone is invalid.
+    }
+  }
+  return date.getHours();
+}
+
+function getLocalIsoFallback(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+}
+
+export function AnalyticsScreen({
+  overview,
+  roadmaps,
+  timezone,
+  refreshSignal,
+  onOpenRoadmap,
+  onError,
+}: AnalyticsScreenProps) {
+  const [tab, setTab] = useState<AnalyticsTab>("overview");
+  const [heatRange, setHeatRange] = useState<HeatmapRange>("3M");
+  const [periodFilter, setPeriodFilter] = useState<PeriodFilter>("ALL");
+  const [completionKind, setCompletionKind] = useState<CompletionKind>("topics");
+
+  const [data, setData] = useState<AnalyticsOverview | null>(null);
+  const [sessions, setSessions] = useState<SessionRecord[]>([]);
+  const [allRoadmaps, setAllRoadmaps] = useState<RoadmapSummary[] | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  const loadSeqRef = useRef(0);
+  const loadAnalytics = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
+    try {
+      setLoading(true);
+      const [nextOverview, nextSessions, nextAllRoadmaps] = await Promise.all([
+        api.getAnalyticsOverview(),
+        listAllSessions(),
+        api.listRoadmaps("all").catch(() => null),
+      ]);
+      if (seq !== loadSeqRef.current) return;
+      setData(nextOverview);
+      setSessions(nextSessions);
+      if (nextAllRoadmaps) setAllRoadmaps(nextAllRoadmaps);
+    } catch (err) {
+      if (seq === loadSeqRef.current) onError(formatError(err));
+    } finally {
+      if (seq === loadSeqRef.current) setLoading(false);
+    }
+  }, [onError]);
+
+  useEffect(() => {
+    void loadAnalytics();
+  }, [loadAnalytics, refreshSignal]);
+
+  const headingId = useId();
+  const stats = data?.stats;
+
+  const nowRef = overview?.todayDate ?? data?.todayDate ?? getLocalIsoFallback();
+
+  const periodSessions = useMemo(() => {
+    if (periodFilter === "ALL") return sessions;
+    const cutoff = addDays(nowRef, -(PERIOD_DAYS[periodFilter] - 1));
+    return sessions.filter((s) => s.localDate >= cutoff);
+  }, [nowRef, periodFilter, sessions]);
+
+  const derived = useMemo(() => {
+    const minutesByDate = new Map<string, { minutes: number; count: number }>();
+    const minutesByMonth = new Map<string, number>();
+
+    for (const s of sessions) {
+      const prev = minutesByDate.get(s.localDate) ?? { minutes: 0, count: 0 };
+      minutesByDate.set(s.localDate, {
+        minutes: prev.minutes + s.durationMinutes,
+        count: prev.count + 1,
+      });
+
+      const monthKey = s.localDate.slice(0, 7);
+      minutesByMonth.set(monthKey, (minutesByMonth.get(monthKey) ?? 0) + s.durationMinutes);
+    }
+
+    const minutesByHour = new Array<number>(24).fill(0);
+    const minutesByWeekday = new Array<number>(7).fill(0); // Mon=0..Sun=6
+    const buckets = { b0_15: 0, b15_30: 0, b30_60: 0, b60plus: 0 };
+    let longestSessionMins = 0;
+    let totalInterruptions = 0;
+    let cleanSessions = 0;
+    let totalSessMins = 0;
+
+    for (const s of periodSessions) {
+      const created = new Date(s.createdAt);
+      if (!Number.isNaN(created.getTime())) {
+        minutesByHour[getHourInTimezone(created, timezone)] += s.durationMinutes;
+      }
+
+      const [y, m, d] = s.localDate.split("-").map(Number);
+      if (!Number.isNaN(y) && !Number.isNaN(m) && !Number.isNaN(d)) {
+        const jsDay = new Date(Date.UTC(y, m - 1, d)).getUTCDay(); // Sun=0
+        const monIdx = (jsDay + 6) % 7;
+        minutesByWeekday[monIdx] += s.durationMinutes;
+      }
+
+      totalSessMins += s.durationMinutes;
+      totalInterruptions += s.interruptions ?? 0;
+      if ((s.interruptions ?? 0) === 0) cleanSessions += 1;
+
+      if (s.durationMinutes > longestSessionMins) longestSessionMins = s.durationMinutes;
+      if (s.durationMinutes < 15) buckets.b0_15 += 1;
+      else if (s.durationMinutes < 30) buckets.b15_30 += 1;
+      else if (s.durationMinutes < 60) buckets.b30_60 += 1;
+      else buckets.b60plus += 1;
+    }
+
+    // Best month
+    let bestMonthLabel = "—";
+    let bestMonthMins = 0;
+    for (const [mKey, mins] of minutesByMonth.entries()) {
+      if (mins > bestMonthMins) {
+        bestMonthMins = mins;
+        bestMonthLabel = new Date(`${mKey}-01T00:00:00Z`).toLocaleDateString("en-GB", {
+          timeZone: "UTC",
+          month: "short",
+          year: "numeric",
+        });
+      }
+    }
+
+    // Comparative analysis: current month vs previous month
+    const curYear = Number(nowRef.slice(0, 4));
+    const curMonth = Number(nowRef.slice(5, 7));
+    const curMonthKey = `${curYear}-${String(curMonth).padStart(2, "0")}`;
+    const prevDate = new Date(Date.UTC(curYear, curMonth - 2, 1));
+    const prevMonthKey = `${prevDate.getUTCFullYear()}-${String(prevDate.getUTCMonth() + 1).padStart(2, "0")}`;
+    const thisMonthMins = minutesByMonth.get(curMonthKey) ?? 0;
+    const lastMonthMins = minutesByMonth.get(prevMonthKey) ?? 0;
+    const monthDeltaPct =
+      lastMonthMins > 0
+        ? Math.round(((thisMonthMins - lastMonthMins) / lastMonthMins) * 100)
+        : null;
+
+    // Heatmap days for 3M / 6M / 1Y
+    const weeks = heatRange === "1Y" ? 52 : heatRange === "6M" ? 26 : 12;
+    const dailyGoal = Math.max(1, stats?.dailyGoalMinutes ?? 60);
+    const totalCells = weeks * 7;
+    const refParts = nowRef.split("-").map(Number);
+    const todayUtc = new Date(Date.UTC(refParts[0], refParts[1] - 1, refParts[2]));
+    const endDow = todayUtc.getUTCDay(); // Sun=0..Sat=6
+    const endSaturday = new Date(todayUtc);
+    endSaturday.setUTCDate(todayUtc.getUTCDate() + (6 - endDow));
+    const startSunday = new Date(endSaturday);
+    startSunday.setUTCDate(endSaturday.getUTCDate() - (totalCells - 1));
+
+    const rangeDays: {
+      date: string;
+      minutes: number;
+      sessionCount: number;
+      level: number;
+      isFuture: boolean;
+    }[] = [];
+
+    for (let i = 0; i < totalCells; i++) {
+      const d = new Date(startSunday);
+      d.setUTCDate(startSunday.getUTCDate() + i);
+      const iso = d.toISOString().slice(0, 10);
+      const isFuture = d.getTime() > todayUtc.getTime();
+      const rec = minutesByDate.get(iso);
+      const mins = rec?.minutes ?? 0;
+      const ratio = mins / dailyGoal;
+      const level =
+        mins <= 0 ? 0 : ratio >= 1 ? 4 : ratio >= 0.65 ? 3 : ratio >= 0.35 ? 2 : 1;
+      rangeDays.push({
+        date: iso,
+        minutes: mins,
+        sessionCount: rec?.count ?? 0,
+        level,
+        isFuture,
+      });
+    }
+
+    const totalSessions = periodSessions.length;
+    const avgSessionMins = totalSessions > 0 ? Math.round(totalSessMins / totalSessions) : 0;
+    const cleanSessionPct = totalSessions > 0 ? Math.round((cleanSessions / totalSessions) * 100) : 100;
+    const avgInterruptions =
+      totalSessions > 0 ? Number((totalInterruptions / totalSessions).toFixed(1)) : 0;
+
+    return {
+      minutesByDate,
+      minutesByHour,
+      minutesByWeekday,
+      buckets,
+      longestSessionMins,
+      avgSessionMins,
+      totalSessions,
+      totalInterruptions,
+      cleanSessions,
+      cleanSessionPct,
+      avgInterruptions,
+      bestMonthLabel,
+      bestMonthMins,
+      thisMonthMins,
+      lastMonthMins,
+      monthDeltaPct,
+      rangeDays,
+      weeks,
+    };
+  }, [heatRange, nowRef, periodSessions, sessions, stats?.dailyGoalMinutes, timezone]);
+
+  if (loading && !data) {
+    return (
+      <section className="focus-screen-fit" aria-labelledby={headingId}>
+        <header className="pb-3">
+          <h1 id={headingId} className="focus-page-title">
+            Analytics
+          </h1>
+        </header>
+        <div className="focus-empty-block text-[0.875rem] text-[var(--text-secondary)]">
+          Loading analytics…
+        </div>
+      </section>
+    );
+  }
+
+  const isEmpty =
+    !data ||
+    !stats ||
+    (stats.totalMinutes === 0 && data.roadmapBreakdown.length === 0);
+
+  const dailyGoalPct = stats
+    ? Math.min(100, Math.round((stats.todayMinutes / Math.max(1, stats.dailyGoalMinutes)) * 100))
+    : 0;
+  const yearlyGoalMinutes = stats ? Math.max(1, stats.yearlyGoalHours * 60) : 1;
+  const yearlyGoalPct = stats
+    ? Math.min(100, Math.round((stats.yearMinutes / yearlyGoalMinutes) * 100))
+    : 0;
+
+  const roadmapPool = allRoadmaps ?? roadmaps;
+  const activeRoadmaps = roadmapPool.filter((r) => !r.archivedAt);
+  const completedRoadmapsCount = activeRoadmaps.filter(
+    (r) => r.totalTopics > 0 && r.completedTopics >= r.totalTopics,
+  ).length;
+  const totalMilestonesCount = roadmapPool.reduce((s, r) => s + r.totalMilestones, 0);
+  const totalTopicsCount = roadmapPool.reduce((s, r) => s + r.totalTopics, 0);
+
+  const maxHourMins = Math.max(...derived.minutesByHour, 1);
+  const maxWeekMins = Math.max(...derived.minutesByWeekday, 1);
+  const plannedWeekMins = data?.plannedWeekMinutes ?? 0;
+  const actualWeekMins = overview?.weekTotalMinutes ?? 0;
+  const adherencePct =
+    plannedWeekMins > 0
+      ? Math.min(100, Math.round((actualWeekMins / plannedWeekMins) * 100))
+      : null;
+
+  return (
+    <section className="focus-screen-fit" aria-labelledby={headingId}>
+      <header className="flex flex-wrap items-end justify-between gap-4 pb-3">
+        <div>
+          <h1 id={headingId} className="focus-page-title">
+            Analytics
+          </h1>
+        </div>
+        {stats && (
+          <div className="text-[0.75rem] text-[var(--muted)] tabular-nums">
+            {formatHours(stats.totalMinutes)} in total · {stats.displayStreak}-day streak (best{" "}
+            {stats.longestStreak})
+          </div>
+        )}
+      </header>
+
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <div role="tablist" aria-label="Analytics views" className="focus-mode-bar border-b-0">
+          {(
+            [
+              { id: "overview", label: "Overview" },
+              { id: "patterns", label: "Patterns" },
+              { id: "roadmaps", label: "Roadmaps" },
+            ] as const
+          ).map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              role="tab"
+              aria-selected={tab === t.id}
+              className="focus-mode-tab"
+              onClick={() => setTab(t.id)}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+
+        {(tab === "patterns" || tab === "roadmaps") && (
+          <Segmented
+            small
+            label="Period"
+            options={[
+              { id: "7D", label: "7D", tip: "Last 7 days" },
+              { id: "30D", label: "30D", tip: "Last 30 days" },
+              { id: "90D", label: "90D", tip: "Last 90 days" },
+              { id: "1Y", label: "1Y", tip: "Last 1 year" },
+              { id: "ALL", label: "All", tip: "All time" },
+            ]}
+            value={periodFilter}
+            onChange={setPeriodFilter}
+          />
+        )}
+      </div>
+
+      {isEmpty || !stats ? (
+        <div className="focus-empty-block">
+          <h2 className="text-sm font-semibold">No study history yet.</h2>
+          <p className="mt-1 text-[0.875rem] text-[var(--text-secondary)]">
+            Finish a focus session of a minute or more and your charts start here.
+          </p>
+        </div>
+      ) : (
+        <div className="focus-screen-scroll-pane pr-1">
+          {tab === "overview" && (
+            <div className="flex flex-col gap-4">
+              {/* Top: Focus Rhythm Heatmap + Active/Best/Momentum Strip */}
+              <div className="focus-card p-4">
+                <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+                  <div>
+                    <h2 className="focus-section-label">Focus rhythm</h2>
+                    <p className="text-[0.8125rem] text-[var(--text-secondary)] mt-0.5">
+                      The strongest color means you reached your goal of{" "}
+                      {formatDuration(stats.dailyGoalMinutes)}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-4">
+                    <Segmented
+                      small
+                      label="Range"
+                      options={[
+                        { id: "3M", label: "3M", tip: "3 months" },
+                        { id: "6M", label: "6M", tip: "6 months" },
+                        { id: "1Y", label: "1Y", tip: "1 year" },
+                      ]}
+                      value={heatRange}
+                      onChange={setHeatRange}
+                    />
+
+                    <div className="hidden sm:flex items-center gap-1 text-[0.75rem] text-[var(--muted)]">
+                      <span>Less</span>
+                      {[0, 1, 2, 3, 4].map((lvl) => (
+                        <span
+                          key={lvl}
+                          className="focus-heat-cell inline-block !w-3 !h-3"
+                          data-level={lvl}
+                          aria-hidden="true"
+                        />
+                      ))}
+                      <span>More</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="focus-heatmap-wrap">
+                  <div className="focus-heatmap-labels" aria-hidden="true">
+                    <span>Sun</span>
+                    <span>Tue</span>
+                    <span>Thu</span>
+                    <span>Sat</span>
+                  </div>
+                  <div
+                    className="focus-heatmap-grid"
+                    style={{ gridTemplateColumns: `repeat(${derived.weeks}, minmax(0, 1fr))` }}
+                    role="region"
+                    aria-label="Study activity heatmap"
+                  >
+                    {derived.rangeDays.map((day) => {
+                      const label = day.isFuture
+                        ? `${formatDay(day.date)}: upcoming`
+                        : `${formatDay(day.date)}: ${formatDuration(day.minutes)} (${day.sessionCount} session${day.sessionCount === 1 ? "" : "s"})`;
+                      return (
+                        <div
+                          key={day.date}
+                          tabIndex={0}
+                          className="focus-heat-cell"
+                          data-level={day.level}
+                          data-future={day.isFuture}
+                          data-tip={label}
+                          aria-label={label}
+                        />
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="mt-4 pt-3 border-t border-[var(--border)] grid grid-cols-3 gap-4">
+                  <div>
+                    <div className="section-lbl">Active days (30d)</div>
+                    <div className="mt-1 text-base font-semibold tabular-nums">
+                      {data.activeDaysLast30} / 30
+                    </div>
+                  </div>
+                  <div>
+                    <div className="section-lbl">Best month</div>
+                    <div className="mt-1 text-base font-semibold tabular-nums">
+                      {derived.bestMonthLabel} ({formatHours(derived.bestMonthMins)})
+                    </div>
+                  </div>
+                  <div>
+                    <div className="section-lbl">Consistency (30d)</div>
+                    <div className="mt-1 text-base font-semibold tabular-nums">
+                      {data.consistencyPercent}% of planned days
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Bottom 3-Col Strip */}
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+                <div className="focus-card p-4 flex flex-col justify-between gap-3">
+                  <div className="focus-section-label">Study goals</div>
+                  <div className="space-y-3">
+                    <div>
+                      <div className="flex justify-between text-xs mb-1">
+                        <span className="text-[var(--text-secondary)]">Daily</span>
+                        <span className="tabular-nums">
+                          {formatDuration(stats.todayMinutes)} /{" "}
+                          {formatDuration(stats.dailyGoalMinutes)} ({dailyGoalPct}%)
+                        </span>
+                      </div>
+                      <div className="focus-meter">
+                        <div className="focus-meter-fill" style={{ width: `${dailyGoalPct}%` }} />
+                      </div>
+                    </div>
+                    <div>
+                      <div className="flex justify-between text-xs mb-1">
+                        <span className="text-[var(--text-secondary)]">Yearly</span>
+                        <span className="tabular-nums">
+                          {formatHours(stats.yearMinutes)} / {stats.yearlyGoalHours}h (
+                          {yearlyGoalPct}%)
+                        </span>
+                      </div>
+                      <div className="focus-meter">
+                        <div className="focus-meter-fill" style={{ width: `${yearlyGoalPct}%` }} />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="focus-card p-4 flex flex-col justify-between gap-3">
+                  <div className="focus-section-label">This month</div>
+                  <div>
+                    <div className="text-xl font-semibold tabular-nums">
+                      {formatHours(derived.thisMonthMins)}
+                    </div>
+                    <div className="text-xs text-[var(--muted)] mt-1 tabular-nums">
+                      {derived.monthDeltaPct === null
+                        ? "No data last month"
+                        : `vs. ${formatHours(derived.lastMonthMins)} last month (${
+                            derived.monthDeltaPct >= 0 ? "+" : ""
+                          }${derived.monthDeltaPct}%)`}
+                    </div>
+                  </div>
+                  <div className="text-[0.75rem] text-[var(--muted)]">
+                    Weekly total: {formatHours(overview?.weekTotalMinutes ?? 0)}
+                  </div>
+                </div>
+
+                <div className="focus-card p-4 flex flex-col justify-between gap-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="focus-section-label">Completed</span>
+                    <Segmented
+                      small
+                      label="What to count"
+                      options={[
+                        { id: "roadmaps", label: "Roadmaps" },
+                        { id: "milestones", label: "Milestones" },
+                        { id: "topics", label: "Topics" },
+                      ]}
+                      value={completionKind}
+                      onChange={setCompletionKind}
+                    />
+                  </div>
+
+                  <div>
+                    <div className="text-xl font-semibold tabular-nums">
+                      {completionKind === "roadmaps"
+                        ? `${completedRoadmapsCount} / ${activeRoadmaps.length}`
+                        : completionKind === "milestones"
+                          ? `${stats.allTimeCompletedMilestones} / ${Math.max(stats.allTimeCompletedMilestones, totalMilestonesCount)}`
+                          : `${stats.allTimeCompletedTopics} / ${Math.max(stats.allTimeCompletedTopics, totalTopicsCount)}`}
+                    </div>
+                    <div className="text-xs text-[var(--muted)] mt-1">
+                      {completionKind === "roadmaps"
+                        ? "Roadmaps finished"
+                        : completionKind === "milestones"
+                          ? "Milestones finished"
+                          : "Topics finished"}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {tab === "patterns" && (
+            <div className="focus-analytics-grid">
+              {/* Peak Hours Stem Chart */}
+              <div className="focus-card p-4 flex flex-col justify-between gap-3">
+                <div className="flex items-baseline justify-between">
+                  <span className="focus-section-label">Peak hours</span>
+                  <span className="text-[0.75rem] text-[var(--muted)]">00:00 – 23:00</span>
+                </div>
+                <div className="focus-stem-chart" role="img" aria-label="Study minutes by hour of day">
+                  {derived.minutesByHour.map((mins, hr) => {
+                    const pct = Math.round((mins / maxHourMins) * 92);
+                    return (
+                      <div
+                        key={hr}
+                        className="focus-stem-col"
+                        data-tip={`${String(hr).padStart(2, "0")}:00 — ${formatDuration(mins)}`}
+                      >
+                        {mins > 0 && (
+                          <>
+                            <span className="focus-stem-dot" />
+                            <span className="focus-stem-line" style={{ height: `${Math.max(4, pct)}px` }} />
+                          </>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+                <div className="flex justify-between text-[0.75rem] text-[var(--muted)]">
+                  <span>00h</span>
+                  <span>06h</span>
+                  <span>12h</span>
+                  <span>18h</span>
+                  <span>23h</span>
+                </div>
+              </div>
+
+              {/* Weekly Pattern Dot Matrix */}
+              <div className="focus-card p-4 flex flex-col justify-between gap-3">
+                <div className="flex items-baseline justify-between">
+                  <span className="focus-section-label">Weekly pattern</span>
+                  <span className="text-[0.75rem] text-[var(--muted)]">Mon – Sun</span>
+                </div>
+                <div className="focus-dot-matrix py-4">
+                  {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((label, idx) => {
+                    const mins = derived.minutesByWeekday[idx];
+                    const ratio = mins / maxWeekMins;
+                    const size = mins === 0 ? 8 : Math.round(12 + ratio * 20);
+                    return (
+                      <div key={label} className="flex flex-col items-center gap-2">
+                        <div className="h-9 flex items-center justify-center">
+                          <span
+                            className="inline-block rounded-full"
+                            style={{
+                              width: `${size}px`,
+                              height: `${size}px`,
+                              backgroundColor:
+                                mins > 0 ? "var(--accent)" : "var(--border)",
+                              opacity: mins > 0 ? 0.35 + ratio * 0.65 : 1,
+                            }}
+                            data-tip={`${label}: ${formatDuration(mins)}`}
+                          />
+                        </div>
+                        <span className="text-[0.75rem] text-[var(--muted)]">{label}</span>
+                        <span className="text-[0.75rem] tabular-nums">
+                          {formatHours(mins)}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Session Quality */}
+              <div className="focus-card p-4 flex flex-col gap-3">
+                <div className="focus-section-label">Session quality</div>
+                <div className="grid grid-cols-3 gap-3 pb-3 border-b border-[var(--border)]">
+                  <div>
+                    <div className="section-lbl">Avg</div>
+                    <div className="text-base font-semibold tabular-nums">
+                      {formatDuration(derived.avgSessionMins)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="section-lbl">Longest</div>
+                    <div className="text-base font-semibold tabular-nums">
+                      {formatDuration(derived.longestSessionMins)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="section-lbl">Total</div>
+                    <div className="text-base font-semibold tabular-nums">
+                      {derived.totalSessions}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  {(
+                    [
+                      { label: "0–15m", count: derived.buckets.b0_15 },
+                      { label: "15–30m", count: derived.buckets.b15_30 },
+                      { label: "30–60m", count: derived.buckets.b30_60 },
+                      { label: "60m+", count: derived.buckets.b60plus },
+                    ] as const
+                  ).map((b) => {
+                    const pct =
+                      derived.totalSessions > 0
+                        ? Math.round((b.count / derived.totalSessions) * 100)
+                        : 0;
+                    return (
+                      <div key={b.label} className="grid grid-cols-[56px_1fr_40px] items-center gap-2 text-xs">
+                        <span className="text-[var(--text-secondary)]">{b.label}</span>
+                        <div className="focus-meter">
+                          <div className="focus-meter-fill" style={{ width: `${pct}%` }} />
+                        </div>
+                        <span className="text-right tabular-nums">{b.count}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="pt-3 border-t border-[var(--border)] flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="text-[var(--text-secondary)]">
+                    Uninterrupted:{" "}
+                    <strong className="text-[var(--ink)] tabular-nums">
+                      {derived.totalSessions > 0
+                        ? `${derived.cleanSessionPct}% clean (${derived.cleanSessions}/${derived.totalSessions})`
+                        : "—"}
+                    </strong>
+                  </span>
+                  <span className="text-[var(--muted)] tabular-nums">
+                    {derived.totalInterruptions} interruption
+                    {derived.totalInterruptions === 1 ? "" : "s"}
+                    {derived.totalSessions > 0 ? ` · ${derived.avgInterruptions}/session` : ""}
+                  </span>
+                </div>
+              </div>
+
+              {/* Routine Adherence & Workload */}
+              <div className="focus-card p-4 flex flex-col justify-between gap-3">
+                <div className="focus-section-label">Planned and studied</div>
+                <div className="grid grid-cols-2 gap-4">
+                  <div>
+                    <div className="section-lbl">Planned this week</div>
+                    <div className="text-xl font-semibold tabular-nums mt-0.5">
+                      {formatHours(plannedWeekMins)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="section-lbl">Studied this week</div>
+                    <div className="text-xl font-semibold tabular-nums mt-0.5">
+                      {formatHours(actualWeekMins)}
+                    </div>
+                  </div>
+                </div>
+                <div>
+                  <div className="flex justify-between text-xs mb-1">
+                    <span className="text-[var(--text-secondary)]">Of your plan</span>
+                    <span className="tabular-nums">
+                      {adherencePct === null ? "—" : `${adherencePct}%`}
+                    </span>
+                  </div>
+                  <div className="focus-meter">
+                    <div className="focus-meter-fill" style={{ width: `${adherencePct ?? 0}%` }} />
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {tab === "roadmaps" && (() => {
+            const periodMinsByRm = new Map<string, { minutes: number; count: number }>();
+            let periodPersonalMins = 0;
+            let periodPersonalCount = 0;
+            if (periodFilter !== "ALL") {
+              for (const s of periodSessions) {
+                if (s.roadmapId) {
+                  const prev = periodMinsByRm.get(s.roadmapId) ?? { minutes: 0, count: 0 };
+                  periodMinsByRm.set(s.roadmapId, {
+                    minutes: prev.minutes + s.durationMinutes,
+                    count: prev.count + 1,
+                  });
+                } else {
+                  periodPersonalMins += s.durationMinutes;
+                  periodPersonalCount += 1;
+                }
+              }
+            }
+            const roadmapRows = data.roadmapBreakdown
+              .filter((r) => r.roadmapId !== null)
+              .map((row) => {
+                if (periodFilter === "ALL") return row;
+                const scoped = periodMinsByRm.get(row.roadmapId!) ?? { minutes: 0, count: 0 };
+                return { ...row, totalMinutes: scoped.minutes, sessionCount: scoped.count };
+              });
+            const personalRow =
+              periodFilter === "ALL"
+                ? data.roadmapBreakdown.find((r) => r.roadmapId === null)
+                : periodPersonalCount > 0
+                  ? {
+                      roadmapId: null,
+                      name: "Personal / Unlinked",
+                      color: null,
+                      status: "active",
+                      totalMinutes: periodPersonalMins,
+                      sessionCount: periodPersonalCount,
+                      completedTopics: 0,
+                      totalTopics: 0,
+                      targetDays: 0,
+                      paceLabel: "—",
+                    }
+                  : undefined;
+            return (
+              <div className="space-y-3">
+                <div className="focus-card overflow-hidden">
+                  {roadmapRows.length === 0 ? (
+                    <p className="p-4 text-[0.875rem] text-[var(--text-secondary)]">
+                      No active roadmaps yet.
+                    </p>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="focus-data-table">
+                        <thead>
+                          <tr>
+                            <th scope="col">Roadmap</th>
+                            <th scope="col">Progress</th>
+                            <th scope="col">Duration</th>
+                            <th scope="col">Topics</th>
+                            <th scope="col">Pace</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {roadmapRows.map((row) => {
+                            const pct =
+                              row.totalTopics > 0
+                                ? Math.round((row.completedTopics / row.totalTopics) * 100)
+                                : 0;
+                            const remaining = Math.max(0, row.totalTopics - row.completedTopics);
+                            const estText =
+                              remaining === 0 && row.totalTopics > 0
+                                ? "Completed"
+                                : `${row.paceLabel} · ${remaining} left`;
+                            return (
+                              <tr key={row.roadmapId ?? row.name}>
+                                <td>
+                                  <button
+                                    type="button"
+                                    className="focus-btn-quiet px-0 text-left text-[var(--ink)] font-medium gap-2"
+                                    onClick={() => onOpenRoadmap(row.roadmapId!)}
+                                  >
+                                    <span
+                                      className="focus-swatch-dot"
+                                      style={{
+                                        backgroundColor: row.color
+                                          ? resolveSwatchColor(row.color)
+                                          : "var(--ink)",
+                                      }}
+                                      aria-hidden="true"
+                                    />
+                                    <span>{row.name}</span>
+                                  </button>
+                                </td>
+                                <td className="w-44">
+                                  <div className="flex items-center gap-2">
+                                    <div className="focus-meter flex-1">
+                                      <div
+                                        className="focus-meter-fill"
+                                        style={{
+                                          width: `${pct}%`,
+                                          backgroundColor: row.color
+                                            ? resolveSwatchColor(row.color)
+                                            : "var(--accent)",
+                                        }}
+                                      />
+                                    </div>
+                                    <span className="text-[0.75rem] tabular-nums w-8 text-right">
+                                      {pct}%
+                                    </span>
+                                  </div>
+                                </td>
+                                <td className="text-xs tabular-nums">
+                                  {formatHours(row.totalMinutes)}
+                                </td>
+                                <td className="text-xs tabular-nums">
+                                  {row.totalTopics > 0
+                                    ? `${row.completedTopics}/${row.totalTopics}`
+                                    : "—"}
+                                </td>
+                                <td
+                                  className={`text-xs whitespace-nowrap ${
+                                    row.paceLabel === "Behind pace"
+                                      ? "text-[var(--amber)] font-medium"
+                                      : "text-[var(--muted)]"
+                                  }`}
+                                >
+                                  {estText}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+                {personalRow && personalRow.sessionCount > 0 && (
+                  <p className="text-[0.75rem] text-[var(--muted)] tabular-nums px-1">
+                    Personal sessions: {formatHours(personalRow.totalMinutes)} across{" "}
+                    {personalRow.sessionCount} session{personalRow.sessionCount === 1 ? "" : "s"}
+                  </p>
+                )}
+              </div>
+            );
+          })()}
+        </div>
+      )}
+    </section>
+  );
+}

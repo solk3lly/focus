@@ -1,0 +1,1043 @@
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
+import { api } from "../api";
+import { ConfirmButton } from "../components/ConfirmButton";
+import { DateField } from "../components/DateField";
+import { IconButton } from "../components/IconButton";
+import { EditIcon, TrashIcon } from "../components/Icons";
+import { MenuButton } from "../components/MenuButton";
+import { SelectionControls } from "../components/SelectionControls";
+import type { RoadmapSummary, SessionRecord, TimerMode } from "../types";
+import type { PendingDeletes } from "../utils/delayedDelete";
+import type { Notify } from "../utils/toasts";
+import { localNoonIsoInTimezone } from "../utils/calendar";
+import { formatDuration, formatError } from "../utils/format";
+import { formatDay } from "../utils/repeat";
+import { listAllSessions, PERSONAL_LABEL, TIMER_MODES } from "../utils/sessions";
+import { resolveSwatchColor } from "../utils/builtinThemes";
+
+interface LogsScreenProps {
+  pendingDeletes: PendingDeletes;
+  roadmaps: RoadmapSummary[];
+  todayDate?: string;
+  timezone?: string;
+  refreshSignal: number;
+  onDataChanged: () => Promise<void>;
+  onNotify: Notify;
+  onError: (message: string) => void;
+}
+
+type SortKey = "date" | "roadmap" | "mode" | "duration";
+type SortDir = "asc" | "desc";
+
+function csvCell(value: string): string {
+  const safe = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+  if (/[",\r\n]/.test(safe)) {
+    return `"${safe.replace(/"/g, '""')}"`;
+  }
+  return safe;
+}
+
+/** Rows drawn at first, and added by each "Load more". */
+const ROWS_PER_STEP = 200;
+
+export function LogsScreen({
+  pendingDeletes,
+  roadmaps,
+  todayDate,
+  timezone,
+  refreshSignal,
+  onDataChanged,
+  onNotify,
+  onError,
+}: LogsScreenProps) {
+  const [logTab, setLogTab] = useState<"all" | "personal" | "roadmaps">("all");
+  const [sessions, setSessions] = useState<SessionRecord[]>([]);
+  const [allRoadmaps, setAllRoadmaps] = useState<RoadmapSummary[]>(roadmaps);
+  const [loading, setLoading] = useState(true);
+  const [roadmapFilter, setRoadmapFilter] = useState("");
+  const [modeFilter, setModeFilter] = useState<"" | TimerMode>("");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [fromDate, setFromDate] = useState("");
+  const [toDate, setToDate] = useState("");
+  const [sortKey, setSortKey] = useState<SortKey>("date");
+  const [sortDir, setSortDir] = useState<SortDir>("desc");
+  const [visibleCount, setVisibleCount] = useState(ROWS_PER_STEP);
+
+  const resolvedTodayIso = useMemo(() => {
+    if (todayDate) return todayDate;
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  }, [todayDate]);
+
+  // Manual log session form
+  const [showAddForm, setShowAddForm] = useState(false);
+  const [addTitle, setAddTitle] = useState("");
+  const [addMinutes, setAddMinutes] = useState(25);
+  const [addDate, setAddDate] = useState(() => resolvedTodayIso);
+  const addDateTouchedRef = useRef(false);
+  const [addMode, setAddMode] = useState<TimerMode>("focus");
+  const [addRoadmapId, setAddRoadmapId] = useState("");
+  const [addNotes, setAddNotes] = useState("");
+
+  useEffect(() => {
+    if (!addDateTouchedRef.current) {
+      setAddDate(resolvedTodayIso);
+    }
+  }, [resolvedTodayIso]);
+
+  // Inline edit session
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editTitle, setEditTitle] = useState("");
+  const [editMinutes, setEditMinutes] = useState(25);
+  const [editInterruptions, setEditInterruptions] = useState(0);
+  const [editDate, setEditDate] = useState("");
+  const [editMode, setEditMode] = useState<TimerMode>("focus");
+  const [editRoadmapId, setEditRoadmapId] = useState("");
+  const [editTopicId, setEditTopicId] = useState("");
+  const [editRoadmapTopics, setEditRoadmapTopics] = useState<{ id: string; title: string }[]>([]);
+  const [editNotes, setEditNotes] = useState("");
+
+  // Bulk select
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+
+  const { hiddenKeys, scheduleDelete } = pendingDeletes;
+
+  const loadSeqRef = useRef(0);
+  const loadLogs = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
+    try {
+      setLoading(true);
+      const [rows, rms] = await Promise.all([
+        listAllSessions({
+          roadmapId: roadmapFilter || null,
+          fromDate: fromDate || null,
+          toDate: toDate || null,
+        }),
+        api.listRoadmaps("all"),
+      ]);
+      if (seq !== loadSeqRef.current) return;
+      setSessions(rows);
+      setAllRoadmaps(rms);
+    } catch (err) {
+      if (seq === loadSeqRef.current) onError(formatError(err));
+    } finally {
+      if (seq === loadSeqRef.current) setLoading(false);
+    }
+  }, [fromDate, onError, roadmapFilter, toDate]);
+
+  // Start over when the filters change, so rows that are no longer shown cannot be deleted.
+  useEffect(() => {
+    setSelectedIds(new Set());
+    setVisibleCount(ROWS_PER_STEP);
+  }, [fromDate, logTab, modeFilter, roadmapFilter, searchQuery, toDate]);
+
+  useEffect(() => {
+    void loadLogs();
+  }, [loadLogs, refreshSignal]);
+
+  useEffect(() => {
+    if (!editingId || !editRoadmapId) {
+      setEditRoadmapTopics([]);
+      return;
+    }
+    let active = true;
+    void api
+      .getRoadmap(editRoadmapId)
+      .then((detail) => {
+        if (!active) return;
+        const list = detail.milestones.flatMap((m) =>
+          m.topics.map((t) => ({ id: t.id, title: `${m.title} · ${t.title}` })),
+        );
+        setEditRoadmapTopics(list);
+      })
+      .catch(() => {
+        if (active) setEditRoadmapTopics([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [editingId, editRoadmapId]);
+
+  const roadmapById = useMemo(() => {
+    const map = new Map<string, RoadmapSummary>();
+    for (const rm of allRoadmaps) {
+      map.set(rm.id, rm);
+    }
+    return map;
+  }, [allRoadmaps]);
+
+  const matchesLogFilters = useCallback(
+    (s: SessionRecord) => {
+      if (hiddenKeys.has(`session:${s.id}`)) return false;
+      if (logTab === "personal" && s.roadmapId) return false;
+      if (logTab === "roadmaps" && !s.roadmapId) return false;
+      if (modeFilter && s.mode !== modeFilter) return false;
+      const q = searchQuery.trim().toLowerCase();
+      if (q) {
+        const rmName = s.roadmapId ? (roadmapById.get(s.roadmapId)?.name ?? "") : "";
+        const haystack = `${s.title} ${s.notes ?? ""} ${rmName}`.toLowerCase();
+        if (!haystack.includes(q)) return false;
+      }
+      return true;
+    },
+    [hiddenKeys, logTab, modeFilter, roadmapById, searchQuery],
+  );
+
+  const filteredSessions = useMemo(() => {
+    const base = sessions.filter(matchesLogFilters);
+    if (sortKey === "date" && sortDir === "desc") return base;
+    const dir = sortDir === "asc" ? 1 : -1;
+    return [...base].sort((a, b) => {
+      if (sortKey === "duration") {
+        return (a.durationMinutes - b.durationMinutes) * dir;
+      }
+      if (sortKey === "mode") {
+        return a.mode.localeCompare(b.mode) * dir;
+      }
+      if (sortKey === "roadmap") {
+        const ra = a.roadmapId ? (roadmapById.get(a.roadmapId)?.name ?? "") : PERSONAL_LABEL;
+        const rb = b.roadmapId ? (roadmapById.get(b.roadmapId)?.name ?? "") : PERSONAL_LABEL;
+        return ra.localeCompare(rb) * dir;
+      }
+      return (
+        (a.localDate.localeCompare(b.localDate) || a.createdAt.localeCompare(b.createdAt)) * dir
+      );
+    });
+  }, [matchesLogFilters, roadmapById, sessions, sortDir, sortKey]);
+  const visibleSessions = filteredSessions.slice(0, visibleCount);
+
+  const toggleSort = (key: SortKey) => {
+    if (sortKey === key) {
+      setSortDir((d) => (d === "asc" ? "desc" : "asc"));
+    } else {
+      setSortKey(key);
+      setSortDir(key === "date" ? "desc" : "asc");
+    }
+  };
+
+  const totalMinutes = useMemo(
+    () => filteredSessions.reduce((sum, s) => sum + s.durationMinutes, 0),
+    [filteredSessions],
+  );
+
+  const summaryStats = useMemo(() => {
+    const todayIso = resolvedTodayIso;
+    const [y, m, d] = todayIso.split("-").map(Number);
+    const sevenDaysAgo = new Date(Date.UTC(y, m - 1, d));
+    sevenDaysAgo.setUTCDate(sevenDaysAgo.getUTCDate() - 6);
+    const sevenIso = sevenDaysAgo.toISOString().slice(0, 10);
+
+    let todayMins = 0;
+    let weekMins = 0;
+    for (const s of filteredSessions) {
+      if (s.localDate === todayIso) todayMins += s.durationMinutes;
+      if (s.localDate >= sevenIso && s.localDate <= todayIso) weekMins += s.durationMinutes;
+    }
+    return { todayMins, weekMins };
+  }, [filteredSessions, resolvedTodayIso]);
+
+  const hasMore = filteredSessions.length > visibleSessions.length;
+  const hasFilters = Boolean(roadmapFilter || modeFilter || fromDate || toDate || searchQuery.trim());
+
+  async function handleAddSession(e: FormEvent) {
+    e.preventDefault();
+    const title = addTitle.trim();
+    if (!title || addMinutes < 1) return;
+    try {
+      const occurredAt = addDate ? localNoonIsoInTimezone(addDate, timezone) : undefined;
+      await api.logSession({
+        title,
+        durationMinutes: Math.max(1, Math.round(addMinutes)),
+        mode: addMode,
+        roadmapId: addRoadmapId || null,
+        notes: addNotes.trim() || null,
+        occurredAt,
+      });
+      setAddTitle("");
+      setAddMinutes(25);
+      setAddNotes("");
+      addDateTouchedRef.current = false;
+      setAddDate(resolvedTodayIso);
+      setShowAddForm(false);
+      await Promise.all([loadLogs(), onDataChanged()]);
+      onNotify(`Logged ${Math.round(addMinutes)}m — ${title}`);
+    } catch (err) {
+      onError(formatError(err));
+    }
+  }
+
+  function startEditSession(session: SessionRecord) {
+    setEditingId(session.id);
+    setEditTitle(session.title);
+    setEditMinutes(session.durationMinutes);
+    setEditInterruptions(session.interruptions ?? 0);
+    setEditDate(session.localDate);
+    setEditMode(session.mode);
+    setEditRoadmapId(session.roadmapId ?? "");
+    setEditTopicId(session.topicId ?? "");
+    setEditNotes(session.notes ?? "");
+  }
+
+  async function handleSaveSessionEdit(e: FormEvent, sessionId: string) {
+    e.preventDefault();
+    const title = editTitle.trim();
+    if (!title || editMinutes < 1) return;
+    try {
+      await api.updateSession(sessionId, {
+        title,
+        durationMinutes: Math.max(1, Math.round(editMinutes)),
+        interruptions: Math.max(0, Math.round(editInterruptions)),
+        localDate: editDate || undefined,
+        mode: editMode,
+        roadmapId: editRoadmapId || null,
+        topicId: editRoadmapId ? (editTopicId || null) : null,
+        notes: editNotes.trim() ? editNotes.trim() : null,
+      });
+      setEditingId(null);
+      await Promise.all([loadLogs(), onDataChanged()]);
+    } catch (err) {
+      onError(formatError(err));
+    }
+  }
+
+  const toggleSelected = (id: string) =>
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+
+  async function handleBulkDelete() {
+    const ids = filteredSessions.filter((s) => selectedIds.has(s.id)).map((s) => s.id);
+    if (ids.length === 0) return;
+    try {
+      const count = await api.bulkDeleteSessions(ids);
+      setSelectedIds(new Set());
+      setSelectMode(false);
+      await Promise.all([loadLogs(), onDataChanged()]);
+      onNotify(`Deleted ${count} session${count === 1 ? "" : "s"}.`);
+    } catch (err) {
+      onError(formatError(err));
+    }
+  }
+
+  async function handleExportLogs(format: "csv" | "md") {
+    try {
+      const dateStr = resolvedTodayIso;
+      let content = "";
+      if (format === "csv") {
+        const header = "Date,Roadmap,Session,Mode,Duration (min),Interruptions,Notes";
+        const rows = filteredSessions.map((s) => {
+          const rmName = s.roadmapId ? (roadmapById.get(s.roadmapId)?.name ?? "Roadmap") : PERSONAL_LABEL;
+          return [
+            csvCell(s.localDate),
+            csvCell(rmName),
+            csvCell(s.title),
+            csvCell(s.mode),
+            String(s.durationMinutes),
+            String(s.interruptions),
+            csvCell(s.notes ?? ""),
+          ].join(",");
+        });
+        content = [header, ...rows].join("\n");
+      } else {
+        const lines = [
+          "# Focus Session Logs",
+          "",
+          `Exported ${filteredSessions.length} session${filteredSessions.length === 1 ? "" : "s"} (${formatDuration(totalMinutes)} total).`,
+          "",
+          "| Date | Roadmap | Session | Mode | Duration | Notes |",
+          "| :--- | :--- | :--- | :--- | ---: | :--- |",
+        ];
+        for (const s of filteredSessions) {
+          const rmName = s.roadmapId ? (roadmapById.get(s.roadmapId)?.name ?? "Roadmap") : PERSONAL_LABEL;
+          const safeTitle = s.title.replace(/\|/g, "\\|");
+          const safeNotes = (s.notes ?? "").replace(/\|/g, "\\|").replace(/\n/g, " ");
+          lines.push(
+            `| ${s.localDate} | ${rmName.replace(/\|/g, "\\|")} | ${safeTitle} | ${s.mode} | ${formatDuration(s.durationMinutes)} | ${safeNotes} |`,
+          );
+        }
+        content = lines.join("\n");
+      }
+      const savedPath = await api.saveLogsFile(`focus-logs-${dateStr}.${format}`, content, format);
+      if (savedPath) {
+        onNotify(`Exported logs to ${savedPath}`);
+      }
+    } catch (err) {
+      onError(formatError(err));
+    }
+  }
+
+  const headingId = useId();
+  const searchId = useId();
+  const rmSelectId = useId();
+  const modeSelectId = useId();
+  const fromId = useId();
+  const toId = useId();
+  const editIntId = useId();
+  const editTopicIdField = useId();
+
+  return (
+    <section className="focus-screen-fit" aria-labelledby={headingId}>
+      <header className="flex flex-wrap items-start justify-between gap-4 pb-3">
+        <div>
+          <h1 id={headingId} className="focus-page-title">
+            Logs
+          </h1>
+          <p className="mt-1 text-[0.8125rem] text-[var(--text-secondary)] tabular-nums">
+            {filteredSessions.length} session{filteredSessions.length === 1 ? "" : "s"} &middot;{" "}
+            {formatDuration(totalMinutes)}
+            {hasMore ? ` (showing ${visibleSessions.length})` : ""}
+          </p>
+        </div>
+
+        <div className="flex items-center gap-5 border border-[var(--border)] rounded-[var(--radius-md)] px-4 py-2 bg-[var(--card-bg)]">
+          <div>
+            <div className="text-[0.75rem] text-[var(--muted)]">
+              Today
+            </div>
+            <div className="text-sm font-semibold tabular-nums">
+              {formatDuration(summaryStats.todayMins)}
+            </div>
+          </div>
+          <div className="w-px h-7 bg-[var(--border)]" aria-hidden="true" />
+          <div>
+            <div className="text-[0.75rem] text-[var(--muted)]">
+              Past 7 days
+            </div>
+            <div className="text-sm font-semibold tabular-nums">
+              {formatDuration(summaryStats.weekMins)}
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <div role="tablist" aria-label="Session scope" className="focus-mode-bar border-b-0">
+          {(
+            [
+              { id: "all", label: "All" },
+              { id: "personal", label: "Personal" },
+              { id: "roadmaps", label: "Roadmaps" },
+            ] as const
+          ).map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              role="tab"
+              aria-selected={logTab === t.id}
+              className="focus-mode-tab"
+              onClick={() => setLogTab(t.id)}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {!selectMode && (
+            <>
+              <button
+                type="button"
+                className="focus-btn focus-btn-primary"
+                onClick={() => setShowAddForm((v) => !v)}
+              >
+                {showAddForm ? "Close" : "+ Log session"}
+              </button>
+              <MenuButton
+                label="Export"
+                disabled={filteredSessions.length === 0}
+                items={[
+                  {
+                    label: "Spreadsheet",
+                    detail: "A CSV file for Excel or Google Sheets",
+                    onSelect: () => void handleExportLogs("csv"),
+                  },
+                  {
+                    label: "Document",
+                    detail: "A Markdown table for your notes",
+                    onSelect: () => void handleExportLogs("md"),
+                  },
+                ]}
+              />
+            </>
+          )}
+          <SelectionControls
+            active={selectMode}
+            onActiveChange={(next) => {
+              setSelectMode(next);
+              setSelectedIds(new Set());
+              setShowAddForm(false);
+              setEditingId(null);
+            }}
+            disabled={filteredSessions.length === 0}
+            count={selectedIds.size}
+            allSelected={
+              hasMore
+                ? selectedIds.size >= visibleSessions.length
+                : selectedIds.size === filteredSessions.length
+            }
+            selectAllLabel={hasMore ? `Select shown (${visibleSessions.length})` : "Select all"}
+            onToggleAll={() =>
+              setSelectedIds(
+                selectedIds.size >= visibleSessions.length
+                  ? new Set()
+                  : new Set(visibleSessions.map((s) => s.id)),
+              )
+            }
+            extraToggle={
+              hasMore && selectedIds.size < filteredSessions.length ? (
+                <button
+                  type="button"
+                  className="focus-btn-quiet"
+                  onClick={() => setSelectedIds(new Set(filteredSessions.map((s) => s.id)))}
+                >
+                  Select all {filteredSessions.length} matching
+                </button>
+              ) : undefined
+            }
+          >
+            <ConfirmButton
+              className="min-w-[6.5rem]"
+              label="Delete"
+              confirmLabel={`Delete ${selectedIds.size}?`}
+              disabled={selectedIds.size === 0}
+              onConfirm={() => void handleBulkDelete()}
+            />
+          </SelectionControls>
+        </div>
+      </div>
+
+      {showAddForm && (
+        <form
+          onSubmit={(e) => void handleAddSession(e)}
+          className="mb-4 space-y-3 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface)] p-4"
+        >
+          <div className="focus-section-label">Log a past session</div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-5">
+            <div className="md:col-span-2">
+              <label className="section-lbl mb-1 block">Title</label>
+              <input
+                autoComplete="off"
+                type="text"
+                className="focus-input"
+                placeholder="e.g., Linear algebra review"
+                value={addTitle}
+                onChange={(e) => setAddTitle(e.target.value)}
+                required
+              />
+            </div>
+            <div>
+              <label className="section-lbl mb-1 block">Minutes</label>
+              <input
+                autoComplete="off"
+                type="number"
+                min={1}
+                max={1440}
+                className="focus-input tabular-nums"
+                value={addMinutes}
+                onChange={(e) => setAddMinutes(Number(e.target.value))}
+                required
+              />
+            </div>
+            <div>
+              <label className="section-lbl mb-1 block">Date</label>
+              <DateField
+                value={addDate}
+                onChange={(d) => {
+                  addDateTouchedRef.current = true;
+                  setAddDate(d);
+                }}
+                aria-label="Date"
+              />
+            </div>
+            <div>
+              <label className="section-lbl mb-1 block">Mode</label>
+              <select
+                className="focus-input"
+                value={addMode}
+                onChange={(e) => setAddMode(e.target.value as TimerMode)}
+              >
+                {TIMER_MODES.map((mode) => (
+                  <option key={mode.id} value={mode.id}>
+                    {mode.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="section-lbl mb-1 block">Roadmap (optional)</label>
+              <select
+                className="focus-input"
+                value={addRoadmapId}
+                onChange={(e) => setAddRoadmapId(e.target.value)}
+              >
+                <option value="">{PERSONAL_LABEL}</option>
+                {allRoadmaps
+                  .filter((r) => !r.archivedAt)
+                  .map((rm) => (
+                    <option key={rm.id} value={rm.id}>
+                      {rm.name}
+                    </option>
+                  ))}
+              </select>
+            </div>
+            <div>
+              <label className="section-lbl mb-1 block">Notes (optional)</label>
+              <input
+                autoComplete="off"
+                type="text"
+                className="focus-input"
+                placeholder="Topics covered or key takeaway"
+                value={addNotes}
+                onChange={(e) => setAddNotes(e.target.value)}
+              />
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <button type="submit" className="focus-btn focus-btn-primary">
+              Save session
+            </button>
+            <button
+              type="button"
+              className="focus-btn"
+              onClick={() => setShowAddForm(false)}
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
+
+      <div className="pb-4 mb-2 border-b border-[var(--border)] grid grid-cols-1 sm:grid-cols-6 gap-3 items-end">
+        <div>
+          <label htmlFor={searchId} className="block section-lbl mb-1">
+            Search
+          </label>
+          <input
+            id={searchId}
+            autoComplete="off"
+            type="search"
+            className="focus-input"
+            placeholder="Title, notes, roadmap…"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+          />
+        </div>
+        <div>
+          <label htmlFor={rmSelectId} className="block section-lbl mb-1">
+            Roadmap
+          </label>
+          <select
+            id={rmSelectId}
+            className="focus-input"
+            value={roadmapFilter}
+            onChange={(e) => setRoadmapFilter(e.target.value)}
+          >
+            <option value="">All roadmaps</option>
+            {allRoadmaps.map((rm) => (
+              <option key={rm.id} value={rm.id}>
+                {rm.name}
+                {rm.archivedAt ? " (Archived)" : ""}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label htmlFor={modeSelectId} className="block section-lbl mb-1">
+            Mode
+          </label>
+          <select
+            id={modeSelectId}
+            className="focus-input"
+            value={modeFilter}
+            onChange={(e) => setModeFilter(e.target.value as "" | TimerMode)}
+          >
+            <option value="">All modes</option>
+            {TIMER_MODES.map((mode) => (
+              <option key={mode.id} value={mode.id}>
+                {mode.label}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label htmlFor={fromId} className="block section-lbl mb-1">
+            From date
+          </label>
+          <DateField
+            id={fromId}
+            value={fromDate}
+            onChange={setFromDate}
+            allowEmpty
+            placeholder="Any date"
+          />
+        </div>
+
+        <div>
+          <label htmlFor={toId} className="block section-lbl mb-1">
+            To date
+          </label>
+          <DateField
+            id={toId}
+            value={toDate}
+            onChange={setToDate}
+            allowEmpty
+            placeholder="Any date"
+          />
+        </div>
+
+        <div>
+          <button
+            type="button"
+            className="focus-btn w-full"
+            disabled={!hasFilters}
+            onClick={() => {
+              setRoadmapFilter("");
+              setModeFilter("");
+              setSearchQuery("");
+              setFromDate("");
+              setToDate("");
+            }}
+          >
+            Clear filters
+          </button>
+        </div>
+      </div>
+
+      {loading && sessions.length === 0 ? (
+        <div className="focus-empty-block text-[0.875rem] text-[var(--text-secondary)]">
+          Loading sessions…
+        </div>
+      ) : filteredSessions.length === 0 ? (
+        <div className="focus-empty-block">
+          <h2 className="text-sm font-semibold">
+            {hasFilters || logTab !== "all" ? "No sessions match these filters." : "No sessions logged."}
+          </h2>
+          <p className="mt-1 text-[0.875rem] text-[var(--text-secondary)]">
+            {hasFilters || logTab !== "all"
+              ? "Try switching tabs, widening the date range, or clearing the roadmap filter."
+              : "Completed focus sessions (60 seconds or longer) will appear here."}
+          </p>
+        </div>
+      ) : (
+        <div className="focus-table-scroll">
+          <table className="focus-data-table focus-log-table">
+            <thead>
+              <tr>
+                {(
+                  [
+                    { key: "date", label: "Date" },
+                    { key: "roadmap", label: "Roadmap" },
+                  ] as const
+                ).map((col) => (
+                  <th
+                    key={col.key}
+                    scope="col"
+                    aria-sort={
+                      sortKey === col.key
+                        ? sortDir === "asc"
+                          ? "ascending"
+                          : "descending"
+                        : "none"
+                    }
+                  >
+                    <button
+                      type="button"
+                      className="focus-btn-quiet px-0 text-inherit font-inherit inline-flex items-center gap-1"
+                      onClick={() => toggleSort(col.key)}
+                    >
+                      <span>{col.label}</span>
+                      {sortKey === col.key && (
+                        <span aria-hidden="true" className="text-[0.6875rem] opacity-70">
+                          {sortDir === "asc" ? "↑" : "↓"}
+                        </span>
+                      )}
+                    </button>
+                  </th>
+                ))}
+                <th scope="col">Session</th>
+                {(
+                  [
+                    { key: "mode", label: "Mode" },
+                    { key: "duration", label: "Duration" },
+                  ] as const
+                ).map((col) => (
+                  <th
+                    key={col.key}
+                    scope="col"
+                    aria-sort={
+                      sortKey === col.key
+                        ? sortDir === "asc"
+                          ? "ascending"
+                          : "descending"
+                        : "none"
+                    }
+                  >
+                    <button
+                      type="button"
+                      className="focus-btn-quiet px-0 text-inherit font-inherit inline-flex items-center gap-1"
+                      onClick={() => toggleSort(col.key)}
+                    >
+                      <span>{col.label}</span>
+                      {sortKey === col.key && (
+                        <span aria-hidden="true" className="text-[0.6875rem] opacity-70">
+                          {sortDir === "asc" ? "↑" : "↓"}
+                        </span>
+                      )}
+                    </button>
+                  </th>
+                ))}
+                <th scope="col">
+                  <span className="visually-hidden">{selectMode ? "Select" : "Actions"}</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {visibleSessions.map((session) => {
+                const rm = session.roadmapId ? roadmapById.get(session.roadmapId) : undefined;
+                if (editingId === session.id) {
+                  return (
+                    <tr key={session.id}>
+                      <td colSpan={6}>
+                        <form
+                          onSubmit={(e) => void handleSaveSessionEdit(e, session.id)}
+                          className="grid grid-cols-1 gap-2 py-2 sm:grid-cols-4 items-end"
+                        >
+                          <div>
+                            <label className="section-lbl mb-1 block">Date</label>
+                            <DateField
+                              value={editDate}
+                              onChange={setEditDate}
+                              aria-label="Date"
+                            />
+                          </div>
+                          <div>
+                            <label className="section-lbl mb-1 block">Mode</label>
+                            <select
+                              className="focus-input"
+                              value={editMode}
+                              onChange={(e) => setEditMode(e.target.value as TimerMode)}
+                            >
+                              {TIMER_MODES.map((mode) => (
+                                <option key={mode.id} value={mode.id}>
+                                  {mode.label}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <label className="section-lbl mb-1 block">Roadmap</label>
+                            <select
+                              className="focus-input"
+                              value={editRoadmapId}
+                              onChange={(e) => {
+                                setEditRoadmapId(e.target.value);
+                                setEditTopicId("");
+                              }}
+                            >
+                              <option value="">{PERSONAL_LABEL}</option>
+                              {allRoadmaps.map((r) => (
+                                <option key={r.id} value={r.id}>
+                                  {r.name}
+                                  {r.archivedAt ? " (Archived)" : ""}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <label className="section-lbl mb-1 block">Title</label>
+                            <input
+                              autoComplete="off"
+                              type="text"
+                              className="focus-input"
+                              value={editTitle}
+                              onChange={(e) => setEditTitle(e.target.value)}
+                              required
+                            />
+                          </div>
+                          <div>
+                            <label className="section-lbl mb-1 block">Minutes</label>
+                            <input
+                              autoComplete="off"
+                              type="number"
+                              min={1}
+                              max={1440}
+                              className="focus-input tabular-nums"
+                              value={editMinutes}
+                              onChange={(e) => setEditMinutes(Number(e.target.value))}
+                              required
+                            />
+                          </div>
+                          <div>
+                            <label htmlFor={editIntId} className="section-lbl mb-1 block">
+                              Interruptions
+                            </label>
+                            <input
+                              id={editIntId}
+                              autoComplete="off"
+                              type="number"
+                              min={0}
+                              max={999}
+                              className="focus-input tabular-nums"
+                              value={editInterruptions}
+                              onChange={(e) =>
+                                setEditInterruptions(Math.max(0, Number(e.target.value) || 0))
+                              }
+                            />
+                          </div>
+                          {editRoadmapId && editRoadmapTopics.length > 0 && (
+                            <div>
+                              <label htmlFor={editTopicIdField} className="section-lbl mb-1 block">
+                                Topic
+                              </label>
+                              <select
+                                id={editTopicIdField}
+                                className="focus-input"
+                                value={editTopicId}
+                                onChange={(e) => setEditTopicId(e.target.value)}
+                              >
+                                <option value="">None (roadmap-level)</option>
+                                {editRoadmapTopics.map((t) => (
+                                  <option key={t.id} value={t.id}>
+                                    {t.title}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          )}
+                          <div>
+                            <label className="section-lbl mb-1 block">Notes</label>
+                            <input
+                              autoComplete="off"
+                              type="text"
+                              className="focus-input"
+                              value={editNotes}
+                              onChange={(e) => setEditNotes(e.target.value)}
+                              placeholder="Optional notes"
+                            />
+                          </div>
+                          <div className="sm:col-span-2 flex items-center gap-1.5 justify-end">
+                            <button type="submit" className="focus-btn focus-btn-primary">
+                              Save
+                            </button>
+                            <button
+                              type="button"
+                              className="focus-btn"
+                              onClick={() => setEditingId(null)}
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </form>
+                      </td>
+                    </tr>
+                  );
+                }
+                const checked = selectedIds.has(session.id);
+                return (
+                  <tr
+                    key={session.id}
+                    className={selectMode ? "cursor-pointer" : undefined}
+                    onClick={selectMode ? () => toggleSelected(session.id) : undefined}
+                  >
+                    <td className="tabular-nums text-[var(--text-secondary)] whitespace-nowrap">
+                      {formatDay(session.localDate)}
+                    </td>
+                    <td>
+                      {rm ? (
+                        <span className="inline-flex items-center gap-2 font-medium">
+                          <span
+                            className="inline-block w-2.5 h-2.5 shrink-0"
+                            style={{ backgroundColor: resolveSwatchColor(rm.color) }}
+                            aria-hidden="true"
+                          />
+                          <span>{rm.name}</span>
+                        </span>
+                      ) : (
+                        <span className="text-[var(--muted)]">{PERSONAL_LABEL}</span>
+                      )}
+                    </td>
+                    <td>
+                      <div className="font-medium text-[var(--text-main)]">{session.title}</div>
+                      {session.interruptions > 0 && (
+                        <div className="text-[0.75rem] text-[var(--muted)] mt-0.5 tabular-nums">
+                          {session.interruptions} interruption
+                          {session.interruptions === 1 ? "" : "s"}
+                        </div>
+                      )}
+                      {session.notes && (
+                        <div className="text-[0.75rem] text-[var(--muted)] mt-0.5">
+                          {session.notes}
+                        </div>
+                      )}
+                    </td>
+                    <td className="text-[var(--text-secondary)] capitalize">{session.mode}</td>
+                    <td className="text-[0.75rem] tabular-nums whitespace-nowrap">
+                      {formatDuration(session.durationMinutes)}
+                    </td>
+                    <td className="relative text-right">
+                      {/* The tick covers the hidden buttons, so the columns keep their widths. */}
+                      {selectMode && (
+                        <label
+                          className="focus-chk absolute inset-y-0 right-0"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            aria-label={`Select ${session.title}`}
+                            onChange={() => toggleSelected(session.id)}
+                          />
+                          <span className="focus-chk-box" aria-hidden="true" />
+                        </label>
+                      )}
+                      <div className={`focus-row-icons ${selectMode ? "invisible" : ""}`}>
+                        <IconButton
+                          icon={<EditIcon />}
+                          tip="Edit"
+                          label={`Edit ${session.title}`}
+                          onClick={() => startEditSession(session)}
+                        />
+                        <IconButton
+                          icon={<TrashIcon />}
+                          tip="Delete"
+                          label={`Delete ${session.title}`}
+                          className="focus-btn-quiet-danger"
+                          onClick={() =>
+                            scheduleDelete(`session:${session.id}`, session.title, () =>
+                              api.deleteSession(session.id),
+                            )
+                          }
+                        />
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          {hasMore && (
+            <div className="py-3 flex items-center justify-between gap-4 border-t border-[var(--border)]">
+              <span className="text-[0.8125rem] text-[var(--text-secondary)] tabular-nums">
+                Showing {visibleSessions.length} of {filteredSessions.length} sessions.
+              </span>
+              <button
+                type="button"
+                className="focus-btn"
+                onClick={() => setVisibleCount((n) => n + ROWS_PER_STEP)}
+              >
+                Load more
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}

@@ -1,0 +1,45 @@
+# Legacy Next.js repo (READ-ONLY reference, never commit)
+legacy/
+
+# Rust / Cargo / Tauri generated schemas & binaries
+/target/
+**/*.rs.bk
+src-tauri/gen/schemas/
+
+# Frontend build & dependencies
+ui/node_modules/
+ui/dist/
+*.tsbuildinfo
+
+# Local SQLite databases & backups
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
+# Internal agent / working docs (keep README.md and FEATURES.md tracked)
+DESIGN.md
+HANDOFF.md
+PRODUCT.md
+plan.md
+*.scratch.md
+AUDIT*.md
+!README.md
+!FEATURES.md
+
+# Impeccable local machine state & agent config
+.impeccable/config.local.json
+.impeccable/live/
+.gemini/
+
+# Environment & OS / Editor
+.env
+.env.*
+*.key
+*.key.pub
+.DS_Store
+Thumbs.db
+desktop.ini
+*.log
+docs/reference/
