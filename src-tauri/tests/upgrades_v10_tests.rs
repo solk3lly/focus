@@ -2,7 +2,6 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
 use chrono::{DateTime, NaiveDate, Utc};
-use serde_json::{json, Value};
 use focus_core::calendar::expand_ics_for_range;
 use focus_core::streak::parse_timezone;
 use focus_core::timer::TimerMode;
@@ -20,6 +19,7 @@ use focus_lib::db::{
 use focus_lib::desktop::{evaluate_due_reminders, StoredDesktopPrefs};
 use focus_lib::state::AppState;
 use focus_lib::timer::{detect_system_sleep, ConfigureTimerSessionInput, TimerService};
+use serde_json::{json, Value};
 use tauri::ipc::{CallbackFn, InvokeBody};
 use tauri::test::{get_ipc_response, mock_builder, mock_context, noop_assets, INVOKE_KEY};
 use tauri::webview::InvokeRequest;
@@ -150,13 +150,21 @@ fn fts5_global_search_indexes_all_entities_handles_punctuation_and_cleans_cascad
 
     // Verify all entity types are searchable!
     let note_hits = search_repo::global_search(db.conn(), "radix", 20).unwrap();
-    assert!(note_hits.iter().any(|r| r.kind == "topic_note" && r.topic_id.as_deref() == Some(&topic_id)));
+    assert!(note_hits
+        .iter()
+        .any(|r| r.kind == "topic_note" && r.topic_id.as_deref() == Some(&topic_id)));
 
     let topic_res_hits = search_repo::global_search(db.conn(), "osdev", 20).unwrap();
-    assert!(topic_res_hits.iter().any(|r| r.kind == "topic_resource" && r.url.as_deref() == Some("https://wiki.osdev.org/Paging")));
+    assert!(topic_res_hits
+        .iter()
+        .any(|r| r.kind == "topic_resource"
+            && r.url.as_deref() == Some("https://wiki.osdev.org/Paging")));
 
     let scratch_hits = search_repo::global_search(db.conn(), "valgrind", 20).unwrap();
-    assert!(scratch_hits.iter().any(|r| r.kind == "roadmap_scratchpad" && r.roadmap_id.as_deref() == Some(&detail.roadmap.id)));
+    assert!(scratch_hits
+        .iter()
+        .any(|r| r.kind == "roadmap_scratchpad"
+            && r.roadmap_id.as_deref() == Some(&detail.roadmap.id)));
 
     let res_hits = search_repo::global_search(db.conn(), "ostep", 20).unwrap();
     assert!(res_hits.iter().any(|r| r.kind == "resource"));
@@ -174,7 +182,8 @@ fn fts5_global_search_indexes_all_entities_handles_punctuation_and_cleans_cascad
     assert!(sess_hits.iter().any(|r| r.kind == "session"));
 
     // Punctuation & FTS operators must never error.
-    let punct_hits = search_repo::global_search(db.conn(), "C++ (pointers): \"x86_64\"*", 20).unwrap();
+    let punct_hits =
+        search_repo::global_search(db.conn(), "C++ (pointers): \"x86_64\"*", 20).unwrap();
     assert!(!punct_hits.is_empty());
 
     // Clearing scratchpad removes roadmap_scratchpad hit.
@@ -187,13 +196,21 @@ fn fts5_global_search_indexes_all_entities_handles_punctuation_and_cleans_cascad
         },
     )
     .unwrap();
-    assert!(search_repo::global_search(db.conn(), "valgrind", 20).unwrap().is_empty());
+    assert!(search_repo::global_search(db.conn(), "valgrind", 20)
+        .unwrap()
+        .is_empty());
 
     // Permanently deleting roadmap must cascade-clean ALL topic, note, and resource search rows!
     roadmap_repo::delete_roadmap_permanently(db.conn(), &detail.roadmap.id).unwrap();
-    assert!(search_repo::global_search(db.conn(), "radix", 20).unwrap().is_empty());
-    assert!(search_repo::global_search(db.conn(), "ostep", 20).unwrap().is_empty());
-    assert!(search_repo::global_search(db.conn(), "Page Tables", 20).unwrap().is_empty());
+    assert!(search_repo::global_search(db.conn(), "radix", 20)
+        .unwrap()
+        .is_empty());
+    assert!(search_repo::global_search(db.conn(), "ostep", 20)
+        .unwrap()
+        .is_empty());
+    assert!(search_repo::global_search(db.conn(), "Page Tables", 20)
+        .unwrap()
+        .is_empty());
 }
 
 #[test]
@@ -359,7 +376,8 @@ END:VCALENDAR
 
     // Successful update clears last_error and refreshes skipped_events.
     let clean_ics = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:ok\nSUMMARY:Valid\nDTSTART:20261210T090000Z\nDTEND:20261210T100000Z\nEND:VEVENT\nEND:VCALENDAR";
-    let updated = timetable_repo::update_ics_source_raw(db.conn(), &src.id, clean_ics, now).unwrap();
+    let updated =
+        timetable_repo::update_ics_source_raw(db.conn(), &src.id, clean_ics, now).unwrap();
     assert_eq!(updated.last_error, None);
     assert_eq!(updated.skipped_events, 0);
 }
@@ -556,7 +574,10 @@ fn sleep_detection_paused_set_mode_guard_and_reminder_catchup() {
             },
         )
         .unwrap();
-    assert_eq!(cfg.timer.roadmap_id.as_deref(), Some(rm.roadmap.id.as_str()));
+    assert_eq!(
+        cfg.timer.roadmap_id.as_deref(),
+        Some(rm.roadmap.id.as_str())
+    );
     assert_eq!(cfg.timer.topic_id.as_deref(), Some(tid.as_str()));
 
     // Reminders: catch-up after trigger but before class start, skip after start, and label "work" properly.

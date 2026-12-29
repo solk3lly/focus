@@ -22,10 +22,10 @@ use std::time::Duration;
 
 use chrono::{NaiveDate, NaiveTime, Utc};
 use chrono_tz::Tz;
-use rusqlite::{params, Connection};
 use focus_core::calendar::CalendarError;
 use focus_core::parser::ParseError;
 use focus_core::streak::{parse_timezone, StreakError};
+use rusqlite::{params, Connection};
 use thiserror::Error;
 use ulid::Ulid;
 

@@ -240,10 +240,7 @@ fn hydrate_topic(
     if is_note_hit {
         let resources: Vec<TopicResource> =
             serde_json::from_str(&resources_json).unwrap_or_default();
-        let notes_lower = notes_markdown
-            .as_deref()
-            .unwrap_or("")
-            .to_ascii_lowercase();
+        let notes_lower = notes_markdown.as_deref().unwrap_or("").to_ascii_lowercase();
         let query_tokens: Vec<&str> = query_lower
             .split(|c: char| !c.is_alphanumeric())
             .filter(|s| !s.is_empty())
@@ -322,10 +319,7 @@ fn hydrate_topic(
     }))
 }
 
-fn hydrate_resource(
-    conn: &Connection,
-    id: &str,
-) -> Result<Option<GlobalSearchResult>, DbError> {
+fn hydrate_resource(conn: &Connection, id: &str) -> Result<Option<GlobalSearchResult>, DbError> {
     let row = conn
         .query_row(
             "SELECT res.id, res.roadmap_id, res.title, res.url, res.type,
@@ -441,7 +435,10 @@ fn hydrate_schedule(conn: &Connection, id: &str) -> Result<Option<GlobalSearchRe
     else {
         return Ok(None);
     };
-    let when = if let Some(d) = dow.and_then(|v| usize::try_from(v).ok()).and_then(|i| WEEKDAY_NAMES.get(i)) {
+    let when = if let Some(d) = dow
+        .and_then(|v| usize::try_from(v).ok())
+        .and_then(|i| WEEKDAY_NAMES.get(i))
+    {
         format!("Every {d} · {start_t}–{end_t}")
     } else if let Some(ref d) = date {
         format!("{d} · {start_t}–{end_t}")
@@ -495,8 +492,18 @@ fn hydrate_session(
             },
         )
         .optional()?;
-    let Some((sid, roadmap_id, roadmap_name, color, topic_id, title, mode, mins, notes, local_date)) =
-        row
+    let Some((
+        sid,
+        roadmap_id,
+        roadmap_name,
+        color,
+        topic_id,
+        title,
+        mode,
+        mins,
+        notes,
+        local_date,
+    )) = row
     else {
         return Ok(None);
     };

@@ -117,7 +117,6 @@ describe("ThemeStudioView", () => {
     render(
       <ThemeStudioView
         customThemes={[SAVED_CUSTOM_THEME]}
-        activeThemeId="dark"
         onCreateTheme={onCreateTheme}
         onUpdateTheme={vi.fn()}
         onDeleteTheme={vi.fn()}
@@ -135,10 +134,10 @@ describe("ThemeStudioView", () => {
     await user.clear(nameInput);
     await user.type(nameInput, "My Sage");
 
-    // Change --accent via hex text input to #5B8A72 (lowercase to verify normalization)
+    // Change --accent via hex text input with surrounding whitespace (verifies paste/trim & normalization)
     const accentHex = screen.getByRole("textbox", { name: /accent color hex/i });
     await user.clear(accentHex);
-    await user.type(accentHex, "#5b8a72");
+    await user.type(accentHex, "  #5b8a72  ");
 
     // Live preview reflects #5B8A72 immediately
     const previewPanel = screen.getByLabelText(/live color preview/i);
@@ -167,7 +166,6 @@ describe("ThemeStudioView", () => {
     render(
       <ThemeStudioView
         customThemes={[]}
-        activeThemeId="dark"
         onCreateTheme={vi.fn()}
         onUpdateTheme={vi.fn()}
         onDeleteTheme={vi.fn()}
@@ -210,7 +208,6 @@ describe("ThemeStudioView", () => {
     render(
       <ThemeStudioView
         customThemes={[]}
-        activeThemeId="dark"
         onCreateTheme={vi.fn()}
         onUpdateTheme={vi.fn()}
         onDeleteTheme={vi.fn()}
@@ -237,7 +234,6 @@ describe("ThemeStudioView", () => {
     const { unmount } = render(
       <ThemeStudioView
         customThemes={[SAVED_CUSTOM_THEME]}
-        activeThemeId="dark"
         onCreateTheme={vi.fn()}
         onUpdateTheme={vi.fn()}
         onDeleteTheme={vi.fn()}
@@ -290,7 +286,6 @@ describe("ThemeStudioView", () => {
     render(
       <ThemeStudioView
         customThemes={[SAVED_CUSTOM_THEME]}
-        activeThemeId={SAVED_CUSTOM_THEME.id}
         onCreateTheme={vi.fn()}
         onUpdateTheme={onUpdateTheme}
         onDeleteTheme={vi.fn()}
@@ -326,7 +321,6 @@ describe("ThemeStudioView", () => {
     render(
       <ThemeStudioView
         customThemes={[SAVED_CUSTOM_THEME]}
-        activeThemeId="dark"
         initialEditThemeId={SAVED_CUSTOM_THEME.id}
         onCreateTheme={vi.fn()}
         onUpdateTheme={vi.fn()}
@@ -370,7 +364,6 @@ describe("ThemeStudioView", () => {
     render(
       <ThemeStudioView
         customThemes={[SAVED_CUSTOM_THEME]}
-        activeThemeId="dark"
         initialDuplicateFromId={SAVED_CUSTOM_THEME.id}
         onCreateTheme={onCreateTheme}
         onUpdateTheme={vi.fn()}
@@ -423,7 +416,6 @@ describe("ThemeStudioView", () => {
     const { rerender } = render(
       <ThemeStudioView
         customThemes={[]}
-        activeThemeId="dark"
         initialEditThemeId={SAVED_CUSTOM_THEME.id}
         onCreateTheme={vi.fn()}
         onUpdateTheme={vi.fn()}
@@ -439,7 +431,6 @@ describe("ThemeStudioView", () => {
     rerender(
       <ThemeStudioView
         customThemes={[SAVED_CUSTOM_THEME]}
-        activeThemeId="dark"
         initialEditThemeId={SAVED_CUSTOM_THEME.id}
         onCreateTheme={vi.fn()}
         onUpdateTheme={vi.fn()}
@@ -456,7 +447,6 @@ describe("ThemeStudioView", () => {
     rerender(
       <ThemeStudioView
         customThemes={[SAVED_CUSTOM_THEME]}
-        activeThemeId="dark"
         initialEditThemeId={null}
         onCreateTheme={vi.fn()}
         onUpdateTheme={vi.fn()}
@@ -473,7 +463,6 @@ describe("ThemeStudioView", () => {
     rerender(
       <ThemeStudioView
         customThemes={[SAVED_CUSTOM_THEME]}
-        activeThemeId="dark"
         initialEditThemeId={SAVED_CUSTOM_THEME.id}
         onCreateTheme={vi.fn()}
         onUpdateTheme={vi.fn()}

@@ -8,12 +8,12 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use chrono::{DateTime, Datelike, Duration, NaiveDate, NaiveTime, Utc};
 use chrono_tz::Tz;
-use rusqlite::{params, Connection, OptionalExtension};
 use focus_core::calendar::{
     base_event_utc_bounds, expand_events_for_range, parse_calendar, ParsedIcsEvent,
 };
 use focus_core::repeat::RepeatRule;
 use focus_core::streak::{local_date_in_tz, parse_timezone};
+use rusqlite::{params, Connection, OptionalExtension};
 
 use super::models::{
     CalendarSourceRecord, CreateScheduleInput, NextUpOneOffItem, NextUpScheduleItem,
@@ -820,8 +820,15 @@ pub(crate) fn expand_active_ics_for_range(
         })?
         .collect::<Result<Vec<_>, _>>()?;
 
-    let mut cached_or_missing: Vec<(String, String, String, (String, String, i64), Option<Arc<Vec<ParsedIcsEvent>>>)> =
-        Vec::with_capacity(active_sources.len());
+    type FeedCacheKey = (String, String, i64);
+    type PendingFeed = (
+        String,
+        String,
+        String,
+        FeedCacheKey,
+        Option<Arc<Vec<ParsedIcsEvent>>>,
+    );
+    let mut cached_or_missing: Vec<PendingFeed> = Vec::with_capacity(active_sources.len());
     {
         let cache_guard = CACHE.lock().unwrap_or_else(PoisonError::into_inner);
         let existing = cache_guard.as_ref();
@@ -845,9 +852,7 @@ pub(crate) fn expand_active_ics_for_range(
                 match raw {
                     Some(raw_ics) => Arc::new(parse_calendar(&raw_ics).map_or_else(
                         |err| {
-                            tauri_plugin_log::log::warn!(
-                                "Skipped an unreadable .ics feed: {err}"
-                            );
+                            tauri_plugin_log::log::warn!("Skipped an unreadable .ics feed: {err}");
                             Vec::new()
                         },
                         |calendar| calendar.events,
@@ -921,7 +926,10 @@ pub fn export_timetable_ics(conn: &Connection, now_utc: DateTime<Utc>) -> Result
                 split -= 1;
             }
             if split == 0 {
-                split = remaining.chars().next().map_or(remaining.len(), char::len_utf8);
+                split = remaining
+                    .chars()
+                    .next()
+                    .map_or(remaining.len(), char::len_utf8);
             }
             if !first {
                 out.push(' ');
@@ -976,7 +984,8 @@ pub fn export_timetable_ics(conn: &Connection, now_utc: DateTime<Utc>) -> Result
             if dow_u32 > 6 {
                 continue;
             }
-            let week_sun = today - Duration::days(i64::from(today.weekday().num_days_from_sunday()));
+            let week_sun =
+                today - Duration::days(i64::from(today.weekday().num_days_from_sunday()));
             let created_date = DateTime::parse_from_rfc3339(&sc.created_at)
                 .map(|dt| local_date_in_tz(dt.with_timezone(&Utc), tz))
                 .unwrap_or(week_sun);

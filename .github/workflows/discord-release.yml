@@ -23,8 +23,8 @@ jobs:
           IS_PRERELEASE: ${{ github.event.release.prerelease }}
         run: |
           if [ -z "$DISCORD_WEBHOOK" ]; then
-            echo "Error: DISCORD_RELEASE_WEBHOOK secret is not set." >&2
-            exit 1
+            echo "DISCORD_RELEASE_WEBHOOK secret is not set; skipping Discord release notification."
+            exit 0
           fi
 
           TITLE="${RELEASE_NAME:-Focus $TAG_NAME}"

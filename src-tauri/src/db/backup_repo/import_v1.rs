@@ -3,8 +3,8 @@
 use std::collections::HashSet;
 
 use chrono::DateTime;
-use rusqlite::{params, Connection, OptionalExtension, ToSql};
 use focus_core::streak::parse_timezone;
+use rusqlite::{params, Connection, OptionalExtension, ToSql};
 
 use crate::db::models::ScheduleRepeat;
 use crate::db::timetable_repo::{

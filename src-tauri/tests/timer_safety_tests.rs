@@ -5,9 +5,7 @@ use std::sync::{Arc, Mutex};
 use chrono::Utc;
 use focus_core::timer::{TimerConfig, TimerMode, TimerPhase, TimerState};
 use focus_lib::db::backup_repo::{export_backup_json, import_backup_json, ImportMode};
-use focus_lib::db::{
-    roadmap_repo, settings_repo, timer_repo, topic_repo, Database, DbError,
-};
+use focus_lib::db::{roadmap_repo, settings_repo, timer_repo, topic_repo, Database, DbError};
 use focus_lib::timer::{
     ConfigureTimerSessionInput, TimerActionResult, TimerService, TimerSyncPayload,
 };

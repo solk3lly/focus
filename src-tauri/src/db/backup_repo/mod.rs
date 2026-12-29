@@ -19,9 +19,7 @@ use super::models::{
     deserialize_double_option, RoadmapDetail, ScheduleRepeat, SessionRecord, SettingsRecord,
     StreakPolicyRecord, SubjectRecord,
 };
-use super::{
-    normalize_curated_color, DbError, CURATED_ROADMAP_COLORS, DEFAULT_ROADMAP_COLOR,
-};
+use super::{normalize_curated_color, DbError, CURATED_ROADMAP_COLORS, DEFAULT_ROADMAP_COLOR};
 
 pub use diff::preview_restore_diff;
 pub use export::{
@@ -79,95 +77,95 @@ pub struct BackupImportSummary {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(self) struct FocusBackup {
-    pub(self) version: String,
-    pub(self) exported_at: String,
-    pub(self) settings: SettingsRecord,
-    pub(self) subjects: Vec<SubjectRecord>,
-    pub(self) roadmaps: Vec<RoadmapDetail>,
-    pub(self) sessions: Vec<SessionRecord>,
-    pub(self) schedules: Vec<BackupSchedule>,
-    pub(self) schedule_completions: Vec<BackupScheduleCompletion>,
-    pub(self) one_off_tasks: Vec<BackupOneOffTask>,
-    pub(self) calendar_sources: Vec<BackupCalendarSource>,
-    pub(self) freeze_events: Vec<BackupFreezeEvent>,
+struct FocusBackup {
+    version: String,
+    exported_at: String,
+    settings: SettingsRecord,
+    subjects: Vec<SubjectRecord>,
+    roadmaps: Vec<RoadmapDetail>,
+    sessions: Vec<SessionRecord>,
+    schedules: Vec<BackupSchedule>,
+    schedule_completions: Vec<BackupScheduleCompletion>,
+    one_off_tasks: Vec<BackupOneOffTask>,
+    calendar_sources: Vec<BackupCalendarSource>,
+    freeze_events: Vec<BackupFreezeEvent>,
     #[serde(default)]
-    pub(self) streak_policy_history: Vec<StreakPolicyRecord>,
+    streak_policy_history: Vec<StreakPolicyRecord>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(self) custom_themes: Option<Vec<BackupCustomTheme>>,
+    custom_themes: Option<Vec<BackupCustomTheme>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(self) active_theme: Option<String>,
+    active_theme: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(self) appearance: Option<BackupAppearanceSettings>,
+    appearance: Option<BackupAppearanceSettings>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(self) struct BackupSchedule {
-    pub(self) id: String,
-    pub(self) roadmap_id: Option<String>,
-    pub(self) title: String,
-    pub(self) kind: String,
-    pub(self) day_of_week: Option<i64>,
-    pub(self) date: Option<String>,
+struct BackupSchedule {
+    id: String,
+    roadmap_id: Option<String>,
+    title: String,
+    kind: String,
+    day_of_week: Option<i64>,
+    date: Option<String>,
     /// Always written, so that a missing key means the app that wrote it cannot store a repeat.
     #[serde(default, deserialize_with = "deserialize_double_option")]
-    pub(self) repeat: Option<Option<ScheduleRepeat>>,
+    repeat: Option<Option<ScheduleRepeat>>,
     /// Always written too, for the same reason.
     #[serde(default)]
-    pub(self) skipped_dates: Option<Vec<String>>,
-    pub(self) start_time: String,
-    pub(self) end_time: String,
-    pub(self) color: Option<String>,
-    pub(self) created_at: String,
-    pub(self) updated_at: String,
+    skipped_dates: Option<Vec<String>>,
+    start_time: String,
+    end_time: String,
+    color: Option<String>,
+    created_at: String,
+    updated_at: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(self) struct BackupScheduleCompletion {
-    pub(self) id: String,
-    pub(self) schedule_id: String,
-    pub(self) date: String,
-    pub(self) created_at: String,
-    pub(self) updated_at: String,
+struct BackupScheduleCompletion {
+    id: String,
+    schedule_id: String,
+    date: String,
+    created_at: String,
+    updated_at: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(self) struct BackupOneOffTask {
-    pub(self) id: String,
-    pub(self) title: String,
-    pub(self) date: String,
-    pub(self) time: Option<String>,
-    pub(self) completed_at: Option<String>,
-    pub(self) created_at: String,
-    pub(self) updated_at: String,
+struct BackupOneOffTask {
+    id: String,
+    title: String,
+    date: String,
+    time: Option<String>,
+    completed_at: Option<String>,
+    created_at: String,
+    updated_at: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(self) struct BackupCalendarSource {
-    pub(self) id: String,
-    pub(self) name: String,
-    pub(self) source_kind: String,
-    pub(self) ical_url: Option<String>,
-    pub(self) raw_ics: Option<String>,
-    pub(self) color: String,
-    pub(self) active: bool,
-    pub(self) last_synced_at: Option<String>,
-    pub(self) created_at: String,
-    pub(self) updated_at: String,
+struct BackupCalendarSource {
+    id: String,
+    name: String,
+    source_kind: String,
+    ical_url: Option<String>,
+    raw_ics: Option<String>,
+    color: String,
+    active: bool,
+    last_synced_at: Option<String>,
+    created_at: String,
+    updated_at: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(self) struct BackupFreezeEvent {
-    pub(self) id: String,
-    pub(self) used_for_date: String,
-    pub(self) freezes_used: i64,
-    pub(self) created_at: String,
-    pub(self) updated_at: String,
+struct BackupFreezeEvent {
+    id: String,
+    used_for_date: String,
+    freezes_used: i64,
+    created_at: String,
+    updated_at: String,
 }
 
 /// Extracts optional `custom_themes`, `active_theme`, and `appearance` from a backup JSON string.
@@ -232,7 +230,7 @@ pub fn import_backup_json_guarded(
 // SQLite tables separate from study data. `wipe_user_tables` MUST NOT delete or reset
 // them; they are cleared only when the user explicitly opts into "Also delete custom
 // themes" in Clear all data (`appearance_repo::reset_custom_themes_and_appearance`).
-pub(self) fn wipe_user_tables(tx: &Connection) -> Result<(), DbError> {
+fn wipe_user_tables(tx: &Connection) -> Result<(), DbError> {
     tx.execute_batch(
         "DELETE FROM timer_checkpoint;
          DELETE FROM schedule_completion;
@@ -287,7 +285,7 @@ pub fn clear_all_local_data(conn: &mut Connection, now_utc: DateTime<Utc>) -> Re
     Ok(())
 }
 
-pub(self) fn map_to_curated_color(raw: Option<&str>) -> String {
+fn map_to_curated_color(raw: Option<&str>) -> String {
     if let Some(c) = raw {
         if let Ok(curated) = normalize_curated_color(c) {
             return curated;

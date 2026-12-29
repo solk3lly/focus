@@ -199,12 +199,10 @@ fn map_custom_theme_row(row: &Row<'_>) -> Result<CustomThemeRecord, DbError> {
     let id: String = row.get(0)?;
     let colors_json: String = row.get(4)?;
     let swatches_json: String = row.get(5)?;
-    let colors: BTreeMap<String, String> = serde_json::from_str(&colors_json).map_err(|e| {
-        DbError::Validation(format!("corrupt colors_json for theme '{id}': {e}"))
-    })?;
-    let swatches: BTreeMap<String, String> = serde_json::from_str(&swatches_json).map_err(|e| {
-        DbError::Validation(format!("corrupt swatches_json for theme '{id}': {e}"))
-    })?;
+    let colors: BTreeMap<String, String> = serde_json::from_str(&colors_json)
+        .map_err(|e| DbError::Validation(format!("corrupt colors_json for theme '{id}': {e}")))?;
+    let swatches: BTreeMap<String, String> = serde_json::from_str(&swatches_json)
+        .map_err(|e| DbError::Validation(format!("corrupt swatches_json for theme '{id}': {e}")))?;
 
     Ok(CustomThemeRecord {
         id,
@@ -245,9 +243,7 @@ fn validate_theme_id(raw: &str) -> Result<String, DbError> {
             return Ok(trimmed.to_string());
         }
     }
-    Err(DbError::Validation(format!(
-        "invalid theme ID '{trimmed}'"
-    )))
+    Err(DbError::Validation(format!("invalid theme ID '{trimmed}'")))
 }
 
 fn validate_custom_theme_id(raw: &str) -> Result<String, DbError> {
@@ -370,6 +366,53 @@ fn is_usable_theme_id(conn: &Connection, id: &str) -> Result<bool, DbError> {
     Ok(false)
 }
 
+fn validate_usable_theme_id(conn: &Connection, raw: &str) -> Result<String, DbError> {
+    let validated = validate_theme_id(raw)?;
+    if !is_usable_theme_id(conn, &validated)? {
+        return Err(DbError::Validation(format!(
+            "theme '{validated}' does not exist"
+        )));
+    }
+    Ok(validated)
+}
+
+fn reconcile_default_slots_on_base_change(
+    conn: &Connection,
+    id: &str,
+    old_base: &str,
+    new_base: &str,
+    now: &str,
+) -> Result<(AppearanceSettings, bool), DbError> {
+    let mut appearance = get_appearance_settings(conn)?;
+    let mut changed = false;
+    if old_base != new_base {
+        if old_base == "dark" && appearance.default_dark_theme_id == id {
+            appearance.default_dark_theme_id = "dark".to_string();
+            changed = true;
+        }
+        if old_base == "light" && appearance.default_light_theme_id == id {
+            appearance.default_light_theme_id = "light".to_string();
+            changed = true;
+        }
+        if changed {
+            appearance.updated_at = now.to_string();
+            conn.execute(
+                "UPDATE appearance_settings
+                 SET default_dark_theme_id = ?1,
+                     default_light_theme_id = ?2,
+                     updated_at = ?3
+                 WHERE singleton_guard = 1",
+                params![
+                    appearance.default_dark_theme_id,
+                    appearance.default_light_theme_id,
+                    appearance.updated_at,
+                ],
+            )?;
+        }
+    }
+    Ok((appearance, changed))
+}
+
 /// Inserts the singleton default `appearance_settings` row if absent.
 pub fn ensure_default_appearance_settings(conn: &Connection) -> Result<(), DbError> {
     let exists: i64 =
@@ -403,13 +446,13 @@ pub fn update_appearance_settings(
     let mut current = get_appearance_settings(conn)?;
 
     if let Some(theme_id) = input.active_theme_id {
-        current.active_theme_id = validate_theme_id(&theme_id)?;
+        current.active_theme_id = validate_usable_theme_id(conn, &theme_id)?;
     }
     if let Some(theme_id) = input.default_dark_theme_id {
-        current.default_dark_theme_id = validate_theme_id(&theme_id)?;
+        current.default_dark_theme_id = validate_usable_theme_id(conn, &theme_id)?;
     }
     if let Some(theme_id) = input.default_light_theme_id {
-        current.default_light_theme_id = validate_theme_id(&theme_id)?;
+        current.default_light_theme_id = validate_usable_theme_id(conn, &theme_id)?;
     }
     if let Some(accent_opt) = input.accent_override {
         current.accent_override = match accent_opt {
@@ -466,8 +509,9 @@ pub fn update_appearance_settings(
 
 /// Lists all saved custom themes sorted case-insensitively by name.
 pub fn list_custom_themes(conn: &Connection) -> Result<Vec<CustomThemeRecord>, DbError> {
-    let sql =
-        format!("SELECT {CUSTOM_THEME_SELECT_COLS} FROM custom_theme ORDER BY LOWER(name) ASC, id ASC");
+    let sql = format!(
+        "SELECT {CUSTOM_THEME_SELECT_COLS} FROM custom_theme ORDER BY LOWER(name) ASC, id ASC"
+    );
     let mut stmt = conn.prepare(&sql)?;
     let mut rows = stmt.query([])?;
     let mut themes = Vec::new();
@@ -508,7 +552,9 @@ pub fn create_custom_theme_with_id(
     let valid_id = validate_custom_theme_id(id)?;
     let schema = validate_custom_theme_input(input)?;
     let (colors_json, swatches_json) = serialize_theme_maps(&schema.colors, &schema.swatches)?;
-    let created = created_at.map(str::to_string).unwrap_or_else(now_utc_rfc3339);
+    let created = created_at
+        .map(str::to_string)
+        .unwrap_or_else(now_utc_rfc3339);
     let updated = updated_at
         .map(str::to_string)
         .unwrap_or_else(|| created.clone());
@@ -572,33 +618,8 @@ pub fn update_custom_theme(
         ],
     )?;
 
-    let mut appearance = get_appearance_settings(conn)?;
-    if existing.base != schema.base {
-        let mut changed = false;
-        if existing.base == "dark" && appearance.default_dark_theme_id == id {
-            appearance.default_dark_theme_id = "dark".to_string();
-            changed = true;
-        }
-        if existing.base == "light" && appearance.default_light_theme_id == id {
-            appearance.default_light_theme_id = "light".to_string();
-            changed = true;
-        }
-        if changed {
-            appearance.updated_at = now.clone();
-            conn.execute(
-                "UPDATE appearance_settings
-                 SET default_dark_theme_id = ?1,
-                     default_light_theme_id = ?2,
-                     updated_at = ?3
-                 WHERE singleton_guard = 1",
-                params![
-                    appearance.default_dark_theme_id,
-                    appearance.default_light_theme_id,
-                    appearance.updated_at,
-                ],
-            )?;
-        }
-    }
+    let (appearance, _) =
+        reconcile_default_slots_on_base_change(conn, id, &existing.base, &schema.base, &now)?;
 
     let updated = CustomThemeRecord {
         id: existing.id,
@@ -669,7 +690,9 @@ pub fn delete_custom_theme(conn: &Connection, id: &str) -> Result<AppearanceSett
 /// Deletes all saved custom themes and resets `appearance_settings` to clean defaults.
 ///
 /// Only called when the user explicitly opts into "Also delete custom themes" in Clear all data.
-pub fn reset_custom_themes_and_appearance(conn: &Connection) -> Result<AppearanceSettings, DbError> {
+pub fn reset_custom_themes_and_appearance(
+    conn: &Connection,
+) -> Result<AppearanceSettings, DbError> {
     conn.execute("DELETE FROM custom_theme", [])?;
     let now = now_utc_rfc3339();
     conn.execute(
@@ -702,11 +725,14 @@ fn is_later_rfc3339(incoming: &str, local: &str) -> bool {
 }
 
 /// Validates a `.focustheme` JSON file and inserts or updates it in `custom_theme`.
+///
+/// Returns the saved record plus updated `AppearanceSettings` if overwriting an existing theme
+/// flipped its polarity and reset a default Dark/Light toggle slot.
 pub fn import_custom_theme_file(
     conn: &Connection,
     file_name: &str,
     raw_json: &str,
-) -> Result<CustomThemeRecord, DbError> {
+) -> Result<(CustomThemeRecord, Option<AppearanceSettings>), DbError> {
     if raw_json.len() > MAX_FOCUSTHEME_BYTES {
         return Err(DbError::Validation(format!(
             "Theme file exceeds {} KB limit.",
@@ -719,16 +745,16 @@ pub fn import_custom_theme_file(
     let (colors_json, swatches_json) = serialize_theme_maps(&schema.colors, &schema.swatches)?;
     let now = now_utc_rfc3339();
 
-    let existing_created: Option<String> = conn
+    let existing: Option<(String, String)> = conn
         .query_row(
-            "SELECT created_at FROM custom_theme WHERE id = ?1",
+            "SELECT created_at, base FROM custom_theme WHERE id = ?1",
             params![id],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()?;
 
-    let created_at = match existing_created {
-        Some(existing) => {
+    let (created_at, updated_appearance) = match existing {
+        Some((existing_created, existing_base)) => {
             conn.execute(
                 "UPDATE custom_theme
                  SET name = ?2,
@@ -748,7 +774,14 @@ pub fn import_custom_theme_file(
                     now,
                 ],
             )?;
-            existing
+            let (appearance, changed) = reconcile_default_slots_on_base_change(
+                conn,
+                &id,
+                &existing_base,
+                &schema.base,
+                &now,
+            )?;
+            (existing_created, changed.then_some(appearance))
         }
         None => {
             conn.execute(
@@ -765,20 +798,23 @@ pub fn import_custom_theme_file(
                     now,
                 ],
             )?;
-            now.clone()
+            (now.clone(), None)
         }
     };
 
-    Ok(CustomThemeRecord {
-        id,
-        name: schema.name,
-        author: schema.author,
-        base: schema.base,
-        colors: schema.colors,
-        swatches: schema.swatches,
-        created_at,
-        updated_at: now,
-    })
+    Ok((
+        CustomThemeRecord {
+            id,
+            name: schema.name,
+            author: schema.author,
+            base: schema.base,
+            colors: schema.colors,
+            swatches: schema.swatches,
+            created_at,
+            updated_at: now,
+        },
+        updated_appearance,
+    ))
 }
 
 /// Serializes a stored custom theme into pretty `.focustheme` JSON for sharing.
@@ -964,8 +1000,11 @@ pub fn restore_db_themes_and_appearance_from_backup(
         if let Ok(v) = validate_enum(&app_in.density, DENSITIES, "density") {
             next.density = v;
         }
-        if let Ok(v) = validate_enum(&app_in.surface_contrast, SURFACE_CONTRASTS, "surface_contrast")
-        {
+        if let Ok(v) = validate_enum(
+            &app_in.surface_contrast,
+            SURFACE_CONTRASTS,
+            "surface_contrast",
+        ) {
             next.surface_contrast = v;
         }
         if let Ok(v) = validate_enum(&app_in.sidebar_style, SIDEBAR_STYLES, "sidebar_style") {
@@ -1062,10 +1101,7 @@ pub fn migrate_legacy_themes_and_prefs(
     Ok(())
 }
 
-fn import_legacy_focustheme_files(
-    conn: &Connection,
-    app_config_dir: &Path,
-) -> Result<(), DbError> {
+fn import_legacy_focustheme_files(conn: &Connection, app_config_dir: &Path) -> Result<(), DbError> {
     let dir = themes_dir(app_config_dir);
     let Ok(entries) = fs::read_dir(&dir) else {
         return Ok(());

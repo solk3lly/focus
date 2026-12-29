@@ -2,13 +2,13 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use serde_json::json;
 use focus_core::timer::{TimerMode, TimerPhase};
 use focus_lib::commands;
 use focus_lib::db::models::{CreateRoadmapInput, RoadmapDetail};
 use focus_lib::db::{roadmap_repo, session_repo, timer_repo, Database};
 use focus_lib::state::AppState;
 use focus_lib::timer::{ConfigureTimerSessionInput, TimerService};
+use serde_json::json;
 use tauri::ipc::{CallbackFn, InvokeBody};
 use tauri::test::{get_ipc_response, mock_builder, mock_context, noop_assets, INVOKE_KEY};
 use tauri::webview::InvokeRequest;
@@ -330,13 +330,12 @@ fn timer_corrupt_checkpoint_recovers_cleanly_add_time_caps_and_break_no_interrup
     assert!(err.to_string().contains("480"));
 
     // 3. Pausing during Pomodoro Break does NOT increment interruptions.
-    let mut core_state =
-        focus_core::timer::TimerState::new(focus_core::timer::TimerConfig {
-            mode: TimerMode::Pomodoro,
-            focus_duration_secs: 60,
-            break_duration_secs: 300,
-            auto_start_pomodoro: false,
-        });
+    let mut core_state = focus_core::timer::TimerState::new(focus_core::timer::TimerConfig {
+        mode: TimerMode::Pomodoro,
+        focus_duration_secs: 60,
+        break_duration_secs: 300,
+        auto_start_pomodoro: false,
+    });
     core_state.start(0);
     core_state.advance_to(60_000);
     assert_eq!(core_state.phase, TimerPhase::Break);

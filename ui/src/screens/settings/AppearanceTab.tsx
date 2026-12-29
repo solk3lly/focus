@@ -63,6 +63,9 @@ export function AppearanceTab({
   const [studioDuplicateFromId, setStudioDuplicateFromId] = useState<string | null>(null);
 
   const previewActiveRef = useRef(false);
+  const previewThemeIdRef = useRef(previewThemeId);
+  previewThemeIdRef.current = previewThemeId;
+  const prevActiveThemeIdRef = useRef(appearance.activeThemeId);
   const onPreviewChangeRef = useRef(onPreviewChange);
   onPreviewChangeRef.current = onPreviewChange;
 
@@ -74,6 +77,17 @@ export function AppearanceTab({
       }
     };
   }, []);
+
+  useEffect(() => {
+    if (prevActiveThemeIdRef.current !== appearance.activeThemeId) {
+      prevActiveThemeIdRef.current = appearance.activeThemeId;
+      if (previewThemeIdRef.current !== null) {
+        setPreviewThemeId(null);
+        previewActiveRef.current = false;
+        onPreviewChangeRef.current(null);
+      }
+    }
+  }, [appearance.activeThemeId]);
 
   function clearPreview() {
     setPreviewThemeId(null);
@@ -202,7 +216,6 @@ export function AppearanceTab({
       {subView === "studio" && (
         <ThemeStudioView
           customThemes={customThemes}
-          activeThemeId={appearance.activeThemeId}
           timerFont={appearance.timerFont}
           initialEditThemeId={studioEditThemeId}
           initialDuplicateFromId={studioDuplicateFromId}

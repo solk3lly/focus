@@ -1,7 +1,6 @@
 use std::collections::HashSet;
 
 use chrono::{DateTime, Utc};
-use serde_json::json;
 use focus_lib::db::models::{
     AddResourceInput, CreateMilestoneInput, CreateOneOffTaskInput, CreateRoadmapInput,
     CreateScheduleInput, CreateTopicInput, LogSessionInput, NextUpEntry, NextUpOneOffItem,
@@ -16,6 +15,7 @@ use focus_lib::desktop::{
     list_installed_themes, load_stored_prefs, match_system_theme_on_first_launch,
     save_stored_prefs, starter_theme_template_json, StoredDesktopPrefs,
 };
+use serde_json::json;
 
 #[test]
 fn schedule_and_calendar_source_updates_and_bulk_delete() {

@@ -3,8 +3,8 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chrono::{DateTime, Datelike, Duration, NaiveDate, Timelike, Utc};
-use rusqlite::{params, Connection, OptionalExtension};
 use focus_core::streak::parse_timezone;
+use rusqlite::{params, Connection, OptionalExtension};
 
 use super::models::{
     CreateOneOffTaskInput, NextUpEntry, NextUpOneOffItem, NextUpTopicItem, TodayOverview,
@@ -103,7 +103,10 @@ pub fn get_today_overview(
     )?;
     let completion_map: HashMap<(String, String), String> = done_stmt
         .query_map(params![today_str], |r| {
-            Ok(((r.get::<_, String>(0)?, r.get::<_, String>(1)?), r.get::<_, String>(2)?))
+            Ok((
+                (r.get::<_, String>(0)?, r.get::<_, String>(1)?),
+                r.get::<_, String>(2)?,
+            ))
         })?
         .collect::<Result<HashMap<_, _>, _>>()?;
 
@@ -113,7 +116,9 @@ pub fn get_today_overview(
             continue;
         };
         let date_str = date.format("%Y-%m-%d").to_string();
-        let done_at = completion_map.get(&(sc.id.clone(), date_str.clone())).map(String::as_str);
+        let done_at = completion_map
+            .get(&(sc.id.clone(), date_str.clone()))
+            .map(String::as_str);
         if date == today || done_at.is_none_or(finished_today) {
             schedules.push(schedule_item(&sc, date_str, done_at.is_some()));
         }

@@ -210,9 +210,13 @@
     var raw = localStorage.getItem("focus_active_theme_payload");
     var state = null;
     if (raw) {
-      state = JSON.parse(raw);
-      if (state && (state.base === "light" || state.base === "dark")) {
-        base = state.base;
+      try {
+        state = JSON.parse(raw);
+        if (state && (state.base === "light" || state.base === "dark")) {
+          base = state.base;
+        }
+      } catch (e) {
+        state = null;
       }
     }
     root.setAttribute("data-theme", base);

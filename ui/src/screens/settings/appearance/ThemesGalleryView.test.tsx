@@ -358,6 +358,13 @@ describe("ThemesGalleryView", () => {
     expect(onUpdateAppearance).toHaveBeenCalledTimes(2);
     expect(onUpdateAppearance).toHaveBeenLastCalledWith({ accentOverride: null });
 
+    // Typing an incomplete hex string cancels a pending color picker update
+    fireEvent.input(colorPicker, { target: { value: "#eeaa88" } });
+    const hexInput = screen.getByRole("textbox", { name: /custom accent hex/i });
+    fireEvent.change(hexInput, { target: { value: "#12" } });
+    vi.advanceTimersByTime(200);
+    expect(onUpdateAppearance).toHaveBeenCalledTimes(2);
+
     // Switching themes externally cancels a pending color picker update
     fireEvent.input(colorPicker, { target: { value: "#dd9977" } });
     rerender(
@@ -414,18 +421,19 @@ describe("ThemesGalleryView", () => {
     expect(onUpdateAppearance).toHaveBeenCalledWith({ accentOverride: "preset:sky" });
   });
 
-  it("updates Dark/Light quick-toggle dropdowns and switches active theme only when on the matching polarity", async () => {
+  it("updates Dark/Light quick-toggle dropdowns with a single mutation and clears active preview", async () => {
     const user = userEvent.setup();
     const onSelectTheme = vi.fn<(themeId: string) => void>();
+    const onPreviewTheme = vi.fn<(themeId: string | null) => void>();
     const onUpdateAppearance = vi.fn<(patch: UpdateAppearanceInput) => void>();
 
     const { rerender } = render(
       <ThemesGalleryView
         appearance={BASE_APPEARANCE}
         customThemes={[CUSTOM_DARK_THEME]}
-        previewThemeId={null}
+        previewThemeId="matcha-cream"
         onSelectTheme={onSelectTheme}
-        onPreviewTheme={vi.fn()}
+        onPreviewTheme={onPreviewTheme}
         onUpdateAppearance={onUpdateAppearance}
       />,
     );
@@ -440,33 +448,42 @@ describe("ThemesGalleryView", () => {
     const lightOptions = within(lightSelect).getAllByRole("option");
     expect(lightOptions).toHaveLength(BUILTIN_THEMES.filter((t) => t.base === "light").length);
 
-    // Changing dark default while active theme is dark updates pref AND switches active theme
+    // Changing dark default while active theme is dark clears preview and calls ONLY onSelectTheme
     await user.selectOptions(darkSelect, "lavender-dusk");
-    expect(onUpdateAppearance).toHaveBeenCalledWith({ defaultDarkThemeId: "lavender-dusk" });
+    expect(onPreviewTheme).toHaveBeenCalledWith(null);
+    expect(onSelectTheme).toHaveBeenCalledTimes(1);
     expect(onSelectTheme).toHaveBeenCalledWith("lavender-dusk");
+    expect(onUpdateAppearance).not.toHaveBeenCalled();
 
+    onPreviewTheme.mockClear();
     onUpdateAppearance.mockClear();
     onSelectTheme.mockClear();
 
     // Changing light default while active theme is dark updates pref WITHOUT switching active theme
     await user.selectOptions(lightSelect, "matcha-cream");
+    expect(onPreviewTheme).toHaveBeenCalledWith(null);
+    expect(onUpdateAppearance).toHaveBeenCalledTimes(1);
     expect(onUpdateAppearance).toHaveBeenCalledWith({ defaultLightThemeId: "matcha-cream" });
     expect(onSelectTheme).not.toHaveBeenCalled();
 
-    // Changing light default while active theme is a pastel light theme updates pref AND switches active theme
+    onUpdateAppearance.mockClear();
+    onSelectTheme.mockClear();
+
+    // Changing light default while active theme is a pastel light theme calls ONLY onSelectTheme
     rerender(
       <ThemesGalleryView
         appearance={{ ...BASE_APPEARANCE, activeThemeId: "sky-paper" }}
         customThemes={[CUSTOM_DARK_THEME]}
         previewThemeId={null}
         onSelectTheme={onSelectTheme}
-        onPreviewTheme={vi.fn()}
+        onPreviewTheme={onPreviewTheme}
         onUpdateAppearance={onUpdateAppearance}
       />,
     );
 
     await user.selectOptions(lightSelect, "matcha-cream");
-    expect(onUpdateAppearance).toHaveBeenCalledWith({ defaultLightThemeId: "matcha-cream" });
+    expect(onSelectTheme).toHaveBeenCalledTimes(1);
     expect(onSelectTheme).toHaveBeenCalledWith("matcha-cream");
+    expect(onUpdateAppearance).not.toHaveBeenCalled();
   });
 });

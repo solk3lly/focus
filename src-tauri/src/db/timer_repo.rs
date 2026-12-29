@@ -1,7 +1,7 @@
 //! Repository for persisting and recovering active timer checkpoints.
 
-use rusqlite::{params, Connection, OptionalExtension, Row};
 use focus_core::timer::{TimerConfig, TimerMode, TimerPhase, TimerState};
+use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use super::models::TimerCheckpointRecord;
 use super::{from_sqlite_bool, new_id, now_utc_rfc3339, to_sqlite_bool, DbError};

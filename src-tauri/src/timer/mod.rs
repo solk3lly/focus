@@ -6,10 +6,10 @@ use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
 use chrono_tz::Tz;
-use rusqlite::Connection;
-use serde::{Deserialize, Serialize};
 use focus_core::streak::{local_date_in_tz, parse_timezone};
 use focus_core::timer::{TimerConfig, TimerEvent, TimerMode, TimerPhase, TimerState};
+use rusqlite::Connection;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 use crate::db::models::{LogSessionInput, SessionRecord};
@@ -398,7 +398,9 @@ impl TimerService {
                 return Ok(());
             }
             let mono_delta_ms = now_ms.saturating_sub(rt.last_mono_ms);
-            let wall_delta_ms = now_utc.signed_duration_since(rt.last_wall_utc).num_milliseconds();
+            let wall_delta_ms = now_utc
+                .signed_duration_since(rt.last_wall_utc)
+                .num_milliseconds();
             let sleep_detected = rt.state.is_running
                 && detect_system_sleep(mono_delta_ms, wall_delta_ms, expected_wait_ms);
             let prev_mono_ms = rt.last_mono_ms;
@@ -598,11 +600,7 @@ impl TimerService {
             (rt.state.clone(), rt.started_at_utc, payload)
         };
 
-        self.or_roll_back(
-            point,
-            "start",
-            save_state(db, &state_snapshot, started_at),
-        )?;
+        self.or_roll_back(point, "start", save_state(db, &state_snapshot, started_at))?;
 
         Ok(TimerActionResult {
             timer: payload,
@@ -975,33 +973,32 @@ impl TimerService {
             None => None,
         };
 
-        let current_topic_owner: Option<String> = if validated_roadmap.is_some()
-            && validated_topic.is_none()
-        {
-            let existing_tid = self
-                .inner
-                .lock()
-                .map_err(|_| DbError::Validation("timer mutex poisoned".into()))?
-                .state
-                .topic_id
-                .clone();
-            existing_tid.and_then(|tid| {
-                db.lock().ok().and_then(|g| {
-                    g.conn()
-                        .query_row(
-                            "SELECT m.roadmap_id
+        let current_topic_owner: Option<String> =
+            if validated_roadmap.is_some() && validated_topic.is_none() {
+                let existing_tid = self
+                    .inner
+                    .lock()
+                    .map_err(|_| DbError::Validation("timer mutex poisoned".into()))?
+                    .state
+                    .topic_id
+                    .clone();
+                existing_tid.and_then(|tid| {
+                    db.lock().ok().and_then(|g| {
+                        g.conn()
+                            .query_row(
+                                "SELECT m.roadmap_id
                              FROM topic t
                              JOIN milestone m ON m.id = t.milestone_id
                              WHERE t.id = ?1",
-                            [&tid],
-                            |r| r.get::<_, String>(0),
-                        )
-                        .ok()
+                                [&tid],
+                                |r| r.get::<_, String>(0),
+                            )
+                            .ok()
+                    })
                 })
-            })
-        } else {
-            None
-        };
+            } else {
+                None
+            };
 
         let now_ms = self.now_ms();
         let point = self.rollback_point()?;
@@ -1522,7 +1519,12 @@ pub fn trigger_daily_auto_backup_if_due<R: Runtime>(
                 guard.conn(),
             ) {
                 Ok((t, a, ap)) => (Some(t), Some(a), Some(ap)),
-                Err(_) => (None, None, None),
+                Err(err) => {
+                    tauri_plugin_log::log::warn!(
+                        "Failed collecting themes/appearance for daily backup: {err}"
+                    );
+                    (None, None, None)
+                }
             }
         } else {
             (None, None, None)

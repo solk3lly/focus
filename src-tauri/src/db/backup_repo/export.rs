@@ -1,8 +1,8 @@
 //! JSON backup serialization and Markdown roadmap export.
 
 use chrono::{DateTime, Utc};
-use rusqlite::Connection;
 use focus_core::parser::{escape_table_cell, escape_topic_cell};
+use rusqlite::Connection;
 
 use crate::db::appearance_repo::BackupAppearanceSettings;
 use crate::db::models::{RoadmapListFilter, ScheduleRepeat, SessionRecord, SubjectRecord};

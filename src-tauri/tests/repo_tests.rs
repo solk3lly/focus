@@ -1,5 +1,4 @@
 use chrono::{DateTime, Utc};
-use serde_json::json;
 use focus_lib::db::backup_repo::ImportMode;
 use focus_lib::db::models::{
     AddResourceInput, CreateMilestoneInput, CreateOneOffTaskInput, CreateRoadmapInput,
@@ -11,6 +10,7 @@ use focus_lib::db::{
     backup_repo, roadmap_repo, session_repo, settings_repo, timetable_repo, today_repo, topic_repo,
     Database, DbError,
 };
+use serde_json::json;
 
 #[test]
 fn settings_update_and_quote_resolution() {

@@ -51,7 +51,6 @@ export function ThemeMiniCard({
     "--card-border": theme.colors["--border-subtle"],
     "--card-border-strong": theme.colors["--border-strong"],
     "--card-text": theme.colors["--text-primary"],
-    "--card-muted": theme.colors["--text-muted"],
     "--card-accent": accent,
     "--card-accent-ink": pickReadableInk(accent),
   };

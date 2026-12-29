@@ -441,7 +441,8 @@ pub fn set_float_expanded<R: Runtime>(app: &AppHandle<R>, expanded: bool) -> Res
             let wa = m.work_area();
             let offset_y_logical = f64::from(pos.y - wa.position.y) / s;
             let work_h_logical = f64::from(wa.size.height) / s;
-            let (new_offset_y, fitted_h) = fit_expanded_float(offset_y_logical, 0.0, work_h_logical);
+            let (new_offset_y, fitted_h) =
+                fit_expanded_float(offset_y_logical, 0.0, work_h_logical);
             height = fitted_h;
             new_y_phys = wa.position.y + (new_offset_y * s).round() as i32;
             if new_y_phys < pos.y {

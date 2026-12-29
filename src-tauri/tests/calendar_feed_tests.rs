@@ -1,12 +1,12 @@
 //! Imported calendars and Markdown export, checked through the database.
 
 use chrono::{DateTime, Utc};
-use rusqlite::params;
 use focus_core::parser::parse_markdown_table;
 use focus_lib::db::backup_repo::export_roadmap_markdown;
 use focus_lib::db::models::{NextUpEntry, TimetableDayEntry};
 use focus_lib::db::{timetable_repo, today_repo, Database};
 use focus_lib::desktop::{evaluate_due_reminders, StoredDesktopPrefs};
+use rusqlite::params;
 
 const MULTI_DAY: &str = "BEGIN:VCALENDAR
 BEGIN:VEVENT

@@ -43,12 +43,12 @@ pub use local::{
     write_pre_restore_safety_backup_with_appearance,
 };
 
-pub(self) const UNIFIED_SNAPSHOT_PREFIX: &str = "focus-backup-";
-pub(self) const UNIFIED_SNAPSHOT_DESKTOP_SUFFIX: &str = "-desktop.json.gz";
-pub(self) const SAFETY_SNAPSHOT_PREFIX: &str = "pre-restore-safety-";
-pub(self) const SNAPSHOT_EXT: &str = ".json.gz";
-pub(self) const LOCAL_ROTATION_KEEP: usize = 7;
-pub(self) const SAFETY_ROTATION_KEEP: usize = 5;
+const UNIFIED_SNAPSHOT_PREFIX: &str = "focus-backup-";
+const UNIFIED_SNAPSHOT_DESKTOP_SUFFIX: &str = "-desktop.json.gz";
+const SAFETY_SNAPSHOT_PREFIX: &str = "pre-restore-safety-";
+const SNAPSHOT_EXT: &str = ".json.gz";
+const LOCAL_ROTATION_KEEP: usize = 7;
+const SAFETY_ROTATION_KEEP: usize = 5;
 pub const MAX_COMPRESSED_SNAPSHOT_BYTES: usize = 25 * 1024 * 1024;
 pub const MAX_DECOMPRESSED_SNAPSHOT_BYTES: usize = 50 * 1024 * 1024;
 
@@ -80,7 +80,7 @@ pub struct Snapshot {
     pub fingerprint: String,
 }
 
-pub(self) fn gzip(bytes: &[u8]) -> std::io::Result<Vec<u8>> {
+fn gzip(bytes: &[u8]) -> std::io::Result<Vec<u8>> {
     let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
     encoder.write_all(bytes)?;
     encoder.finish()

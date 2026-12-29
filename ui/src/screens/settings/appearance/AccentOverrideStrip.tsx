@@ -74,6 +74,7 @@ export function AccentOverrideStrip({
 
   function handleHexInputChange(e: ChangeEvent<HTMLInputElement>) {
     if (disabled) return;
+    clearPendingDebounce();
     const raw = e.target.value;
     setDraftHex(raw);
     const trimmed = raw.trim();
@@ -184,7 +185,7 @@ export function AccentOverrideStrip({
           disabled={disabled}
           className="focus-accent-hex-input"
           value={draftHex}
-          maxLength={7}
+          maxLength={16}
           placeholder="#RRGGBB"
           spellCheck={false}
           autoComplete="off"

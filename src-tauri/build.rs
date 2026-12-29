@@ -31,10 +31,7 @@ fn load_env_if_missing(path: &Path, keys: &[&str]) {
 }
 
 fn main() {
-    let keys = [
-        "FOCUS_GDRIVE_CLIENT_ID",
-        "FOCUS_GDRIVE_CLIENT_SECRET",
-    ];
+    let keys = ["FOCUS_GDRIVE_CLIENT_ID", "FOCUS_GDRIVE_CLIENT_SECRET"];
     for key in keys {
         println!("cargo:rerun-if-env-changed={key}");
     }

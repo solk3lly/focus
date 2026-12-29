@@ -1,5 +1,4 @@
 use chrono::{DateTime, NaiveDate, Utc};
-use serde::Deserialize;
 use focus_core::parser::{
     parse_markdown_table, parse_markdown_table_raw, ParseError, RawParsedMilestone,
 };
@@ -12,6 +11,7 @@ use focus_core::streak::{
 use focus_core::timer::{
     session_duration_minutes, TimerConfig, TimerEvent, TimerMode, TimerPhase, TimerState,
 };
+use serde::Deserialize;
 
 // ---------------------------------------------------------------------------
 // Parser golden tests

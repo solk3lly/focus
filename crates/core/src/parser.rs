@@ -384,18 +384,8 @@ const HTML_TAGS: &[&str] = &[
 ];
 
 const HTML_BOOL_ATTRS: &[&str] = &[
-    "open",
-    "disabled",
-    "checked",
-    "readonly",
-    "hidden",
-    "selected",
-    "multiple",
-    "required",
-    "nowrap",
-    "controls",
-    "loop",
-    "muted",
+    "open", "disabled", "checked", "readonly", "hidden", "selected", "multiple", "required",
+    "nowrap", "controls", "loop", "muted",
 ];
 
 fn valid_html_attributes(attrs: &str) -> bool {
@@ -421,7 +411,9 @@ fn valid_html_attributes(attrs: &str) -> bool {
             } else {
                 let val_len = rest
                     .bytes()
-                    .take_while(|b| !b.is_ascii_whitespace() && !matches!(b, b'<' | b'>' | b'"' | b'\'' | b'='))
+                    .take_while(|b| {
+                        !b.is_ascii_whitespace() && !matches!(b, b'<' | b'>' | b'"' | b'\'' | b'=')
+                    })
                     .count();
                 if val_len == 0 {
                     return false;
@@ -475,7 +467,10 @@ fn clean_cell(input: &str) -> String {
             if let Some((name, is_closing, len)) = html_tag(rest) {
                 if name == "br"
                     || (!is_closing && name == "li")
-                    || (is_closing && matches!(name.as_str(), "p" | "div") && !out.is_empty() && !out.ends_with('\n'))
+                    || (is_closing
+                        && matches!(name.as_str(), "p" | "div")
+                        && !out.is_empty()
+                        && !out.ends_with('\n'))
                 {
                     out.truncate(out.trim_end_matches(' ').len());
                     out.push('\n');

@@ -135,16 +135,24 @@ export function ThemesGalleryView({
   }
 
   function handleDarkDefaultChange(nextThemeId: string) {
-    onUpdateAppearance({ defaultDarkThemeId: nextThemeId });
+    if (previewThemeId !== null) {
+      onPreviewTheme(null);
+    }
     if (activeTheme.base === "dark") {
       onSelectTheme(nextThemeId);
+    } else {
+      onUpdateAppearance({ defaultDarkThemeId: nextThemeId });
     }
   }
 
   function handleLightDefaultChange(nextThemeId: string) {
-    onUpdateAppearance({ defaultLightThemeId: nextThemeId });
+    if (previewThemeId !== null) {
+      onPreviewTheme(null);
+    }
     if (activeTheme.base === "light") {
       onSelectTheme(nextThemeId);
+    } else {
+      onUpdateAppearance({ defaultLightThemeId: nextThemeId });
     }
   }
 

@@ -734,9 +734,7 @@ pub async fn download_gdrive_snapshot_json(
             let latest = parse_gdrive_snapshot_list(&bytes)?
                 .into_iter()
                 .next()
-                .ok_or_else(|| {
-                    "No Focus backup snapshots found in Google Drive.".to_string()
-                })?;
+                .ok_or_else(|| "No Focus backup snapshots found in Google Drive.".to_string())?;
             (latest.id, Some(latest.name))
         }
     };

@@ -14,7 +14,7 @@ All contributions to `main` must respect these core principles:
 
 1. **Offline-first & local-first:** Everything core must work without internet access, user accounts, telemetry, or external database servers.
 2. **No gamification:** No leaderboards, social feeds, global rankings, or competitive XP systems.
-3. **Preserve the UI & theme contract:** Keep the calm, matte architectural hairline aesthetic and the `.focustheme` token system intact—no unsolicited visual overhauls or heavy animations.
+3. **Preserve the UI & theme contract:** Keep the calm, matte architectural hairline aesthetic, the 11-token + 8-swatch Appearance Studio contract, and `.focustheme` compatibility intact—no unsolicited visual overhauls or heavy animations.
 4. **No unapproved dependencies or schema changes:** Do not add new Cargo crates, npm packages, or SQLite migrations (`src-tauri/migrations/`) without prior maintainer approval in an Issue.
 5. **Zero secrets:** Never commit `.env` files, OAuth credentials, `.key` signing files, or local `*.db` files.
 
@@ -28,11 +28,12 @@ All contributions to `main` must respect these core principles:
    ```
 3. **Required checks before submitting a PR:**
    ```bash
-   npm --prefix ui run build
+   npx --prefix ui tsc -p ui/tsconfig.json --noEmit
    npm --prefix ui test
+   npm --prefix ui run build
    cargo fmt --all --check
-   cargo clippy --workspace --all-targets --offline -- -D warnings
-   cargo test --workspace --offline
+   cargo clippy --workspace --all-targets -- -D warnings
+   cargo test --workspace
    ```
    If you changed how the app starts, also run the [smoke test](README.md#smoke-test).
 

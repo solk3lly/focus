@@ -1,3 +1,4 @@
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { api } from "../api";
 import { isTauriRuntime } from "../utils/runtime";
@@ -52,9 +53,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
 
   private handleCloseWindow = () => {
     if (!isTauriRuntime()) return;
-    void import("@tauri-apps/api/window")
-      .then(({ getCurrentWindow }) => getCurrentWindow().close())
-      .catch(() => {});
+    void getCurrentWindow().close().catch(() => {});
   };
 
   render() {

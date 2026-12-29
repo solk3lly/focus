@@ -1,11 +1,11 @@
 //! Repository for singleton application settings and daily quotes.
 
 use chrono::{DateTime, Duration, NaiveDate, Utc};
-use rusqlite::{params, Connection, Row};
 use focus_core::quotes::quote_for_instant;
 use focus_core::streak::{
     local_date_in_tz, parse_timezone, StreakMode, StreakPolicyEntry, MIN_DAILY_MINUTES_FLOOR,
 };
+use rusqlite::{params, Connection, Row};
 
 use super::models::{
     QuoteOutput, SettingsRecord, StreakPolicyRecord, StreakPolicyState, UpdateSettingsInput,

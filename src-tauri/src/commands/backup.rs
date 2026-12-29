@@ -78,7 +78,10 @@ fn themes_and_appearance_for_backup<R: Runtime>(
     }
     match appearance_repo::collect_db_themes_and_appearance_for_backup(conn) {
         Ok((themes, active, appearance)) => (Some(themes), Some(active), Some(appearance)),
-        Err(_) => (None, None, None),
+        Err(err) => {
+            tauri_plugin_log::log::warn!("Failed collecting themes/appearance for backup: {err}");
+            (None, None, None)
+        }
     }
 }
 
@@ -608,13 +611,10 @@ pub fn clear_all_local_data<R: Runtime>(
     let _ = app.emit("backup-sync:changed", ());
     // 5. The data is gone by now, so a theme that cannot be deleted must not hide that.
     if delete_themes {
-        let db_reset = state
-            .lock_db()
-            .map_err(CommandError::from)
-            .and_then(|db| {
-                appearance_repo::reset_custom_themes_and_appearance(db.conn())
-                    .map_err(CommandError::from)
-            });
+        let db_reset = state.lock_db().map_err(CommandError::from).and_then(|db| {
+            appearance_repo::reset_custom_themes_and_appearance(db.conn())
+                .map_err(CommandError::from)
+        });
         let file_deleted = desktop::delete_all_custom_themes(&app_config_dir, &app_data_dir);
         let _ = app.emit("themes:changed", ());
         if let Ok(ref appearance) = db_reset {

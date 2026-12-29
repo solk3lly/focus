@@ -13,8 +13,7 @@ use thiserror::Error;
 /// Legacy monthly-freeze streak functions retained only for golden fixture compatibility.
 #[doc(hidden)]
 pub use legacy::{
-    derive_stats, plan_freeze_for_new_session, remaining_freezes_in_month,
-    MONTHLY_FREEZE_ALLOWANCE,
+    derive_stats, plan_freeze_for_new_session, remaining_freezes_in_month, MONTHLY_FREEZE_ALLOWANCE,
 };
 
 /// Minimum allowed daily qualifying threshold in minutes.
@@ -364,9 +363,9 @@ pub fn derive_stats_with_policy(
     today: NaiveDate,
 ) -> DerivedStats {
     let default_policy = StreakPolicyEntry::default();
-    let total_minutes: u64 = sessions
-        .iter()
-        .fold(0_u64, |acc, s| acc.saturating_add(u64::from(s.duration_minutes)));
+    let total_minutes: u64 = sessions.iter().fold(0_u64, |acc, s| {
+        acc.saturating_add(u64::from(s.duration_minutes))
+    });
 
     let mut minutes_by_date: BTreeMap<NaiveDate, u32> = BTreeMap::new();
     for s in sessions {
@@ -378,11 +377,7 @@ pub fn derive_stats_with_policy(
     let today_minutes = minutes_by_date.get(&today).copied().unwrap_or(0);
     let today_min_req = today_policy.min_daily_minutes.max(MIN_DAILY_MINUTES_FLOOR);
     let today_qualified = today_minutes >= today_min_req;
-    let last_session_date = minutes_by_date
-        .keys()
-        .copied()
-        .filter(|&d| d <= today)
-        .next_back();
+    let last_session_date = minutes_by_date.keys().copied().rfind(|&d| d <= today);
 
     let first_qualified_date = minutes_by_date
         .iter()

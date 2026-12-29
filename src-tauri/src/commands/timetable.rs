@@ -242,11 +242,8 @@ pub async fn refresh_ics_source<R: Runtime>(
             Ok(rec) => rec,
             Err(err) => {
                 let msg = err.to_string();
-                let _ = timetable_repo::record_calendar_source_error(
-                    db.conn(),
-                    &source_id,
-                    Some(&msg),
-                );
+                let _ =
+                    timetable_repo::record_calendar_source_error(db.conn(), &source_id, Some(&msg));
                 notify_data_changed(&app);
                 return Err(err.into());
             }
@@ -618,8 +615,10 @@ pub fn spawn_ics_auto_refresh<R: Runtime>(
                         .collect()
                 };
 
-                let active_ids: std::collections::HashSet<&str> =
-                    active_url_sources.iter().map(|(id, _)| id.as_str()).collect();
+                let active_ids: std::collections::HashSet<&str> = active_url_sources
+                    .iter()
+                    .map(|(id, _)| id.as_str())
+                    .collect();
                 feed_schedule.retain(|id, _| active_ids.contains(id.as_str()));
 
                 let now = Instant::now();
@@ -697,10 +696,7 @@ pub fn spawn_ics_auto_refresh<R: Runtime>(
                                 );
                             }
                             any_changed = true;
-                            let prev = feed_schedule
-                                .get(&source_id)
-                                .map(|(b, _)| *b)
-                                .unwrap_or(60);
+                            let prev = feed_schedule.get(&source_id).map(|(b, _)| *b).unwrap_or(60);
                             let next_backoff = (prev * 5).min(3600);
                             feed_schedule.insert(
                                 source_id.clone(),

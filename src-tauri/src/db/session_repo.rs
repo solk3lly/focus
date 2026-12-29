@@ -3,11 +3,11 @@
 use std::collections::HashMap;
 
 use chrono::{DateTime, Datelike, Duration, NaiveDate, NaiveTime, Utc};
-use rusqlite::{params, types::Value, Connection, OptionalExtension, Row};
 use focus_core::calendar::resolve_local_datetime_in_tz;
 use focus_core::streak::{
     derive_stats_with_policy, local_date_in_tz, parse_timezone, SessionDayRecord,
 };
+use rusqlite::{params, types::Value, Connection, OptionalExtension, Row};
 
 use super::models::{
     AnalyticsOverview, HeatmapDay, LogSessionInput, OverallStats, RoadmapAnalyticsRow,

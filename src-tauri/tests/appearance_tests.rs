@@ -2,9 +2,7 @@ use std::collections::BTreeMap;
 use std::fs;
 
 use chrono::Utc;
-use focus_lib::db::appearance_repo::{
-    self, SaveCustomThemeInput, UpdateAppearanceInput,
-};
+use focus_lib::db::appearance_repo::{self, SaveCustomThemeInput, UpdateAppearanceInput};
 use focus_lib::db::backup_repo::{self, ImportMode};
 use focus_lib::db::models::{CreateRoadmapInput, RoadmapListFilter};
 use focus_lib::db::{roadmap_repo, Database};
@@ -170,7 +168,7 @@ fn update_appearance_validates_fields_and_clears_accent_override() {
     )
     .is_err());
 
-    // Rejects unknown / traversal theme IDs
+    // Rejects unknown / traversal / missing custom theme IDs
     assert!(appearance_repo::update_appearance_settings(
         conn,
         UpdateAppearanceInput {
@@ -187,6 +185,71 @@ fn update_appearance_validates_fields_and_clears_accent_override() {
         }
     )
     .is_err());
+    assert!(appearance_repo::update_appearance_settings(
+        conn,
+        UpdateAppearanceInput {
+            active_theme_id: Some("custom:missing.focustheme".to_string()),
+            ..Default::default()
+        }
+    )
+    .is_err());
+    assert!(appearance_repo::update_appearance_settings(
+        conn,
+        UpdateAppearanceInput {
+            default_dark_theme_id: Some("custom:missing.focustheme".to_string()),
+            ..Default::default()
+        }
+    )
+    .is_err());
+    assert!(appearance_repo::update_appearance_settings(
+        conn,
+        UpdateAppearanceInput {
+            default_light_theme_id: Some("custom:missing.focustheme".to_string()),
+            ..Default::default()
+        }
+    )
+    .is_err());
+}
+
+#[test]
+fn unicode_64_char_theme_roundtrip_and_import_base_flip_reset() {
+    let db = Database::open_in_memory().expect("open in-memory db");
+    let conn = db.conn();
+
+    // 64 multi-byte Unicode characters (> 64 UTF-8 bytes) must round-trip through export & import.
+    let unicode_name: String = "桜".repeat(64);
+    assert!(unicode_name.len() > 64);
+    assert_eq!(unicode_name.chars().count(), 64);
+
+    let created =
+        appearance_repo::create_custom_theme(conn, sample_theme(&unicode_name, "dark", "#94D1B0"))
+            .expect("create 64-char Unicode theme");
+    let exported = appearance_repo::export_custom_theme_file(conn, &created.id)
+        .expect("export 64-char Unicode theme");
+    let (reimported, app_after_insert) =
+        appearance_repo::import_custom_theme_file(conn, "sakura.focustheme", &exported)
+            .expect("re-import 64-char Unicode theme");
+    assert_eq!(reimported.name, unicode_name);
+    assert!(app_after_insert.is_none());
+
+    // Assign imported dark theme as default_dark_theme_id, then re-import same file with base="light".
+    appearance_repo::update_appearance_settings(
+        conn,
+        UpdateAppearanceInput {
+            default_dark_theme_id: Some(reimported.id.clone()),
+            ..Default::default()
+        },
+    )
+    .expect("assign default dark theme");
+
+    let light_json = r##"{"name":"Sakura Light","base":"light","colors":{"--accent":"#3E7659"}}"##;
+    let (flipped, app_after_flip) =
+        appearance_repo::import_custom_theme_file(conn, "sakura.focustheme", light_json)
+            .expect("overwrite theme with flipped base");
+    assert_eq!(flipped.id, reimported.id);
+    assert_eq!(flipped.base, "light");
+    let updated_app = app_after_flip.expect("default_dark_theme_id reset should emit appearance");
+    assert_eq!(updated_app.default_dark_theme_id, "dark");
 }
 
 #[test]
@@ -206,15 +269,29 @@ fn custom_theme_crud_validation_and_fallbacks() {
         .and_then(|s| s.strip_suffix(".focustheme"))
         .expect("id must match custom:<ulid>.focustheme");
     assert_eq!(suffix.len(), 26, "ULID segment must be 26 chars");
-    assert!(ulid::Ulid::from_string(suffix).is_ok(), "segment must be a valid ULID");
+    assert!(
+        ulid::Ulid::from_string(suffix).is_ok(),
+        "segment must be a valid ULID"
+    );
 
     // Token keys are normalized
-    assert_eq!(created.colors.get("--accent").map(String::as_str), Some("#94D1B0"));
-    assert_eq!(created.colors.get("--canvas-bg").map(String::as_str), Some("#161615"));
-    assert_eq!(created.swatches.get("--swatch-1").map(String::as_str), Some("#3D6FB3"));
+    assert_eq!(
+        created.colors.get("--accent").map(String::as_str),
+        Some("#94D1B0")
+    );
+    assert_eq!(
+        created.colors.get("--canvas-bg").map(String::as_str),
+        Some("#161615")
+    );
+    assert_eq!(
+        created.swatches.get("--swatch-1").map(String::as_str),
+        Some("#3D6FB3")
+    );
 
     // Validation rejects empty/65-char names, invalid CSS colors, and unknown tokens
-    assert!(appearance_repo::create_custom_theme(conn, sample_theme("   ", "dark", "#94D1B0")).is_err());
+    assert!(
+        appearance_repo::create_custom_theme(conn, sample_theme("   ", "dark", "#94D1B0")).is_err()
+    );
     assert!(appearance_repo::create_custom_theme(
         conn,
         sample_theme(&"a".repeat(65), "dark", "#94D1B0")
@@ -273,7 +350,9 @@ fn custom_theme_crud_validation_and_fallbacks() {
         appearance_repo::delete_custom_theme(conn, &created.id).expect("delete custom theme");
     assert_eq!(appearance_after_delete.active_theme_id, "dark");
     assert_eq!(appearance_after_delete.default_dark_theme_id, "dark");
-    assert!(appearance_repo::list_custom_themes(conn).unwrap().is_empty());
+    assert!(appearance_repo::list_custom_themes(conn)
+        .unwrap()
+        .is_empty());
 }
 
 #[test]
@@ -296,10 +375,22 @@ fn legacy_focustheme_and_prefs_migration_is_idempotent() {
     )
     .unwrap();
 
-    appearance_repo::migrate_legacy_themes_and_prefs(conn, cfg_dir.path(), data_dir.path(), false, false)
-        .expect("first migration");
-    appearance_repo::migrate_legacy_themes_and_prefs(conn, cfg_dir.path(), data_dir.path(), false, false)
-        .expect("second migration (idempotent)");
+    appearance_repo::migrate_legacy_themes_and_prefs(
+        conn,
+        cfg_dir.path(),
+        data_dir.path(),
+        false,
+        false,
+    )
+    .expect("first migration");
+    appearance_repo::migrate_legacy_themes_and_prefs(
+        conn,
+        cfg_dir.path(),
+        data_dir.path(),
+        false,
+        false,
+    )
+    .expect("second migration (idempotent)");
 
     let themes = appearance_repo::list_custom_themes(conn).expect("list themes");
     assert_eq!(themes.len(), 1);
@@ -318,8 +409,14 @@ fn first_launch_sets_light_theme_when_system_is_light() {
     let cfg_dir = tempdir().unwrap();
     let data_dir = tempdir().unwrap();
 
-    appearance_repo::migrate_legacy_themes_and_prefs(conn, cfg_dir.path(), data_dir.path(), true, true)
-        .expect("first launch light");
+    appearance_repo::migrate_legacy_themes_and_prefs(
+        conn,
+        cfg_dir.path(),
+        data_dir.path(),
+        true,
+        true,
+    )
+    .expect("first launch light");
 
     let settings = appearance_repo::get_appearance_settings(conn).expect("get settings");
     assert_eq!(settings.active_theme_id, "light");
@@ -354,7 +451,10 @@ fn backup_roundtrip_preserves_db_themes_and_appearance_and_lww_merge() {
             .expect("collect backup appearance");
     assert_eq!(themes.len(), 1);
     assert_eq!(themes[0].filename, "pastel-sky.focustheme");
-    assert_eq!(themes[0].updated_at.as_deref(), Some("2026-12-02T10:00:00Z"));
+    assert_eq!(
+        themes[0].updated_at.as_deref(),
+        Some("2026-12-02T10:00:00Z")
+    );
     assert_eq!(active, created.id);
     assert_eq!(appearance.accent_override.as_deref(), Some("preset:sky"));
 
@@ -382,7 +482,12 @@ fn backup_roundtrip_preserves_db_themes_and_appearance_and_lww_merge() {
     )
     .expect("merge restore appearance");
     assert!(merge_appearance_res.is_none());
-    assert_eq!(appearance_repo::list_custom_themes(db2.conn()).unwrap().len(), 1);
+    assert_eq!(
+        appearance_repo::list_custom_themes(db2.conn())
+            .unwrap()
+            .len(),
+        1
+    );
     let db2_settings = appearance_repo::get_appearance_settings(db2.conn()).unwrap();
     assert_eq!(db2_settings.active_theme_id, "dark");
     assert_eq!(db2_settings.ui_font, "inter");
@@ -556,11 +661,8 @@ fn clear_all_local_data_isolation_respects_delete_themes_flag() {
         },
     )
     .expect("seed roadmap");
-    appearance_repo::create_custom_theme(
-        db.conn(),
-        sample_theme("Keep Me", "dark", "#94D1B0"),
-    )
-    .expect("seed theme");
+    appearance_repo::create_custom_theme(db.conn(), sample_theme("Keep Me", "dark", "#94D1B0"))
+        .expect("seed theme");
     appearance_repo::update_appearance_settings(
         db.conn(),
         UpdateAppearanceInput {
@@ -578,7 +680,9 @@ fn clear_all_local_data_isolation_respects_delete_themes_flag() {
         "study data must be wiped"
     );
     assert_eq!(
-        appearance_repo::list_custom_themes(db.conn()).unwrap().len(),
+        appearance_repo::list_custom_themes(db.conn())
+            .unwrap()
+            .len(),
         1,
         "custom themes must stay untouched when delete_themes is false"
     );
@@ -592,7 +696,9 @@ fn clear_all_local_data_isolation_respects_delete_themes_flag() {
 
     let reset =
         appearance_repo::reset_custom_themes_and_appearance(db.conn()).expect("reset themes");
-    assert!(appearance_repo::list_custom_themes(db.conn()).unwrap().is_empty());
+    assert!(appearance_repo::list_custom_themes(db.conn())
+        .unwrap()
+        .is_empty());
     assert_eq!(reset.active_theme_id, "dark");
     assert_eq!(reset.ui_font, "inter");
 }

@@ -4,8 +4,8 @@
 //! against in-memory SQLite databases.
 
 use chrono::{DateTime, NaiveDate, Utc};
-use serde::{Deserialize, Deserializer, Serialize};
 use focus_core::repeat::RepeatRule;
+use serde::{Deserialize, Deserializer, Serialize};
 
 fn default_completed_task_retention() -> String {
     "next_day".to_string()

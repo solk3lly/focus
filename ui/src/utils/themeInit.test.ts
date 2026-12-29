@@ -107,6 +107,13 @@ describe("theme before the app loads", () => {
     expect(document.documentElement.dataset.theme).toBe("light");
   });
 
+  it("ignores corrupted JSON in legacy focus_active_theme_payload and still sets data-theme", () => {
+    localStorage.setItem("focus_active_theme_payload", "{broken-legacy");
+    expect(() => start("light")).not.toThrow();
+    expect(document.documentElement.dataset.theme).toBe("light");
+    expect(document.documentElement.style.colorScheme).toBe("light");
+  });
+
   it("ignores unsafe color values in focus_appearance_payload", () => {
     localStorage.setItem(
       "focus_appearance_payload",

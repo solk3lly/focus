@@ -4,8 +4,6 @@ use std::fs;
 use std::path::Path;
 
 use chrono::Utc;
-use rusqlite::Connection;
-use serde_json::{json, Value};
 use focus_lib::backup_sync::{
     build_snapshot, import_with_safety_backup, load_sync_config, pause_local_sync_for_clear,
     read_latest_local_snapshot_json, save_local_snapshot, save_sync_config, undo_last_replace,
@@ -15,6 +13,8 @@ use focus_lib::db::backup_repo::{
     export_backup_json, import_backup_json, BackupImportSummary, ImportMode,
 };
 use focus_lib::db::Database;
+use rusqlite::Connection;
+use serde_json::{json, Value};
 
 const T0: &str = "2026-12-01T00:00:00+00:00";
 const T1: &str = "2026-12-02T00:00:00+00:00";
@@ -125,8 +125,9 @@ fn rotation_never_deletes_android_or_unknown_snapshots() {
     let tmp = tempfile::tempdir().unwrap();
     for day in 1..=9 {
         fs::write(
-            tmp.path()
-                .join(format!("focus-backup-202611{day:02}-090000-android.json.gz")),
+            tmp.path().join(format!(
+                "focus-backup-202611{day:02}-090000-android.json.gz"
+            )),
             b"android",
         )
         .unwrap();
@@ -149,8 +150,9 @@ fn rotation_keeps_the_written_file_even_if_the_clock_went_back() {
     let tmp = tempfile::tempdir().unwrap();
     for day in 1..=7 {
         fs::write(
-            tmp.path()
-                .join(format!("focus-backup-202712{day:02}-090000-desktop.json.gz")),
+            tmp.path().join(format!(
+                "focus-backup-202712{day:02}-090000-desktop.json.gz"
+            )),
             b"future",
         )
         .unwrap();

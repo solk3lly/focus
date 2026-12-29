@@ -202,6 +202,48 @@ describe("AppearanceTab", () => {
     expect(onPreviewChange).toHaveBeenLastCalledWith(null);
   });
 
+  it("clears gallery preview when appearance.activeThemeId changes externally", () => {
+    const onPreviewChange = vi.fn<(draft: AppearancePreviewDraft | null) => void>();
+    const { rerender } = render(
+      <AppearanceTab
+        appearance={BASE_APPEARANCE}
+        customThemes={[CUSTOM_THEME]}
+        desktopPrefs={BASE_PREFS}
+        busyDesktop={false}
+        onUpdateDesktopPref={vi.fn(async () => {})}
+        onUpdateAppearance={vi.fn()}
+        onSelectTheme={vi.fn()}
+        onRefreshThemes={vi.fn(async () => [CUSTOM_THEME])}
+        onPreviewChange={onPreviewChange}
+        onNotify={vi.fn()}
+        onError={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("switch", { name: /preview before applying/i }));
+    fireEvent.click(screen.getByRole("button", { name: /lavender mist/i }));
+    expect(screen.getByText(/previewing "lavender mist"/i)).toBeInTheDocument();
+
+    rerender(
+      <AppearanceTab
+        appearance={{ ...BASE_APPEARANCE, activeThemeId: "light" }}
+        customThemes={[CUSTOM_THEME]}
+        desktopPrefs={BASE_PREFS}
+        busyDesktop={false}
+        onUpdateDesktopPref={vi.fn(async () => {})}
+        onUpdateAppearance={vi.fn()}
+        onSelectTheme={vi.fn()}
+        onRefreshThemes={vi.fn(async () => [CUSTOM_THEME])}
+        onPreviewChange={onPreviewChange}
+        onNotify={vi.fn()}
+        onError={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByText(/previewing "lavender mist"/i)).not.toBeInTheDocument();
+    expect(onPreviewChange).toHaveBeenLastCalledWith(null);
+  });
+
   it("previews draft custom themes in Theme Studio and clears preview on Escape", () => {
     const { onPreviewChange } = renderTab();
 

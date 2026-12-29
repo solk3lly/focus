@@ -183,7 +183,12 @@ pub fn run() {
                                         guard.conn(),
                                     ) {
                                         Ok((t, a, ap)) => (Some(t), Some(a), Some(ap)),
-                                        Err(_) => (None, None, None),
+                                        Err(err) => {
+                                            tauri_plugin_log::log::warn!(
+                                                "Failed collecting themes/appearance for shutdown backup: {err}"
+                                            );
+                                            (None, None, None)
+                                        }
                                     }
                                 } else {
                                     (None, None, None)

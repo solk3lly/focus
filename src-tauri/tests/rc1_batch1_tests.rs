@@ -93,11 +93,8 @@ fn desktop_rotation_preserves_android_snapshots_and_keeps_7_desktop() {
 #[test]
 fn diff_preview_counts_and_warns_when_snapshot_has_fewer_data() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let mut db = Database::open_at(
-        &dir.path().join("focus.db"),
-        &dir.path().join("backups"),
-    )
-    .expect("open db");
+    let mut db = Database::open_at(&dir.path().join("focus.db"), &dir.path().join("backups"))
+        .expect("open db");
 
     // Empty snapshot JSON exported before adding local roadmaps.
     let empty_snapshot =
@@ -141,8 +138,8 @@ fn diff_preview_counts_and_warns_when_snapshot_has_fewer_data() {
 fn pre_restore_safety_backup_rotates_and_restores_cleanly() {
     let dir = tempfile::tempdir().expect("tempdir");
     let app_data = dir.path();
-    let mut db = Database::open_at(&app_data.join("focus.db"), &app_data.join("backups"))
-        .expect("open db");
+    let mut db =
+        Database::open_at(&app_data.join("focus.db"), &app_data.join("backups")).expect("open db");
 
     let empty_json =
         export_backup_json_with_themes(db.conn(), Utc::now(), None, None).expect("export empty");
@@ -190,7 +187,9 @@ fn unrecognized_backup_format_is_rejected_by_diff_preview() {
     })
     .to_string();
 
-    assert!(preview_restore_diff(db.conn(), &unknown_json, Some("unknown.json".into()), 0).is_err());
+    assert!(
+        preview_restore_diff(db.conn(), &unknown_json, Some("unknown.json".into()), 0).is_err()
+    );
 }
 
 #[test]

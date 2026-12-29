@@ -187,7 +187,7 @@ function ColorTokenControls({
         aria-label={`${label} hex`}
         aria-invalid={isInvalid}
         className="focus-accent-hex-input"
-        maxLength={7}
+        maxLength={16}
         spellCheck={false}
         autoComplete="off"
         disabled={disabled}
@@ -303,7 +303,6 @@ function draftToCustomRecord(draft: StudioDraft): CustomThemeRecord {
 
 export interface ThemeStudioViewProps {
   customThemes: CustomThemeRecord[];
-  activeThemeId: string;
   timerFont?: TimerFontId;
   initialEditThemeId?: string | null;
   initialDuplicateFromId?: string | null;

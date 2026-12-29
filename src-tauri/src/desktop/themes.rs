@@ -109,7 +109,7 @@ pub fn parse_and_validate_focustheme(raw: &str) -> Result<CustomThemeSchema, Str
     let parsed: CustomThemeSchema =
         serde_json::from_str(raw).map_err(|e| format!("Invalid .focustheme JSON: {e}"))?;
     let name = parsed.name.trim().to_string();
-    if name.is_empty() || name.len() > 64 {
+    if name.is_empty() || name.chars().count() > 64 {
         return Err("Theme name must be between 1 and 64 characters".to_string());
     }
     let base = parsed.base.trim().to_ascii_lowercase();
@@ -202,10 +202,7 @@ pub fn list_installed_themes(app_config_dir: &std::path::Path) -> Vec<InstalledT
     out
 }
 
-pub(crate) fn safe_focustheme_filename_from_name(
-    file_name: &str,
-    fallback_name: &str,
-) -> String {
+pub(crate) fn safe_focustheme_filename_from_name(file_name: &str, fallback_name: &str) -> String {
     let stem_source = std::path::Path::new(file_name)
         .file_stem()
         .and_then(|s| s.to_str())
@@ -442,7 +439,9 @@ pub fn collect_themes_for_backup(
             let Ok(content) = std::fs::read_to_string(&path) else {
                 continue;
             };
-            if content.len() > MAX_FOCUSTHEME_BYTES || parse_and_validate_focustheme(&content).is_err() {
+            if content.len() > MAX_FOCUSTHEME_BYTES
+                || parse_and_validate_focustheme(&content).is_err()
+            {
                 continue;
             }
             themes.push(BackupCustomTheme {

@@ -13,7 +13,9 @@ mod windows;
 use tauri::{AppHandle, Runtime};
 use tauri_plugin_notification::NotificationExt;
 
-pub use diagnostics::{collect_diagnostics, install_panic_hook, open_folder_in_os, set_logs_dir, DiagnosticsInfo};
+pub use diagnostics::{
+    collect_diagnostics, install_panic_hook, open_folder_in_os, set_logs_dir, DiagnosticsInfo,
+};
 pub use keep_awake::set_display_awake;
 pub use prefs::{
     is_minimize_to_tray_on_close, load_stored_prefs, match_system_theme_on_first_launch,
@@ -25,10 +27,10 @@ pub use reminders::{
     spawn_reminder_worker, PendingReminder,
 };
 pub use themes::{
-    collect_themes_for_backup, delete_all_custom_themes, delete_custom_theme,
-    install_custom_theme, list_installed_themes, parse_and_validate_focustheme,
-    restore_themes_from_backup, starter_theme_template_json, themes_dir, BackupCustomTheme,
-    CustomThemeSchema, InstalledTheme, MAX_FOCUSTHEME_BYTES,
+    collect_themes_for_backup, delete_all_custom_themes, delete_custom_theme, install_custom_theme,
+    list_installed_themes, parse_and_validate_focustheme, restore_themes_from_backup,
+    starter_theme_template_json, themes_dir, BackupCustomTheme, CustomThemeSchema, InstalledTheme,
+    MAX_FOCUSTHEME_BYTES,
 };
 pub use tray::{apply_global_shortcut, setup_tray, update_tray_tooltip, TRAY_ID};
 pub use windows::{

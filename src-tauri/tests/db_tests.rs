@@ -440,7 +440,6 @@ fn topic_notes_and_resources_persist_and_roundtrip_in_backup() {
 #[test]
 fn theme_sync_export_restore_and_security() {
     use chrono::Utc;
-    use std::fs;
     use focus_lib::db::backup_repo::{
         export_backup_json_with_themes, extract_backup_themes, import_backup_json, ImportMode,
     };
@@ -449,6 +448,7 @@ fn theme_sync_export_restore_and_security() {
         restore_themes_from_backup, save_stored_prefs, themes_dir, BackupCustomTheme,
         StoredDesktopPrefs,
     };
+    use std::fs;
 
     let data_dir = tempdir().unwrap();
     let cfg_dir = tempdir().unwrap();

@@ -91,11 +91,14 @@ pub fn import_custom_theme_file<R: Runtime>(
     file_name: String,
     raw_json: String,
 ) -> Result<CustomThemeRecord, CommandError> {
-    let imported = {
+    let (imported, updated_appearance) = {
         let db = state.lock_db()?;
         appearance_repo::import_custom_theme_file(db.conn(), &file_name, &raw_json)?
     };
     let _ = app.emit("themes:changed", ());
+    if let Some(appearance) = updated_appearance {
+        let _ = app.emit("appearance:changed", &appearance);
+    }
     Ok(imported)
 }
 
@@ -105,5 +108,8 @@ pub fn export_custom_theme_file(
     theme_id: String,
 ) -> Result<String, CommandError> {
     let db = state.lock_db()?;
-    Ok(appearance_repo::export_custom_theme_file(db.conn(), &theme_id)?)
+    Ok(appearance_repo::export_custom_theme_file(
+        db.conn(),
+        &theme_id,
+    )?)
 }

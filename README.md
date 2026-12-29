@@ -2,7 +2,7 @@
 
 # Focus
 
-An offline-first, local-first desktop study workspace built with **Tauri v2**, **Rust**, **SQLite**, and **React**. Designed around a matte architectural hairline aesthetic (**Warm Carbon** dark mode and **Warm Alabaster** light mode), Focus brings together focus execution, roadmap tracking, `.ics` scheduling, study analytics, and per-topic Markdown/KaTeX notes in a lightweight native desktop app.
+An offline-first, local-first desktop study workspace built with **Tauri v2**, **Rust**, **SQLite**, and **React**. Designed around a matte architectural hairline aesthetic with **12 built-in classic and pastel themes** and an in-app **Theme Studio**, Focus brings together focus execution, roadmap tracking, `.ics` scheduling, study analytics, and per-topic Markdown/KaTeX notes in a lightweight native desktop app.
 
 <p align="center">
   <img src=".github/assets/today-dark.png" width="49%" alt="Today: the focus timer beside today's classes, tasks and roadmap goals, in the dark theme">
@@ -12,7 +12,7 @@ An offline-first, local-first desktop study workspace built with **Tauri v2**, *
   <img src=".github/assets/timetable-light.png" width="49%" alt="Timetable: a week of classes, study blocks and tasks, in the light theme">
   <img src=".github/assets/analytics-light.png" width="49%" alt="Analytics: a map of study days, goals and this month's hours">
 </p>
-<p align="center"><sub>The real app with sample data. Dark and light themes are built in, and you can add your own.</sub></p>
+<p align="center"><sub>The real app with sample data. 12 classic and pastel themes are built in, plus an in-app Theme Studio.</sub></p>
 
 ---
 
@@ -25,7 +25,7 @@ An offline-first, local-first desktop study workspace built with **Tauri v2**, *
 - **Timetable:** weekly classes and routines, repeats such as every 2 weeks or every month with an optional end date, single dates you can skip, and `.ics` calendars from a link or a file.
 - **Analytics and logs:** streaks with earned freezes and rest days, a study heatmap, weekly patterns, roadmap pace, and a searchable session log you can edit and export.
 - **Reminders:** system notifications for classes, tasks, study blocks and your daily streak.
-- **Themes:** Warm Carbon (dark), Warm Alabaster (light), and your own `.focustheme` files. The first launch matches your computer's light or dark setting.
+- **Themes & Appearance Studio:** 12 built-in themes (Warm Carbon, Warm Alabaster, and 10 curated pastel dark/light themes), an in-app **Theme Studio** with Live Color Preview and WCAG contrast badges, optional live gallery preview, independent accent color overrides, bundled offline fonts (Inter, Plus Jakarta Sans, Nunito, Lora, JetBrains Mono, IBM Plex Mono), interface density, surface contrast, and sidebar style—plus `.focustheme` import/export. First launch matches your computer's light or dark setting.
 - **Backups and Undo:** export to a file, automatic backups to a folder, and optional Google Drive backup. Replacing or clearing your data saves a safety copy first, and most deletes can be undone for 8 seconds.
 - **Updates:** once an update endpoint and signing key are configured in `src-tauri/tauri.conf.json`, new versions can be checked and installed from **Settings → General**. On Linux this needs the `.AppImage`, and on macOS you may have to install the new `.dmg` yourself.
 
@@ -93,7 +93,7 @@ Focus works **100% offline** with zero accounts. To move your data between Deskt
 
 - **Desktop Shell & Backend:** Tauri v2, Rust, `rusqlite` (bundled SQLite with WAL mode & schema migrations), `tokio`, `reqwest`, `keyring`, `flate2`
 - **Core Domain Crate:** `focus-core` (timer state machine, streak/freeze calculation, `.ics` & `RRULE` recurrence engine)
-- **Frontend:** React 19, TypeScript, Vite, Tailwind CSS, offline KaTeX (`.woff2` bundled)
+- **Frontend:** React 19, TypeScript, Vite, Tailwind CSS, offline KaTeX & Fontsource typography (`.woff2` bundled)
 - **Native Plugins:** `single-instance`, `autostart`, `global-shortcut`, `notification` (timer & class/task/streak reminders), `log` (`logs/focus.log` + local sanitized crash reports), `updater`, `process`
 
 ---
@@ -143,7 +143,7 @@ On Windows, release artifacts are generated under:
 ### Running Tests
 ```bash
 # Rust core + Tauri database/IPC/timer recovery integration tests
-cargo test --workspace --offline
+cargo test --workspace
 
 # Frontend tests
 npm --prefix ui test
@@ -166,12 +166,12 @@ Before a release is published, the **Desktop Smoke Tests** workflow installs and
 ```text
 Focus/
 ├── crates/core/          # Shared Rust domain logic (timer, streaks, .ics/RRULE calendar)
-├── src-tauri/            # Tauri v2 backend, SQLite migrations (0001–0010), IPC, backup & desktop shell
+├── src-tauri/            # Tauri v2 backend, SQLite migrations (0001–0011), IPC, backup & desktop shell
 │   ├── migrations/       # Versioned SQLite schema migrations
 │   ├── src/commands/     # Tauri IPC command handlers
-│   ├── src/db/           # SQLite repositories and JSON backup serializer
+│   ├── src/db/           # SQLite repositories (study data, appearance & custom themes, JSON backup)
 │   └── tests/            # Database, repository, IPC, and timer recovery tests
-├── ui/                   # React 19 + TypeScript + Vite + offline KaTeX frontend
+├── ui/                   # React 19 + TypeScript + Vite + offline KaTeX & fonts frontend
 │   └── src/
 │       ├── components/   # Shared controls, title bar, sidebar, widget, roadmap page and notes
 │       ├── screens/      # Today, Roadmaps, Timetable, Analytics, Logs, Settings

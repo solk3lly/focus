@@ -301,12 +301,9 @@ pub fn spawn_reminder_worker<R: Runtime>(
                             && chrono::NaiveTime::parse_from_str(&nudge_hhmm, "%H:%M")
                                 .ok()
                                 .is_some_and(|t| {
-                                    let trig = resolve_local_datetime_in_tz(
-                                        today_naive.and_time(t),
-                                        tz,
-                                    );
-                                    let delta =
-                                        now_local.signed_duration_since(trig).num_seconds();
+                                    let trig =
+                                        resolve_local_datetime_in_tz(today_naive.and_time(t), tz);
+                                    let delta = now_local.signed_duration_since(trig).num_seconds();
                                     (-30..=180).contains(&delta)
                                 })
                     } else {

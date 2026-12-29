@@ -1,7 +1,5 @@
 use chrono::NaiveDate;
-use focus_core::calendar::{
-    expand_ics_for_range, parse_calendar, parse_ics, CalendarError,
-};
+use focus_core::calendar::{expand_ics_for_range, parse_calendar, parse_ics, CalendarError};
 use focus_core::parser::{escape_table_cell, parse_markdown_table, parse_markdown_table_raw};
 use focus_core::streak::{
     derive_stats_with_policy, parse_timezone, SessionDayRecord, StreakMode, StreakPolicyEntry,
@@ -248,12 +246,24 @@ END:VCALENDAR\r\n";
     let out = expand_ics_for_range(ics, d("2026-12-07"), d("2026-12-07"), chicago).unwrap();
     assert_eq!(out.len(), 3);
     assert!(out.iter().all(|e| !e.uid.is_empty()));
-    let campus = out.iter().find(|e| e.title == "Quoted Param Class").unwrap();
-    assert_eq!((campus.start_time.as_str(), campus.end_time.as_str()), ("09:00", "10:00"));
+    let campus = out
+        .iter()
+        .find(|e| e.title == "Quoted Param Class")
+        .unwrap();
+    assert_eq!(
+        (campus.start_time.as_str(), campus.end_time.as_str()),
+        ("09:00", "10:00")
+    );
     let utc_alias = out.iter().find(|e| e.uid == "alias-utc").unwrap();
-    assert_eq!((utc_alias.start_time.as_str(), utc_alias.end_time.as_str()), ("09:00", "10:00"));
+    assert_eq!(
+        (utc_alias.start_time.as_str(), utc_alias.end_time.as_str()),
+        ("09:00", "10:00")
+    );
     let ci = out.iter().find(|e| e.uid == "ci-iana").unwrap();
-    assert_eq!((ci.start_time.as_str(), ci.end_time.as_str()), ("09:00", "10:00"));
+    assert_eq!(
+        (ci.start_time.as_str(), ci.end_time.as_str()),
+        ("09:00", "10:00")
+    );
 }
 
 #[test]
@@ -314,7 +324,13 @@ END:VCALENDAR
     let shifted: Vec<(&str, &str, &str)> = out
         .iter()
         .filter(|e| e.uid == "future-shift")
-        .map(|e| (e.local_date.as_str(), e.start_time.as_str(), e.title.as_str()))
+        .map(|e| {
+            (
+                e.local_date.as_str(),
+                e.start_time.as_str(),
+                e.title.as_str(),
+            )
+        })
         .collect();
     assert_eq!(
         shifted,
@@ -447,7 +463,10 @@ END:VCALENDAR
     let chicago = parse_timezone("America/Chicago").unwrap();
     let out = expand_ics_for_range(ics, d("2026-11-01"), d("2026-11-02"), chicago).unwrap();
     let nov2 = out.iter().find(|e| e.local_date == "2026-11-02").unwrap();
-    assert_eq!((nov2.start_time.as_str(), nov2.end_time.as_str()), ("01:00", "02:30"));
+    assert_eq!(
+        (nov2.start_time.as_str(), nov2.end_time.as_str()),
+        ("01:00", "02:30")
+    );
 
     // Australia/Lord_Howe springs forward 30 min on 2026-10-04 at 02:00 -> 02:30.
     // 02:15 falls in the 30-minute gap and should step to 02:45 (NOT 03:15!).
@@ -485,7 +504,8 @@ fn parser_handles_reordered_columns_missing_separator_second_table_and_day_prefi
     assert!(rows[0].topics[1].done);
 
     // 2. Table without separator row must not skip first data row!
-    let no_sep = "| Day | Milestone | Topics |\n| 1 | Basics | Arrays, Strings |\n| 2 | Trees | BST |";
+    let no_sep =
+        "| Day | Milestone | Topics |\n| 1 | Basics | Arrays, Strings |\n| 2 | Trees | BST |";
     let rows2 = parse_markdown_table(no_sep).unwrap();
     assert_eq!(rows2.len(), 2);
     assert_eq!(rows2[0].title, "Basics");
@@ -511,4 +531,3 @@ fn parser_handles_backslash_parity_mixed_checkbox_lines_and_html_edge_cases() {
     assert_eq!(math_rows[0].title, "a | b \\| c");
     assert_eq!(math_rows[0].objective, "x <p and a = b> y");
 }
-

@@ -418,9 +418,9 @@ impl RawEventBuilder {
                 self.rrule = Some(value.trim().to_string());
             }
             "RDATE" => {
-                let is_period = params
-                    .iter()
-                    .any(|(k, v)| k.eq_ignore_ascii_case("VALUE") && v.eq_ignore_ascii_case("PERIOD"));
+                let is_period = params.iter().any(|(k, v)| {
+                    k.eq_ignore_ascii_case("VALUE") && v.eq_ignore_ascii_case("PERIOD")
+                });
                 for item in value.split(',') {
                     let item = item.trim();
                     if item.is_empty() {
@@ -724,7 +724,8 @@ fn expand_series<'a>(
         let min_date = window.first - Duration::days(2);
         let mut max_date = window.last + Duration::days(2);
         if let Some(until) = until {
-            max_date = max_date.min(until.with_timezone(&event_tz).date_naive() + Duration::days(1));
+            max_date =
+                max_date.min(until.with_timezone(&event_tz).date_naive() + Duration::days(1));
         }
 
         for date in generate_rrule_dates(anchor.date(), &rrule, min_date, max_date) {
@@ -793,8 +794,10 @@ pub fn resolve_local_datetime_in_tz(ndt: NaiveDateTime, tz: Tz) -> DateTime<Tz> 
         LocalResult::Ambiguous(earliest, _) => earliest,
         LocalResult::None => {
             if let (Some(before), Some(after)) = (
-                tz.from_local_datetime(&(ndt - Duration::hours(3))).earliest(),
-                tz.from_local_datetime(&(ndt + Duration::hours(3))).earliest(),
+                tz.from_local_datetime(&(ndt - Duration::hours(3)))
+                    .earliest(),
+                tz.from_local_datetime(&(ndt + Duration::hours(3)))
+                    .earliest(),
             ) {
                 let gap_secs = i64::from(
                     after.offset().fix().local_minus_utc()
@@ -960,8 +963,10 @@ fn generate_rrule_dates(
                 if first_of_month > max_date || dates.len() >= MAX_RRULE_ITERATIONS {
                     break;
                 }
-                let candidates =
-                    apply_bysetpos(monthly_candidates(year, month, start.day(), rule), &rule.by_set_pos);
+                let candidates = apply_bysetpos(
+                    monthly_candidates(year, month, start.day(), rule),
+                    &rule.by_set_pos,
+                );
                 for d in candidates {
                     if d > max_date {
                         return dates;
@@ -1074,16 +1079,18 @@ fn matches_by_month(date: NaiveDate, rule: &RRule) -> bool {
     rule.by_month.is_empty() || rule.by_month.contains(&date.month())
 }
 
-fn yearly_candidates(year: i32, default_month: u32, default_day: u32, rule: &RRule) -> Vec<NaiveDate> {
+fn yearly_candidates(
+    year: i32,
+    default_month: u32,
+    default_day: u32,
+    rule: &RRule,
+) -> Vec<NaiveDate> {
     if rule.by_month.is_empty() && !rule.by_day.is_empty() && rule.by_month_day.is_empty() {
         let mut out = Vec::new();
         let Some(jan1) = NaiveDate::from_ymd_opt(year, 1, 1) else {
             return out;
         };
-        let all_days: Vec<NaiveDate> = jan1
-            .iter_days()
-            .take_while(|d| d.year() == year)
-            .collect();
+        let all_days: Vec<NaiveDate> = jan1.iter_days().take_while(|d| d.year() == year).collect();
         for &(ordinal, wd) in &rule.by_day {
             let matching: Vec<NaiveDate> = all_days
                 .iter()

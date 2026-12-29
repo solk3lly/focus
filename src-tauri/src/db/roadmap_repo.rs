@@ -2,8 +2,8 @@
 
 use std::collections::HashMap;
 
-use rusqlite::{params, Connection, OptionalExtension, Row};
 use focus_core::parser::parse_markdown_table;
+use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use super::models::{
     AddResourceInput, CreateMilestoneInput, CreateRoadmapInput, CreateSubjectInput,

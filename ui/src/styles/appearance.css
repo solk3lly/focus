@@ -271,7 +271,6 @@
   font-size: 0.6875rem;
   font-weight: 500;
   color: var(--text-muted);
-  text-transform: capitalize;
 }
 
 .focus-theme-card-badge {
