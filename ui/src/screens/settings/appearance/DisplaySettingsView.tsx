@@ -102,10 +102,38 @@ export function DisplaySettingsView({
   onUpdateAppearance,
   onUpdateDesktopPref,
 }: DisplaySettingsViewProps) {
+  const isCustomDisplay =
+    appearance.uiFont !== "inter" ||
+    appearance.timerFont !== "jetbrains-mono" ||
+    appearance.density !== "comfortable" ||
+    appearance.surfaceContrast !== "default" ||
+    appearance.sidebarStyle !== "tinted";
+
+  function handleResetDisplayDefaults() {
+    onUpdateAppearance({
+      uiFont: "inter",
+      timerFont: "jetbrains-mono",
+      density: "comfortable",
+      surfaceContrast: "default",
+      sidebarStyle: "tinted",
+    });
+  }
+
   return (
     <div className="focus-display-view">
       <section className="focus-display-group" aria-label="Typography">
-        <h2 className="focus-settings-heading">Typography</h2>
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+          <h2 className="focus-settings-heading !mb-0">Typography</h2>
+          {isCustomDisplay && (
+            <button
+              type="button"
+              className="focus-btn-quiet"
+              onClick={handleResetDisplayDefaults}
+            >
+              Reset display defaults
+            </button>
+          )}
+        </div>
 
         <div>
           <span className="block section-lbl mb-2">UI font</span>

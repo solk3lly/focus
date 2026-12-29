@@ -388,6 +388,15 @@ fn open_float_window<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         (px, py)
     });
 
+    let (bg_r, bg_g, bg_b) = app
+        .try_state::<AppState>()
+        .and_then(|s| {
+            s.lock_db()
+                .ok()
+                .map(|db| crate::db::appearance_repo::resolve_active_canvas_rgb(db.conn()))
+        })
+        .unwrap_or((0x16, 0x16, 0x15));
+
     let builder = WebviewWindowBuilder::new(
         app,
         "float",
@@ -395,6 +404,7 @@ fn open_float_window<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     )
     .title("Focus Companion")
     .inner_size(FLOAT_WIDTH, FLOAT_COMPACT_HEIGHT)
+    .background_color(tauri::window::Color(bg_r, bg_g, bg_b, 255))
     .decorations(false)
     .resizable(false)
     .maximizable(false)
@@ -546,6 +556,17 @@ pub fn apply_main_zoom<R: Runtime>(app: &AppHandle<R>, factor: f64) -> Result<f6
         win.set_zoom(clamped).map_err(|e| e.to_string())?;
     }
     Ok(clamped)
+}
+
+/// Syncs native window/webview background colors on open windows to match the active theme canvas
+/// so dark themes do not flash white during window creation or resize.
+pub fn sync_window_backgrounds<R: Runtime>(app: &AppHandle<R>, rgb: (u8, u8, u8)) {
+    let color = tauri::window::Color(rgb.0, rgb.1, rgb.2, 255);
+    for label in ["main", "float"] {
+        if let Some(win) = app.get_webview_window(label) {
+            let _ = win.set_background_color(Some(color));
+        }
+    }
 }
 
 #[cfg(test)]

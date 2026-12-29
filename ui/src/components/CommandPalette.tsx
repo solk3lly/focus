@@ -60,6 +60,7 @@ interface CommandPaletteProps {
   theme?: "light" | "dark";
   nextThemeLabel?: string;
   onToggleTheme?: () => void;
+  onOpenAppearance?: () => void;
   onFocusTopic: (topic: NextUpTopicItem) => void;
   onAddQuickTask: (title: string, time?: string | null, date?: string | null) => Promise<unknown>;
 }
@@ -100,6 +101,7 @@ export function CommandPalette({
   theme,
   nextThemeLabel,
   onToggleTheme,
+  onOpenAppearance,
   onFocusTopic,
   onAddQuickTask,
 }: CommandPaletteProps) {
@@ -329,6 +331,16 @@ export function CommandPalette({
       });
     }
 
+    if (onOpenAppearance) {
+      staticActions.push({
+        id: "open-appearance",
+        group: "Screens",
+        label: "Open Appearance & Theme Studio",
+        hint: "Themes",
+        run: onOpenAppearance,
+      });
+    }
+
     const seenRoadmapIds = new Set<string>();
     const seenTopicIds = new Set<string>();
 
@@ -541,6 +553,7 @@ export function CommandPalette({
     onStopTimer,
     onSyncBackupsNow,
     onToggleTheme,
+    onOpenAppearance,
     query,
     remoteResults,
     roadmaps,

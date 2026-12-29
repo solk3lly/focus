@@ -605,7 +605,7 @@ export function TodayScreen({
                     {timer.phase === "idle" && onSetSessionDurations ? (
                       <button
                         type="button"
-                        className="border-b border-dashed border-[var(--border-strong)] text-[var(--ink)] hover:text-[var(--accent)] hover:border-[var(--accent)] cursor-pointer transition-colors"
+                        className="border-b border-dashed border-[var(--border-strong)] text-[var(--ink)] hover:text-[var(--accent-fg)] hover:border-[var(--accent)] cursor-pointer transition-colors"
                         data-tip="Click to change the break for this session: 5, 10 or 15 minutes"
                         onClick={() => {
                           const cycle = [5, 10, 15];
@@ -656,7 +656,7 @@ export function TodayScreen({
                       inputMode="text"
                       maxLength={5}
                       aria-label="Timer duration in minutes"
-                      className="w-[3.1ch] bg-transparent border-0 border-b-2 border-[var(--accent)] text-[var(--accent)] font-inherit leading-none text-center outline-none p-0 m-0"
+                      className="w-[3.1ch] bg-transparent border-0 border-b-2 border-[var(--accent)] text-[var(--accent-fg)] font-inherit leading-none text-center outline-none p-0 m-0"
                       value={clockDraft}
                       onChange={(e) => setClockDraft(e.target.value)}
                       onKeyDown={(e) => {

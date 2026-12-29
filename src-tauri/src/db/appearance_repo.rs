@@ -351,27 +351,114 @@ fn serialize_theme_maps(
     Ok((colors_json, swatches_json))
 }
 
-fn is_usable_theme_id(conn: &Connection, id: &str) -> Result<bool, DbError> {
-    if BUILTIN_THEME_IDS.contains(&id) {
-        return Ok(true);
+pub fn builtin_theme_base(id: &str) -> Option<&'static str> {
+    match id {
+        "dark" | "matcha-slate" | "lavender-dusk" | "rose-cocoa" | "starlight-blue"
+        | "honey-espresso" => Some("dark"),
+        "light" | "matcha-cream" | "lavender-mist" | "peach-milk" | "sky-paper"
+        | "butter-linen" => Some("light"),
+        _ => None,
     }
-    if id.starts_with("custom:") {
-        let exists: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM custom_theme WHERE id = ?1",
-            params![id],
-            |r| r.get(0),
-        )?;
-        return Ok(exists > 0);
-    }
-    Ok(false)
 }
 
-fn validate_usable_theme_id(conn: &Connection, raw: &str) -> Result<String, DbError> {
+fn builtin_theme_canvas_rgb(id: &str) -> Option<(u8, u8, u8)> {
+    match id {
+        "dark" => Some((0x16, 0x16, 0x15)),
+        "light" => Some((0xF4, 0xF2, 0xED)),
+        "matcha-cream" => Some((0xF4, 0xF8, 0xF5)),
+        "matcha-slate" => Some((0x16, 0x1B, 0x18)),
+        "lavender-mist" => Some((0xF6, 0xF4, 0xFA)),
+        "lavender-dusk" => Some((0x18, 0x16, 0x20)),
+        "peach-milk" => Some((0xFB, 0xF5, 0xF2)),
+        "rose-cocoa" => Some((0x1E, 0x18, 0x18)),
+        "sky-paper" => Some((0xF2, 0xF6, 0xFA)),
+        "starlight-blue" => Some((0x15, 0x1A, 0x21)),
+        "butter-linen" => Some((0xFA, 0xF7, 0xEE)),
+        "honey-espresso" => Some((0x1C, 0x19, 0x15)),
+        _ => None,
+    }
+}
+
+fn parse_hex_rgb(raw: &str) -> Option<(u8, u8, u8)> {
+    let hex = raw.trim().strip_prefix('#')?;
+    match hex.len() {
+        3 | 4 => {
+            let r = u8::from_str_radix(&hex[0..1], 16).ok()?;
+            let g = u8::from_str_radix(&hex[1..2], 16).ok()?;
+            let b = u8::from_str_radix(&hex[2..3], 16).ok()?;
+            Some((r * 17, g * 17, b * 17))
+        }
+        6 | 8 => {
+            let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
+            let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
+            let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
+            Some((r, g, b))
+        }
+        _ => None,
+    }
+}
+
+/// Resolves the active theme's canvas background RGB for native window chrome / WebView boot.
+pub fn resolve_active_canvas_rgb(conn: &Connection) -> (u8, u8, u8) {
+    let Ok(settings) = get_appearance_settings(conn) else {
+        return (0x16, 0x16, 0x15);
+    };
+    if let Some(rgb) = builtin_theme_canvas_rgb(&settings.active_theme_id) {
+        return rgb;
+    }
+    if let Ok(custom) = get_custom_theme(conn, &settings.active_theme_id) {
+        if let Some(raw_canvas) = custom.colors.get("--canvas-bg") {
+            if let Some(rgb) = parse_hex_rgb(raw_canvas) {
+                return rgb;
+            }
+        }
+        return if custom.base == "light" {
+            (0xF4, 0xF2, 0xED)
+        } else {
+            (0x16, 0x16, 0x15)
+        };
+    }
+    (0x16, 0x16, 0x15)
+}
+
+fn theme_base(conn: &Connection, id: &str) -> Result<Option<String>, DbError> {
+    if let Some(base) = builtin_theme_base(id) {
+        return Ok(Some(base.to_string()));
+    }
+    if id.starts_with("custom:") {
+        let base: Option<String> = conn
+            .query_row(
+                "SELECT base FROM custom_theme WHERE id = ?1",
+                params![id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        return Ok(base);
+    }
+    Ok(None)
+}
+
+fn is_usable_theme_id(conn: &Connection, id: &str) -> Result<bool, DbError> {
+    Ok(theme_base(conn, id)?.is_some())
+}
+
+fn validate_usable_theme_id_for_base(
+    conn: &Connection,
+    raw: &str,
+    expected_base: Option<&str>,
+) -> Result<String, DbError> {
     let validated = validate_theme_id(raw)?;
-    if !is_usable_theme_id(conn, &validated)? {
+    let Some(actual_base) = theme_base(conn, &validated)? else {
         return Err(DbError::Validation(format!(
             "theme '{validated}' does not exist"
         )));
+    };
+    if let Some(expected) = expected_base {
+        if actual_base != expected {
+            return Err(DbError::Validation(format!(
+                "theme '{validated}' has base '{actual_base}', expected '{expected}'"
+            )));
+        }
     }
     Ok(validated)
 }
@@ -446,13 +533,15 @@ pub fn update_appearance_settings(
     let mut current = get_appearance_settings(conn)?;
 
     if let Some(theme_id) = input.active_theme_id {
-        current.active_theme_id = validate_usable_theme_id(conn, &theme_id)?;
+        current.active_theme_id = validate_usable_theme_id_for_base(conn, &theme_id, None)?;
     }
     if let Some(theme_id) = input.default_dark_theme_id {
-        current.default_dark_theme_id = validate_usable_theme_id(conn, &theme_id)?;
+        current.default_dark_theme_id =
+            validate_usable_theme_id_for_base(conn, &theme_id, Some("dark"))?;
     }
     if let Some(theme_id) = input.default_light_theme_id {
-        current.default_light_theme_id = validate_usable_theme_id(conn, &theme_id)?;
+        current.default_light_theme_id =
+            validate_usable_theme_id_for_base(conn, &theme_id, Some("light"))?;
     }
     if let Some(accent_opt) = input.accent_override {
         current.accent_override = match accent_opt {
@@ -979,55 +1068,62 @@ pub fn restore_db_themes_and_appearance_from_backup(
         }
     }
 
-    if !apply_appearance {
-        return Ok(None);
-    }
-
     let current = get_appearance_settings(conn)?;
     let mut next = current.clone();
 
-    if let Some(app_in) = appearance {
-        next.accent_override = match app_in.accent_override.as_deref() {
-            None => None,
-            Some(raw) => validate_accent_override(raw).ok(),
-        };
-        if let Ok(v) = validate_enum(&app_in.ui_font, UI_FONTS, "ui_font") {
-            next.ui_font = v;
-        }
-        if let Ok(v) = validate_enum(&app_in.timer_font, TIMER_FONTS, "timer_font") {
-            next.timer_font = v;
-        }
-        if let Ok(v) = validate_enum(&app_in.density, DENSITIES, "density") {
-            next.density = v;
-        }
-        if let Ok(v) = validate_enum(
-            &app_in.surface_contrast,
-            SURFACE_CONTRASTS,
-            "surface_contrast",
-        ) {
-            next.surface_contrast = v;
-        }
-        if let Ok(v) = validate_enum(&app_in.sidebar_style, SIDEBAR_STYLES, "sidebar_style") {
-            next.sidebar_style = v;
-        }
-        if let Ok(dark_id) = validate_theme_id(&app_in.default_dark_theme_id) {
-            if is_usable_theme_id(conn, &dark_id)? {
-                next.default_dark_theme_id = dark_id;
+    if apply_appearance {
+        if let Some(app_in) = appearance {
+            next.accent_override = match app_in.accent_override.as_deref() {
+                None => None,
+                Some(raw) => validate_accent_override(raw).ok(),
+            };
+            if let Ok(v) = validate_enum(&app_in.ui_font, UI_FONTS, "ui_font") {
+                next.ui_font = v;
+            }
+            if let Ok(v) = validate_enum(&app_in.timer_font, TIMER_FONTS, "timer_font") {
+                next.timer_font = v;
+            }
+            if let Ok(v) = validate_enum(&app_in.density, DENSITIES, "density") {
+                next.density = v;
+            }
+            if let Ok(v) = validate_enum(
+                &app_in.surface_contrast,
+                SURFACE_CONTRASTS,
+                "surface_contrast",
+            ) {
+                next.surface_contrast = v;
+            }
+            if let Ok(v) = validate_enum(&app_in.sidebar_style, SIDEBAR_STYLES, "sidebar_style") {
+                next.sidebar_style = v;
+            }
+            if let Ok(dark_id) = validate_theme_id(&app_in.default_dark_theme_id) {
+                if theme_base(conn, &dark_id)?.as_deref() == Some("dark") {
+                    next.default_dark_theme_id = dark_id;
+                }
+            }
+            if let Ok(light_id) = validate_theme_id(&app_in.default_light_theme_id) {
+                if theme_base(conn, &light_id)?.as_deref() == Some("light") {
+                    next.default_light_theme_id = light_id;
+                }
             }
         }
-        if let Ok(light_id) = validate_theme_id(&app_in.default_light_theme_id) {
-            if is_usable_theme_id(conn, &light_id)? {
-                next.default_light_theme_id = light_id;
+
+        if let Some(active) = active_theme {
+            if let Ok(valid_active) = validate_theme_id(active) {
+                if is_usable_theme_id(conn, &valid_active)? {
+                    next.active_theme_id = valid_active;
+                }
             }
         }
     }
 
-    if let Some(active) = active_theme {
-        if let Ok(valid_active) = validate_theme_id(active) {
-            if is_usable_theme_id(conn, &valid_active)? {
-                next.active_theme_id = valid_active;
-            }
-        }
+    // Reconcile default polarity slots in both Merge and Replace modes in case an updated
+    // custom theme flipped its base polarity.
+    if theme_base(conn, &next.default_dark_theme_id)?.as_deref() != Some("dark") {
+        next.default_dark_theme_id = "dark".to_string();
+    }
+    if theme_base(conn, &next.default_light_theme_id)?.as_deref() != Some("light") {
+        next.default_light_theme_id = "light".to_string();
     }
 
     if next == current {
@@ -1151,13 +1247,13 @@ fn migrate_legacy_desktop_prefs(conn: &Connection, app_data_dir: &Path) -> Resul
     let mut has_update = false;
 
     if let Some(dark_id) = prefs.default_dark_theme.as_deref().map(str::trim) {
-        if dark_id != "dark" && is_usable_theme_id(conn, dark_id)? {
+        if dark_id != "dark" && theme_base(conn, dark_id)?.as_deref() == Some("dark") {
             input.default_dark_theme_id = Some(dark_id.to_string());
             has_update = true;
         }
     }
     if let Some(light_id) = prefs.default_light_theme.as_deref().map(str::trim) {
-        if light_id != "light" && is_usable_theme_id(conn, light_id)? {
+        if light_id != "light" && theme_base(conn, light_id)?.as_deref() == Some("light") {
             input.default_light_theme_id = Some(light_id.to_string());
             has_update = true;
         }

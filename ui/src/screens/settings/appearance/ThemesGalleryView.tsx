@@ -23,6 +23,7 @@ interface ThemesGalleryViewProps {
   onUpdateAppearance: (patch: UpdateAppearanceInput) => void;
   onEditCustomTheme?: (themeId: string) => void;
   onDuplicateCustomTheme?: (themeId: string) => void;
+  onOpenStudio?: () => void;
 }
 
 export function ThemesGalleryView({
@@ -34,6 +35,7 @@ export function ThemesGalleryView({
   onUpdateAppearance,
   onEditCustomTheme,
   onDuplicateCustomTheme,
+  onOpenStudio,
 }: ThemesGalleryViewProps) {
   const [filter, setFilter] = useState<ThemeFilter>("all");
   const [previewMode, setPreviewMode] = useState(false);
@@ -57,9 +59,10 @@ export function ThemesGalleryView({
   useEffect(() => {
     if (previewThemeId === null) return;
     function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape" && !event.defaultPrevented) {
-        onPreviewThemeRef.current(null);
-      }
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (document.querySelector("dialog[open]") !== null) return;
+      if (document.activeElement instanceof HTMLSelectElement) return;
+      onPreviewThemeRef.current(null);
     }
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
@@ -114,9 +117,16 @@ export function ThemesGalleryView({
   const previewThemeName = previewThemeId ? getThemeDisplayName(previewThemeId, customThemes) : "";
 
   function handleCardClick(themeId: string) {
+    const isAlreadyActiveWithoutOverride =
+      themeId === appearance.activeThemeId && appearance.accentOverride === null;
     if (previewMode) {
+      if (isAlreadyActiveWithoutOverride) {
+        if (previewThemeId !== null) onPreviewTheme(null);
+        return;
+      }
       onPreviewTheme(themeId);
     } else {
+      if (isAlreadyActiveWithoutOverride) return;
       onSelectTheme(themeId);
     }
   }
@@ -194,26 +204,19 @@ export function ThemesGalleryView({
           ))}
         </div>
       ) : (
-        <div className="focus-empty-block">
+        <div className="focus-empty-block flex flex-wrap items-center justify-between gap-3">
           <p className="text-[0.875rem] text-[var(--text-secondary)]">
             No custom themes yet. Create one in Theme Studio or import a .focustheme file.
           </p>
-        </div>
-      )}
-
-      {previewThemeId !== null && (
-        <div className="focus-preview-bar" role="status" aria-live="polite">
-          <span className="focus-preview-bar-label">
-            Previewing "{previewThemeName}"
-          </span>
-          <div className="focus-preview-bar-actions">
-            <button type="button" className="focus-btn focus-btn-primary" onClick={handleApplyPreview}>
-              Apply theme
+          {onOpenStudio && (
+            <button
+              type="button"
+              className="focus-btn focus-btn-primary shrink-0"
+              onClick={onOpenStudio}
+            >
+              Open Theme Studio
             </button>
-            <button type="button" className="focus-btn" onClick={() => onPreviewTheme(null)}>
-              Cancel
-            </button>
-          </div>
+          )}
         </div>
       )}
 
@@ -273,6 +276,27 @@ export function ThemesGalleryView({
           </div>
         </div>
       </section>
+
+      {previewThemeId !== null && (
+        <div className="focus-preview-bar" role="status" aria-live="polite">
+          <span className="focus-preview-bar-label">
+            Previewing "{previewThemeName}"
+          </span>
+          <div className="focus-preview-bar-actions">
+            <button type="button" className="focus-btn focus-btn-primary" onClick={handleApplyPreview}>
+              Apply theme
+            </button>
+            <button
+              type="button"
+              className="focus-btn"
+              data-tip="Cancel preview (Esc)"
+              onClick={() => onPreviewTheme(null)}
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -92,7 +92,7 @@
 }
 
 .focus-log-table td {
-  padding-block: 0.5rem;
+  padding-block: calc(var(--table-pad-y) * 0.7);
 }
 
 .focus-log-table .focus-row-icons .focus-icon-btn {

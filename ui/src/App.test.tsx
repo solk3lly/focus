@@ -702,3 +702,182 @@ it("does not let a slow startup syncAppearanceFromDesktop overwrite a newer togg
     delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
   }
 });
+
+it("cancels active gallery or studio preview when clicking Titlebar Dark/Light toggle and syncs custom themes on appearance:changed", async () => {
+  const initial: AppearanceSettings = {
+    activeThemeId: "dark",
+    defaultDarkThemeId: "dark",
+    defaultLightThemeId: "matcha-cream",
+    accentOverride: null,
+    uiFont: "inter",
+    timerFont: "jetbrains-mono",
+    density: "comfortable",
+    surfaceContrast: "default",
+    sidebarStyle: "tinted",
+    updatedAt: "2026-12-29T00:00:00Z",
+  };
+  let currentAppearance = { ...initial };
+  let customThemes: CustomThemeRecord[] = [];
+  let emitAppearanceChanged: ((s: AppearanceSettings) => void) | undefined;
+
+  const updateAppearanceSettings = vi.fn(async (patch: Partial<AppearanceSettings>) => {
+    currentAppearance = {
+      ...currentAppearance,
+      ...patch,
+      updatedAt: "2026-12-29T00:01:00Z",
+    };
+    return currentAppearance;
+  });
+
+  (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
+  try {
+    mockApi({
+      getTodayOverview: async () =>
+        ({
+          todayDate: "2026-12-29",
+          dateLabel: "Tuesday, Dec 29",
+          greetingPeriod: "morning",
+          isEmpty: false,
+          weekDays: [],
+          weekTotalMinutes: 0,
+          dailyGoalMinutes: 60,
+          nextUp: [],
+          availableTopics: [],
+        }) as TodayOverview,
+      getSettings: async () =>
+        ({
+          id: "s",
+          timezone: "UTC",
+          timeFormat: "24h",
+          defaultTimerStyle: "focus",
+          focusDurationMins: 25,
+          breakDurationMins: 5,
+          strictFocus: false,
+          timerIncrementMins: 5,
+          autoConsumeFreeze: true,
+          autoStartPomodoro: false,
+          showQuote: false,
+          dashboardMetric: "topics",
+          dailyGoalMinutes: 60,
+          yearlyGoalHours: 100,
+          completedTaskRetention: "next_day",
+        }) as SettingsRecord,
+      getStats: async () =>
+        ({
+          displayStreak: 0,
+          freezesBanked: 0,
+          todayMinutes: 0,
+          minDailyMinutes: 15,
+          todayQualified: false,
+          totalSessions: 0,
+        }) as never,
+      getQuote: async () => null,
+      listRoadmaps: async () => [],
+      timerGetState: async () => idle,
+      isFloatWindowOpen: async () => false,
+      getDesktopPrefs: async () => ({ zoomFactor: 1 }) as never,
+      getDiagnosticsInfo: async () => ({ logsDir: "", crashCount: 0 }) as never,
+      getBackupSyncStatus: async () =>
+        ({
+          localSyncEnabled: false,
+          localSyncDir: null,
+          localPausedAfterClear: false,
+          localSnapshotCount: 0,
+          suggestedFolders: [],
+        }) as never,
+      getStreakPolicy: async () =>
+        ({
+          streakMode: "standard",
+          minDailyMinutes: 15,
+          restWeekdays: [],
+          effectiveFrom: "2026-01-01",
+          pendingPolicy: null,
+        }) as never,
+      getAppearanceSettings: async () => currentAppearance,
+      updateAppearanceSettings,
+      listCustomThemes: async () => customThemes,
+      onTimerState: async () => () => {},
+      onSessionLogged: async () => () => {},
+      onDataChanged: async () => () => {},
+      onFloatState: async () => () => {},
+      onPhaseTransition: async () => () => {},
+      onFullscreenRequested: async () => () => {},
+      onStrictExitRequested: async () => () => {},
+      onDesktopPrefsChanged: async () => () => {},
+      onAppearanceChanged: async (cb) => {
+        emitAppearanceChanged = cb;
+        return () => {};
+      },
+      onThemesChanged: async () => () => {},
+      onBackupSyncChanged: async () => () => {},
+    });
+
+    render(<App />);
+    await waitFor(() => {
+      expect(document.documentElement.dataset.theme).toBe("dark");
+    });
+
+    // Open Appearance -> enable preview mode -> preview a light theme ("Sky Paper")
+    await userEvent.click(screen.getByRole("button", { name: "Settings" }));
+    await userEvent.click(await screen.findByRole("tab", { name: "Appearance" }));
+    await userEvent.click(screen.getByRole("switch", { name: /preview before applying/i }));
+    await userEvent.click(screen.getByRole("button", { name: /sky paper/i }));
+    expect(screen.getByText(/previewing "sky paper"/i)).toBeInTheDocument();
+    expect(document.documentElement.dataset.theme).toBe("light");
+
+    // Clicking Titlebar Dark/Light toggle cancels preview and toggles persisted Dark -> Light (matcha-cream)
+    const toggleBtn = screen.getByRole("button", { name: "Switch to light theme" });
+    expect(toggleBtn).toHaveAttribute("data-tip", "Switch to Matcha Cream (Light)");
+    await userEvent.click(toggleBtn);
+    await waitFor(() => {
+      expect(updateAppearanceSettings).toHaveBeenCalledWith({
+        activeThemeId: "matcha-cream",
+      });
+      expect(screen.queryByText(/previewing "sky paper"/i)).not.toBeInTheDocument();
+      expect(document.documentElement.style.getPropertyValue("--canvas-bg")).toBe("#F4F8F5");
+    });
+
+    // Stale cross-window storage echo with older updatedAt must NOT clobber current appearance or default slots
+    const stalePayload = resolveAppearancePayload(
+      { ...initial, activeThemeId: "butter-linen", updatedAt: "2026-12-29T00:00:00Z" },
+      [],
+    );
+    persistAppearanceCache(stalePayload);
+    await act(async () => {
+      window.dispatchEvent(
+        new StorageEvent("storage", {
+          key: APPEARANCE_CACHE_KEY,
+          newValue: JSON.stringify(stalePayload),
+        }),
+      );
+    });
+    expect(document.documentElement.style.getPropertyValue("--canvas-bg")).toBe("#F4F8F5");
+
+    // appearance:changed arriving for an unknown custom theme fetches customThemes instead of flashing dark
+    customThemes = [
+      {
+        id: "custom:restored.focustheme",
+        name: "Restored Pastel",
+        author: null,
+        base: "light",
+        colors: { "--canvas-bg": "#F9F4FF", "--accent": "#7755AA" },
+        swatches: {},
+        createdAt: "2026-12-29T00:00:00Z",
+        updatedAt: "2026-12-29T00:02:00Z",
+      },
+    ];
+    currentAppearance = {
+      ...currentAppearance,
+      activeThemeId: "custom:restored.focustheme",
+      updatedAt: "2026-12-29T00:02:00Z",
+    };
+    await act(async () => emitAppearanceChanged?.(currentAppearance));
+    await waitFor(() => {
+      expect(document.documentElement.dataset.theme).toBe("light");
+      expect(document.documentElement.style.getPropertyValue("--canvas-bg")).toBe("#F9F4FF");
+      expect(document.documentElement.style.getPropertyValue("--accent")).toBe("#7755AA");
+    });
+  } finally {
+    delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
+  }
+});

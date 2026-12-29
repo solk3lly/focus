@@ -542,7 +542,7 @@ export function DataBackupTab({
                   <span className="focus-chk-box" aria-hidden="true" />
                 </span>
                 <span className="text-[0.8125rem]">
-                  Also delete custom themes ({customThemes.length})
+                  Also delete custom themes and reset appearance ({customThemes.length})
                 </span>
               </label>
               {clearThemesToo && desktopPrefs?.syncThemes === false && (
@@ -576,10 +576,13 @@ export function DataBackupTab({
               <li>
                 <strong>Deleted:</strong> roadmaps, sessions, timetable, tasks, calendars, streaks,
                 your name and timer settings. Google Drive is disconnected.
+                {clearThemesToo && " Custom themes and appearance settings are also reset."}
               </li>
               <li>
-                <strong>Kept:</strong> themes, reminder and window settings, and the backups you
-                already have.
+                <strong>Kept:</strong>{" "}
+                {clearThemesToo
+                  ? "reminder and window settings, and the backups you already have."
+                  : "themes and appearance settings, reminder and window settings, and the backups you already have."}
               </li>
               <li>
                 Automatic folder backup is paused, so new backups don&rsquo;t replace the ones you
@@ -843,7 +846,7 @@ export function DataBackupTab({
                 >
                   <div className="min-w-0 flex items-center gap-2">
                     {idx === 0 && (
-                      <span className="rounded-[3px] border border-[var(--accent)] px-1.5 py-0.5 text-[0.75rem] text-[var(--accent)]">
+                      <span className="rounded-[3px] border border-[var(--accent)] px-1.5 py-0.5 text-[0.75rem] text-[var(--accent-fg)]">
                         Latest
                       </span>
                     )}

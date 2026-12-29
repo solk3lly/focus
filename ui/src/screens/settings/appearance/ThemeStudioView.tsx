@@ -8,7 +8,12 @@ import {
   type CoreColorTokenKey,
   type SwatchTokenKey,
 } from "../../../utils/builtinThemes";
-import { generateMatchingPastelSwatches, parseHexRgb } from "../../../utils/contrast";
+import {
+  generateMatchingPastelSwatches,
+  parseColorRgb,
+  parseHexRgb,
+  relativeLuminance,
+} from "../../../utils/contrast";
 import { LiveColorPreviewPanel } from "./LiveColorPreviewPanel";
 
 const CORE_GROUPS: readonly {
@@ -93,14 +98,29 @@ interface StudioSnapshot {
   swatches: Record<SwatchTokenKey, string>;
 }
 
+function charCount(value: string): number {
+  return Array.from(value).length;
+}
+
+function truncateChars(value: string, maxChars: number): string {
+  return Array.from(value).slice(0, maxChars).join("");
+}
+
 function normalizeHex(hex: string): string | null {
   const rgb = parseHexRgb(hex);
   if (!rgb) return null;
   return `#${rgb.map((n) => n.toString(16).padStart(2, "0")).join("")}`.toUpperCase();
 }
 
+/** Converts any CSS color supported by `.focustheme` (#RGB/#RGBA/#RRGGBB/#RRGGBBAA, rgb(), hsl()) to #RRGGBB. */
+function normalizeColorToHex(color: string): string | null {
+  const rgb = parseColorRgb(color);
+  if (!rgb) return null;
+  return `#${rgb.map((n) => n.toString(16).padStart(2, "0")).join("")}`.toUpperCase();
+}
+
 function toPickerHex(hex: string): string {
-  const normalized = normalizeHex(hex);
+  const normalized = normalizeColorToHex(hex);
   return normalized ? normalized.toLowerCase() : "#df7443";
 }
 
@@ -118,7 +138,7 @@ function resolveTokenMap<K extends string>(
 ): Record<K, string> {
   const out = {} as Record<K, string>;
   for (const key of keys) {
-    out[key] = normalizeHex(source?.[key] ?? "") ?? defaults[key].toUpperCase();
+    out[key] = normalizeColorToHex(source?.[key] ?? "") ?? defaults[key].toUpperCase();
   }
   return out;
 }
@@ -194,6 +214,12 @@ function ColorTokenControls({
         value={rawHex}
         onChange={(e) => onHexChange(e.target.value)}
         onBlur={onHexBlur}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            onHexBlur();
+          }
+        }}
       />
       <button
         type="button"
@@ -211,10 +237,10 @@ function ColorTokenControls({
 function withCopySuffix(name: string): string {
   const trimmed = name.trim() || "Custom Theme";
   const suffix = " Copy";
-  if (trimmed.length + suffix.length <= MAX_THEME_NAME_LEN) {
+  if (charCount(trimmed) + suffix.length <= MAX_THEME_NAME_LEN) {
     return `${trimmed}${suffix}`;
   }
-  return `${trimmed.slice(0, MAX_THEME_NAME_LEN - suffix.length).trimEnd()}${suffix}`;
+  return `${truncateChars(trimmed, MAX_THEME_NAME_LEN - suffix.length).trimEnd()}${suffix}`;
 }
 
 function draftFromStarter(starterKey: string): { draft: StudioDraft; snapshot: StudioSnapshot } {
@@ -304,6 +330,7 @@ function draftToCustomRecord(draft: StudioDraft): CustomThemeRecord {
 export interface ThemeStudioViewProps {
   customThemes: CustomThemeRecord[];
   timerFont?: TimerFontId;
+  previewResetToken?: number;
   initialEditThemeId?: string | null;
   initialDuplicateFromId?: string | null;
   busy?: boolean;
@@ -321,6 +348,7 @@ export interface ThemeStudioViewProps {
 export function ThemeStudioView({
   customThemes,
   timerFont,
+  previewResetToken = 0,
   initialEditThemeId = null,
   initialDuplicateFromId = null,
   busy = false,
@@ -376,10 +404,21 @@ export function ThemeStudioView({
   const importInputRef = useRef<HTMLInputElement>(null);
 
   const lastAppliedJumpRef = useRef<string | null>(initialJump.matchedJumpKey);
+  const lastPreviewResetTokenRef = useRef(previewResetToken);
   const previewWholeAppRef = useRef(previewWholeApp);
   previewWholeAppRef.current = previewWholeApp;
   const onPreviewDraftRef = useRef(onPreviewDraft);
   onPreviewDraftRef.current = onPreviewDraft;
+
+  useEffect(() => {
+    if (previewResetToken !== lastPreviewResetTokenRef.current) {
+      lastPreviewResetTokenRef.current = previewResetToken;
+      if (previewWholeAppRef.current) {
+        setPreviewWholeApp(false);
+        previewWholeAppRef.current = false;
+      }
+    }
+  }, [previewResetToken]);
 
   useEffect(() => {
     return () => {
@@ -392,11 +431,12 @@ export function ThemeStudioView({
   useEffect(() => {
     if (!previewWholeApp) return;
     function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape" && !event.defaultPrevented) {
-        setPreviewWholeApp(false);
-        previewWholeAppRef.current = false;
-        onPreviewDraftRef.current(null);
-      }
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (document.querySelector("dialog[open]") !== null) return;
+      if (document.activeElement instanceof HTMLSelectElement) return;
+      setPreviewWholeApp(false);
+      previewWholeAppRef.current = false;
+      onPreviewDraftRef.current(null);
     }
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
@@ -451,6 +491,42 @@ export function ThemeStudioView({
 
   const controlsDisabled = busy || saving;
 
+  const isDirty =
+    draft.name !== baseline.name ||
+    draft.author !== baseline.author ||
+    draft.base !== baseline.base ||
+    CORE_KEYS.some(
+      (key) =>
+        draft.colors[key] !== baseline.colors[key] ||
+        draft.hexInputs[key].trim().toUpperCase() !== baseline.colors[key],
+    ) ||
+    SWATCH_KEYS.some(
+      (key) =>
+        draft.swatches[key] !== baseline.swatches[key] ||
+        draft.hexInputs[key].trim().toUpperCase() !== baseline.swatches[key],
+    );
+
+  const canvasLum = relativeLuminance(draft.colors["--canvas-bg"]);
+  const hasPolarityMismatch =
+    (draft.base === "light" && canvasLum < 0.35) || (draft.base === "dark" && canvasLum > 0.5);
+
+  const handleSaveRef = useRef<() => void>(() => {});
+  handleSaveRef.current = () => {
+    if (!controlsDisabled) void handleSave(false);
+  };
+
+  useEffect(() => {
+    function handleSaveShortcut(event: KeyboardEvent) {
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "s") {
+        if (document.querySelector("dialog[open]") !== null) return;
+        event.preventDefault();
+        handleSaveRef.current();
+      }
+    }
+    window.addEventListener("keydown", handleSaveShortcut);
+    return () => window.removeEventListener("keydown", handleSaveShortcut);
+  }, []);
+
   function emitDraftIfPreviewing(nextDraft: StudioDraft, activePreview = previewWholeApp) {
     if (activePreview) {
       onPreviewDraft(draftToCustomRecord(nextDraft));
@@ -472,7 +548,9 @@ export function ThemeStudioView({
 
   function handleSelectSavedTheme(themeId: string) {
     if (!themeId) {
-      applyLoadedState(draftFromStarter(draft.starterKey));
+      applyLoadedState(
+        draftFromStarter(draft.starterKey || (draft.base === "light" ? "blank-light" : "blank-dark")),
+      );
       return;
     }
     const target = customThemes.find((t) => t.id === themeId);
@@ -491,6 +569,7 @@ export function ThemeStudioView({
     const nextDraft: StudioDraft = {
       ...draft,
       editingThemeId: null,
+      starterKey: "",
       name: copyName,
       colors,
       swatches,
@@ -509,14 +588,34 @@ export function ThemeStudioView({
   }
 
   function handleBaseChange(nextBase: "dark" | "light") {
-    const nextDraft: StudioDraft = { ...draft, base: nextBase };
+    const nextDraft: StudioDraft = { ...draft, base: nextBase, starterKey: "" };
     setDraft(nextDraft);
+    emitDraftIfPreviewing(nextDraft);
+  }
+
+  function handleApplyPolaritySurfaces() {
+    const baseDefaults = getBuiltinTheme(draft.base) ?? getBuiltinTheme("dark")!;
+    const nextColors: Record<CoreColorTokenKey, string> = {
+      ...resolveTokenMap(CORE_KEYS, baseDefaults.colors, baseDefaults.colors),
+      "--accent": draft.colors["--accent"],
+    };
+    const nextDraft: StudioDraft = {
+      ...draft,
+      starterKey: "",
+      colors: nextColors,
+      hexInputs: buildHexInputs(nextColors, draft.swatches),
+    };
+    setDraft(nextDraft);
+    setValidationError(null);
     emitDraftIfPreviewing(nextDraft);
   }
 
   function handleTokenPicker(section: TokenSection, key: ThemeTokenKey, value: string) {
     const normalized = value.toUpperCase();
-    const nextDraft = setTokenValue(draft, section, key, normalized, normalized);
+    const nextDraft = {
+      ...setTokenValue(draft, section, key, normalized, normalized),
+      starterKey: "",
+    };
     setDraft(nextDraft);
     setValidationError(null);
     emitDraftIfPreviewing(nextDraft);
@@ -524,7 +623,10 @@ export function ThemeStudioView({
 
   function handleTokenHexInput(section: TokenSection, key: ThemeTokenKey, raw: string) {
     const normalized = normalizeHex(raw);
-    const nextDraft = setTokenValue(draft, section, key, raw, normalized);
+    const nextDraft = {
+      ...setTokenValue(draft, section, key, raw, normalized),
+      starterKey: "",
+    };
     setDraft(nextDraft);
     setValidationError(null);
     if (normalized) {
@@ -595,7 +697,7 @@ export function ThemeStudioView({
       setValidationError("Enter a theme name before saving.");
       return null;
     }
-    if (rawName.length > MAX_THEME_NAME_LEN) {
+    if (charCount(rawName) > MAX_THEME_NAME_LEN) {
       setValidationError(`Theme name must be ${MAX_THEME_NAME_LEN} characters or fewer.`);
       return null;
     }
@@ -625,9 +727,10 @@ export function ThemeStudioView({
         ? withCopySuffix(rawName)
         : rawName;
 
+    const trimmedAuthor = draft.author.trim();
     return {
       name: finalName,
-      author: draft.author.trim() || null,
+      author: trimmedAuthor ? truncateChars(trimmedAuthor, 64) : null,
       base: draft.base,
       colors: normalizedColors,
       swatches: normalizedSwatches,
@@ -790,7 +893,9 @@ export function ThemeStudioView({
                   if (e.target.value) handleSelectStarter(e.target.value);
                 }}
               >
-                {draft.editingThemeId && <option value="">Choose starter...</option>}
+                {(draft.editingThemeId || !draft.starterKey) && (
+                  <option value="">Choose starter...</option>
+                )}
                 <optgroup label="Blank">
                   <option value="blank-dark">Blank Dark</option>
                   <option value="blank-light">Blank Light</option>
@@ -819,7 +924,11 @@ export function ThemeStudioView({
                 type="button"
                 className="focus-btn"
                 disabled={controlsDisabled}
-                onClick={() => handleSelectStarter(draft.starterKey)}
+                onClick={() =>
+                  handleSelectStarter(
+                    draft.starterKey || (draft.base === "light" ? "blank-light" : "blank-dark"),
+                  )
+                }
               >
                 + New theme
               </button>
@@ -831,12 +940,6 @@ export function ThemeStudioView({
               >
                 Duplicate
               </button>
-              <ConfirmButton
-                label="Delete"
-                confirmLabel="Confirm delete"
-                disabled={!draft.editingThemeId || controlsDisabled}
-                onConfirm={() => void handleDelete()}
-              />
             </div>
 
             {(onImportThemeFile || onExportThemeFile) && (
@@ -866,6 +969,9 @@ export function ThemeStudioView({
                     type="button"
                     className="focus-btn-quiet"
                     disabled={!draft.editingThemeId || controlsDisabled}
+                    data-tip={
+                      !draft.editingThemeId ? "Save this theme before exporting" : undefined
+                    }
                     onClick={() => void handleExport()}
                   >
                     Export
@@ -889,7 +995,6 @@ export function ThemeStudioView({
                 type="text"
                 autoComplete="off"
                 className="focus-input"
-                maxLength={MAX_THEME_NAME_LEN}
                 placeholder="e.g. Matcha Notes"
                 disabled={controlsDisabled}
                 value={draft.name}
@@ -911,7 +1016,6 @@ export function ThemeStudioView({
                 type="text"
                 autoComplete="off"
                 className="focus-input"
-                maxLength={64}
                 placeholder="Your name"
                 disabled={controlsDisabled}
                 value={draft.author}
@@ -926,12 +1030,24 @@ export function ThemeStudioView({
 
           <div className="mt-3">
             <span className="block section-lbl mb-1">Base polarity</span>
-            <Segmented
-              label="Base polarity"
-              options={BASE_OPTIONS}
-              value={draft.base}
-              onChange={handleBaseChange}
-            />
+            <div className="flex flex-wrap items-center gap-2.5">
+              <Segmented
+                label="Base polarity"
+                options={BASE_OPTIONS}
+                value={draft.base}
+                onChange={handleBaseChange}
+              />
+              {hasPolarityMismatch && (
+                <button
+                  type="button"
+                  className="focus-btn-quiet"
+                  disabled={controlsDisabled}
+                  onClick={handleApplyPolaritySurfaces}
+                >
+                  Apply {draft.base === "light" ? "Light" : "Dark"} surfaces
+                </button>
+              )}
+            </div>
           </div>
         </section>
 
@@ -1003,9 +1119,47 @@ export function ThemeStudioView({
             ))}
           </div>
         </section>
+      </div>
 
-        {/* Actions */}
-        <section className="focus-settings-divider focus-studio-actions-bar" aria-label="Save actions">
+      {/* RIGHT COLUMN: PINNED LIVE COLOR PREVIEW PANEL & ACTIONS */}
+      <div className="focus-studio-preview-col">
+        <LiveColorPreviewPanel
+          name={draft.name}
+          base={draft.base}
+          colors={previewColors}
+          swatches={previewSwatches}
+          fallbackColors={draft.colors}
+          fallbackSwatches={draft.swatches}
+          timerFont={timerFont}
+        />
+
+        <label className="focus-studio-preview-toggle">
+          <span className="focus-chk">
+            <input
+              type="checkbox"
+              checked={previewWholeApp}
+              disabled={controlsDisabled}
+              onChange={(e) => handleToggleWholeAppPreview(e.target.checked)}
+            />
+            <span className="focus-chk-box" aria-hidden="true" />
+          </span>
+          <span>Preview across whole app</span>
+          {previewWholeApp && (
+            <span className="ms-auto text-[0.6875rem] text-[var(--text-muted)]">Esc</span>
+          )}
+        </label>
+
+        <section className="focus-studio-actions-card" aria-label="Save actions">
+          <div className="focus-studio-actions-status">
+            <span className="text-[0.75rem] text-[var(--text-muted)]">
+              {isDirty
+                ? "Unsaved changes"
+                : draft.editingThemeId
+                  ? "All changes saved"
+                  : "New theme draft"}
+            </span>
+            <span className="text-[0.6875rem] text-[var(--text-muted)]">Ctrl+S</span>
+          </div>
           {validationError && (
             <p className="focus-studio-error" role="alert">
               {validationError}
@@ -1028,39 +1182,25 @@ export function ThemeStudioView({
             >
               Save as copy
             </button>
+          </div>
+          <div className="focus-studio-actions-secondary">
             <button
               type="button"
               className="focus-btn-quiet"
-              disabled={controlsDisabled}
+              disabled={controlsDisabled || (!isDirty && !previewWholeApp)}
               onClick={handleCancelEdits}
             >
               Cancel / Reset edits
             </button>
+            <ConfirmButton
+              label="Delete"
+              confirmLabel="Confirm delete"
+              quiet
+              disabled={!draft.editingThemeId || controlsDisabled}
+              onConfirm={() => void handleDelete()}
+            />
           </div>
         </section>
-      </div>
-
-      {/* RIGHT COLUMN: PINNED LIVE COLOR PREVIEW PANEL */}
-      <div className="focus-studio-preview-col">
-        <LiveColorPreviewPanel
-          name={draft.name}
-          base={draft.base}
-          colors={previewColors}
-          swatches={previewSwatches}
-          fallbackColors={draft.colors}
-          fallbackSwatches={draft.swatches}
-          timerFont={timerFont}
-        />
-
-        <label className="focus-studio-preview-toggle">
-          <input
-            type="checkbox"
-            checked={previewWholeApp}
-            disabled={controlsDisabled}
-            onChange={(e) => handleToggleWholeAppPreview(e.target.checked)}
-          />
-          <span>Preview across whole app</span>
-        </label>
       </div>
     </div>
   );

@@ -23,10 +23,13 @@ pub fn update_appearance_settings<R: Runtime>(
     state: State<'_, AppState>,
     input: UpdateAppearanceInput,
 ) -> Result<AppearanceSettings, CommandError> {
-    let updated = {
+    let (updated, rgb) = {
         let db = state.lock_db()?;
-        appearance_repo::update_appearance_settings(db.conn(), input)?
+        let updated = appearance_repo::update_appearance_settings(db.conn(), input)?;
+        let rgb = appearance_repo::resolve_active_canvas_rgb(db.conn());
+        (updated, rgb)
     };
+    crate::desktop::sync_window_backgrounds(&app, rgb);
     let _ = app.emit("appearance:changed", &updated);
     Ok(updated)
 }
@@ -60,10 +63,14 @@ pub fn update_custom_theme<R: Runtime>(
     theme_id: String,
     input: SaveCustomThemeInput,
 ) -> Result<CustomThemeRecord, CommandError> {
-    let (updated, appearance) = {
+    let (updated, appearance, rgb) = {
         let db = state.lock_db()?;
-        appearance_repo::update_custom_theme(db.conn(), &theme_id, input)?
+        let (updated, appearance) =
+            appearance_repo::update_custom_theme(db.conn(), &theme_id, input)?;
+        let rgb = appearance_repo::resolve_active_canvas_rgb(db.conn());
+        (updated, appearance, rgb)
     };
+    crate::desktop::sync_window_backgrounds(&app, rgb);
     let _ = app.emit("themes:changed", ());
     let _ = app.emit("appearance:changed", &appearance);
     Ok(updated)
@@ -75,10 +82,13 @@ pub fn delete_custom_theme<R: Runtime>(
     state: State<'_, AppState>,
     theme_id: String,
 ) -> Result<AppearanceSettings, CommandError> {
-    let appearance = {
+    let (appearance, rgb) = {
         let db = state.lock_db()?;
-        appearance_repo::delete_custom_theme(db.conn(), &theme_id)?
+        let appearance = appearance_repo::delete_custom_theme(db.conn(), &theme_id)?;
+        let rgb = appearance_repo::resolve_active_canvas_rgb(db.conn());
+        (appearance, rgb)
     };
+    crate::desktop::sync_window_backgrounds(&app, rgb);
     let _ = app.emit("themes:changed", ());
     let _ = app.emit("appearance:changed", &appearance);
     Ok(appearance)
@@ -91,10 +101,14 @@ pub fn import_custom_theme_file<R: Runtime>(
     file_name: String,
     raw_json: String,
 ) -> Result<CustomThemeRecord, CommandError> {
-    let (imported, updated_appearance) = {
+    let (imported, updated_appearance, rgb) = {
         let db = state.lock_db()?;
-        appearance_repo::import_custom_theme_file(db.conn(), &file_name, &raw_json)?
+        let (imported, updated_appearance) =
+            appearance_repo::import_custom_theme_file(db.conn(), &file_name, &raw_json)?;
+        let rgb = appearance_repo::resolve_active_canvas_rgb(db.conn());
+        (imported, updated_appearance, rgb)
     };
+    crate::desktop::sync_window_backgrounds(&app, rgb);
     let _ = app.emit("themes:changed", ());
     if let Some(appearance) = updated_appearance {
         let _ = app.emit("appearance:changed", &appearance);

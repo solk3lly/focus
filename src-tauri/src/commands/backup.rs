@@ -40,22 +40,40 @@ fn maybe_restore_themes_and_emit<R: Runtime>(
     if themes.is_none() && active_theme.is_none() && appearance.is_none() {
         return;
     }
-    let restored = state.lock_db().ok().and_then(|db| {
-        appearance_repo::restore_db_themes_and_appearance_from_backup(
+    let restored = match state.lock_db() {
+        Ok(db) => match appearance_repo::restore_db_themes_and_appearance_from_backup(
             db.conn(),
             themes.as_deref(),
             active_theme.as_deref(),
             appearance.as_ref(),
             apply_appearance,
-        )
-        .ok()
-    });
-    if let Some(updated_appearance) = restored {
-        if let Some(ref settings) = updated_appearance {
-            let _ = app.emit("appearance:changed", settings);
+        ) {
+            Ok(updated) => {
+                let rgb = appearance_repo::resolve_active_canvas_rgb(db.conn());
+                drop(db);
+                desktop::sync_window_backgrounds(app, rgb);
+                Some(updated)
+            }
+            Err(err) => {
+                tauri_plugin_log::log::warn!(
+                    "Failed restoring themes/appearance from backup: {err}"
+                );
+                None
+            }
+        },
+        Err(err) => {
+            tauri_plugin_log::log::warn!(
+                "Failed locking DB to restore themes/appearance from backup: {err}"
+            );
+            None
         }
+    };
+    if let Some(updated_appearance) = restored {
         if themes.is_some() {
             let _ = app.emit("themes:changed", ());
+        }
+        if let Some(ref settings) = updated_appearance {
+            let _ = app.emit("appearance:changed", settings);
         }
     }
 }

@@ -40,6 +40,7 @@ export interface AppearanceTabProps {
   onSelectTheme: (themeId: string, installedOverride?: CustomThemeRecord[]) => void;
   onRefreshThemes: () => Promise<CustomThemeRecord[]>;
   onPreviewChange: (draft: AppearancePreviewDraft | null) => void;
+  previewActive?: boolean;
   onNotify: (message: string) => void;
   onError: (message: string) => void;
 }
@@ -54,11 +55,13 @@ export function AppearanceTab({
   onSelectTheme,
   onRefreshThemes,
   onPreviewChange,
+  previewActive,
   onNotify,
   onError,
 }: AppearanceTabProps) {
   const [subView, setSubView] = useState<AppearanceSubView>("themes");
   const [previewThemeId, setPreviewThemeId] = useState<string | null>(null);
+  const [previewResetToken, setPreviewResetToken] = useState(0);
   const [studioEditThemeId, setStudioEditThemeId] = useState<string | null>(null);
   const [studioDuplicateFromId, setStudioDuplicateFromId] = useState<string | null>(null);
 
@@ -66,6 +69,7 @@ export function AppearanceTab({
   const previewThemeIdRef = useRef(previewThemeId);
   previewThemeIdRef.current = previewThemeId;
   const prevActiveThemeIdRef = useRef(appearance.activeThemeId);
+  const prevExternalPreviewActiveRef = useRef(previewActive);
   const onPreviewChangeRef = useRef(onPreviewChange);
   onPreviewChangeRef.current = onPreviewChange;
 
@@ -77,6 +81,15 @@ export function AppearanceTab({
       }
     };
   }, []);
+
+  useEffect(() => {
+    if (prevExternalPreviewActiveRef.current && previewActive === false) {
+      setPreviewThemeId(null);
+      previewActiveRef.current = false;
+      setPreviewResetToken((token) => token + 1);
+    }
+    prevExternalPreviewActiveRef.current = previewActive;
+  }, [previewActive]);
 
   useEffect(() => {
     if (prevActiveThemeIdRef.current !== appearance.activeThemeId) {
@@ -210,6 +223,7 @@ export function AppearanceTab({
           onUpdateAppearance={onUpdateAppearance}
           onEditCustomTheme={handleEditCustomTheme}
           onDuplicateCustomTheme={handleDuplicateCustomTheme}
+          onOpenStudio={() => handleSubViewChange("studio")}
         />
       )}
 
@@ -217,6 +231,7 @@ export function AppearanceTab({
         <ThemeStudioView
           customThemes={customThemes}
           timerFont={appearance.timerFont}
+          previewResetToken={previewResetToken}
           initialEditThemeId={studioEditThemeId}
           initialDuplicateFromId={studioDuplicateFromId}
           onCreateTheme={handleCreateTheme}

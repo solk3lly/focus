@@ -475,4 +475,178 @@ describe("ThemeStudioView", () => {
       expect(nameInput).toHaveValue("Midnight Tea");
     });
   });
+
+  it("preserves rgb(), hsl(), and #RRGGBBAA colors from imported custom themes instead of resetting to defaults", async () => {
+    const user = userEvent.setup();
+    const cssColorTheme: CustomThemeRecord = {
+      ...SAVED_CUSTOM_THEME,
+      id: "custom:css-colors.focustheme",
+      name: "CSS Color Pack",
+      colors: {
+        "--canvas-bg": "rgb(30, 40, 50)",
+        "--accent": "hsl(150, 40%, 60%)",
+        "--surface": "#112233CC",
+        "--text-primary": "#EEFF",
+      },
+      swatches: {
+        "--swatch-1": "rgb(100, 150, 200)",
+        "--swatch-2": "hsl(180, 50%, 50%)",
+      },
+    };
+    const onUpdateTheme = vi.fn(async (id: string, input: SaveCustomThemeInput) => ({
+      ...cssColorTheme,
+      ...input,
+      id,
+      author: input.author ?? null,
+    }));
+
+    render(
+      <ThemeStudioView
+        customThemes={[cssColorTheme]}
+        initialEditThemeId={cssColorTheme.id}
+        onCreateTheme={vi.fn()}
+        onUpdateTheme={onUpdateTheme}
+        onDeleteTheme={vi.fn()}
+        onPreviewDraft={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole("textbox", { name: /canvas background hex/i })).toHaveValue("#1E2832");
+    expect(screen.getByRole("textbox", { name: /accent color hex/i })).toHaveValue("#70C299");
+    expect(screen.getByRole("textbox", { name: /card \/ surface hex/i })).toHaveValue("#112233");
+    expect(screen.getByRole("textbox", { name: /primary text hex/i })).toHaveValue("#EEEEFF");
+    expect(screen.getByRole("textbox", { name: /swatch 1 hex/i })).toHaveValue("#6496C8");
+    expect(screen.getByRole("textbox", { name: /swatch 2 hex/i })).toHaveValue("#40BFBF");
+
+    await user.click(screen.getByRole("button", { name: /^save theme$/i }));
+    await waitFor(() => {
+      expect(onUpdateTheme).toHaveBeenCalledWith(
+        cssColorTheme.id,
+        expect.objectContaining({
+          colors: expect.objectContaining({
+            "--canvas-bg": "#1E2832",
+            "--accent": "#70C299",
+            "--surface": "#112233",
+            "--text-primary": "#EEEEFF",
+          }),
+        }),
+      );
+    });
+  });
+
+  it("resets starter dropdown after duplicating or editing so the same starter can be reloaded", async () => {
+    const user = userEvent.setup();
+    render(
+      <ThemeStudioView
+        customThemes={[SAVED_CUSTOM_THEME]}
+        initialEditThemeId={SAVED_CUSTOM_THEME.id}
+        onCreateTheme={vi.fn()}
+        onUpdateTheme={vi.fn()}
+        onDeleteTheme={vi.fn()}
+        onPreviewDraft={vi.fn()}
+      />,
+    );
+
+    const starterSelect = screen.getByLabelText(/starter template/i) as HTMLSelectElement;
+    await user.click(screen.getByRole("button", { name: /^duplicate$/i }));
+    expect(starterSelect.value).toBe("");
+
+    // Selecting Blank Dark now fires onChange and loads Blank Dark colors
+    await user.selectOptions(starterSelect, "blank-dark");
+    expect(starterSelect.value).toBe("blank-dark");
+    expect(screen.getByRole("textbox", { name: /accent color hex/i })).toHaveValue("#DF7443");
+
+    // Editing accent clears starterKey so re-selecting Blank Dark resets cleanly
+    const accentHex = screen.getByRole("textbox", { name: /accent color hex/i });
+    await user.clear(accentHex);
+    await user.type(accentHex, "#123456");
+    expect(starterSelect.value).toBe("");
+
+    await user.selectOptions(starterSelect, "blank-dark");
+    expect(accentHex).toHaveValue("#DF7443");
+  });
+
+  it("counts Unicode characters (emojis) rather than UTF-16 code units for the 64-char name limit", async () => {
+    const user = userEvent.setup();
+    const onCreateTheme = vi.fn(async (input: SaveCustomThemeInput) => makeCreatedRecord(input));
+
+    render(
+      <ThemeStudioView
+        customThemes={[]}
+        onCreateTheme={onCreateTheme}
+        onUpdateTheme={vi.fn()}
+        onDeleteTheme={vi.fn()}
+        onPreviewDraft={vi.fn()}
+      />,
+    );
+
+    const nameInput = screen.getByLabelText(/theme name/i);
+    const valid64Emojis = "🌸".repeat(64);
+    expect(valid64Emojis.length).toBe(128);
+    fireEvent.change(nameInput, { target: { value: valid64Emojis } });
+
+    await user.click(screen.getByRole("button", { name: /^save theme$/i }));
+    await waitFor(() => {
+      expect(onCreateTheme).toHaveBeenCalledWith(expect.objectContaining({ name: valid64Emojis }));
+    });
+
+    // 65 emojis must fail validation cleanly
+    fireEvent.change(nameInput, { target: { value: "🌸".repeat(65) } });
+    await user.click(screen.getByRole("button", { name: /^save theme$/i }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/64 characters or fewer/i);
+  });
+
+  it("tracks dirty state, supports Ctrl+S save, offers polarity surface helper, and isolates ConfirmButton Escape from preview", async () => {
+    const user = userEvent.setup();
+    const onCreateTheme = vi.fn(async (input: SaveCustomThemeInput) => makeCreatedRecord(input));
+    const onUpdateTheme = vi.fn(async (id: string, input: SaveCustomThemeInput) => ({
+      ...SAVED_CUSTOM_THEME,
+      ...input,
+      id,
+      author: input.author ?? null,
+    }));
+    const onPreviewDraft = vi.fn<(draft: CustomThemeRecord | null) => void>();
+
+    render(
+      <ThemeStudioView
+        customThemes={[SAVED_CUSTOM_THEME]}
+        initialEditThemeId={SAVED_CUSTOM_THEME.id}
+        onCreateTheme={onCreateTheme}
+        onUpdateTheme={onUpdateTheme}
+        onDeleteTheme={vi.fn()}
+        onPreviewDraft={onPreviewDraft}
+      />,
+    );
+
+    // Clean initial state disables Cancel / Reset edits
+    expect(screen.getByText("All changes saved")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /cancel \/ reset edits/i })).toBeDisabled();
+
+    // Flipping dark theme to Light surfaces the "Apply Light surfaces" helper while preserving --accent
+    const polarityGroup = screen.getByRole("group", { name: /base polarity/i });
+    await user.click(within(polarityGroup).getByRole("button", { name: "Light" }));
+    expect(screen.getByText("Unsaved changes")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /cancel \/ reset edits/i })).toBeEnabled();
+
+    await user.click(screen.getByRole("button", { name: /apply light surfaces/i }));
+    expect(screen.getByRole("textbox", { name: /canvas background hex/i })).toHaveValue("#F4F2ED");
+    expect(screen.getByRole("textbox", { name: /accent color hex/i })).toHaveValue("#8CCBC2");
+
+    // Pressing Escape on armed Delete disarms Delete WITHOUT killing whole-app preview
+    const previewCheckbox = screen.getByRole("checkbox", { name: /preview across whole app/i });
+    await user.click(previewCheckbox);
+    expect(previewCheckbox).toBeChecked();
+
+    await user.click(screen.getByRole("button", { name: /^delete$/i }));
+    const confirmDelete = screen.getByRole("button", { name: /confirm delete/i });
+    fireEvent.keyDown(confirmDelete, { key: "Escape" });
+    expect(screen.getByRole("button", { name: /^delete$/i })).toBeInTheDocument();
+    expect(previewCheckbox).toBeChecked();
+
+    // Ctrl+S triggers save directly
+    fireEvent.keyDown(window, { key: "s", ctrlKey: true });
+    await waitFor(() => {
+      expect(onUpdateTheme).toHaveBeenCalledTimes(1);
+    });
+  });
 });

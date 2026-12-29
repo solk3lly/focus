@@ -273,6 +273,8 @@ export function resolveAppearancePayload(
   return {
     themeId,
     base,
+    accentOverride: settings.accentOverride,
+    updatedAt: settings.updatedAt,
     colors,
     swatches,
     derived: {

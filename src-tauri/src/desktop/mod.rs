@@ -37,7 +37,7 @@ pub use windows::{
     apply_main_zoom, capture_main_window_state, clamp_zoom_factor, is_float_window_open,
     persist_main_window_state, remember_float_position, replace_float_with_main,
     restore_main_window_state, reveal_main_window, set_float_expanded, should_notify_completion,
-    show_main_window, toggle_float_window, MainWindowState,
+    show_main_window, sync_window_backgrounds, toggle_float_window, MainWindowState,
 };
 
 static BACKGROUND_SHUTDOWN: std::sync::atomic::AtomicBool =

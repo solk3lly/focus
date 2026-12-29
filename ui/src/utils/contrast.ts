@@ -258,7 +258,7 @@ export function generateMatchingPastelSwatches(
   accentHex: string,
   base: "dark" | "light",
 ): Record<SwatchTokenKey, string> {
-  const rgb = parseHexRgb(accentHex);
+  const rgb = parseColorRgb(accentHex);
   const [baseHue, baseSat] = rgb ? rgbToHsl(rgb[0], rgb[1], rgb[2]) : [210, 0.45];
   const anchorHue = baseSat < 0.08 ? 210 : baseHue;
   const sat = base === "dark" ? 0.56 : 0.36;

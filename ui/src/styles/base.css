@@ -90,6 +90,11 @@
   font-variant-numeric: tabular-nums;
 }
 
+.focus-timer-font {
+  font-family: var(--font-timer);
+  font-variant-numeric: tabular-nums;
+}
+
 /*
  * Text styles. Headings are 14px semibold in the main colour, labels and
  * descriptions 13px in the second colour. The muted colour is only for details

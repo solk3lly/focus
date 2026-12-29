@@ -275,20 +275,22 @@ export function LiveColorPreviewPanel({
 
           <pre className="focus-studio-mini-code" aria-hidden="true">
             <code>
-              <span style={{ color: "var(--preview-swatch-3)" }}>const</span>{" "}
-              <span style={{ color: "var(--preview-swatch-1)" }}>plan</span>{" "}
+              <span style={{ color: "var(--preview-accent-fg)", fontWeight: 500 }}>const</span>{" "}
+              <span style={{ color: "var(--preview-swatch-1)" }}>plan</span>
+              <span style={{ color: "var(--preview-text-muted)" }}>:</span>{" "}
+              <span style={{ color: "var(--preview-swatch-3)" }}>FocusPlan</span>{" "}
               <span style={{ color: "var(--preview-text-muted)" }}>=</span>{" "}
               {"{\n  "}
               <span style={{ color: "var(--preview-swatch-2)" }}>minutes</span>
               <span style={{ color: "var(--preview-text-muted)" }}>:</span>{" "}
-              <span style={{ color: "var(--preview-swatch-4)" }}>25</span>
+              <span style={{ color: "var(--preview-swatch-7)" }}>25</span>
               <span style={{ color: "var(--preview-text-muted)" }}>,</span>
               {"\n  "}
               <span style={{ color: "var(--preview-swatch-2)" }}>topic</span>
               <span style={{ color: "var(--preview-text-muted)" }}>:</span>{" "}
               <span style={{ color: "var(--preview-swatch-5)" }}>"Deep work"</span>
               {"\n}; "}
-              <span style={{ color: "var(--preview-text-muted)" }}>// active</span>
+              <span style={{ color: "var(--preview-text-muted)", fontStyle: "italic" }}>// active</span>
             </code>
           </pre>
         </div>

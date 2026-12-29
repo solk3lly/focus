@@ -90,6 +90,7 @@ export function App() {
   });
   const [isFloatWindow] = useState(isCompanionWindow);
   const [screen, setScreen] = useState<AppScreen>("today");
+  const [initialSettingsTab, setInitialSettingsTab] = useState<"appearance" | null>(null);
   const [selectedRoadmapId, setSelectedRoadmapId] = useState<string | null>(null);
   const [initialRoadmapTopicId, setInitialRoadmapTopicId] = useState<string | null>(null);
   const [initialRoadmapTab, setInitialRoadmapTab] = useState<"list" | "notes" | null>(null);
@@ -126,6 +127,8 @@ export function App() {
   } | null>(null);
   const appearanceRef = useRef<AppearanceSettings>(appearance);
   appearanceRef.current = appearance;
+  const cachedPayloadRef = useRef<ResolvedAppearancePayload | null>(cachedPayload);
+  cachedPayloadRef.current = cachedPayload;
   const customThemesRef = useRef<CustomThemeRecord[]>(customThemes);
   customThemesRef.current = customThemes;
   const previewDraftRef = useRef(previewDraft);
@@ -154,15 +157,20 @@ export function App() {
 
   const baseTheme: "light" | "dark" = effectivePayload.base;
 
+  const persistedBase: "light" | "dark" = useMemo(
+    () => (cachedPayload ?? resolveAppearancePayload(appearance, customThemes)).base,
+    [appearance, cachedPayload, customThemes],
+  );
+
   const nextThemeLabel = useMemo(() => {
     const targetId =
-      baseTheme === "dark" ? appearance.defaultLightThemeId : appearance.defaultDarkThemeId;
+      persistedBase === "dark" ? appearance.defaultLightThemeId : appearance.defaultDarkThemeId;
     const builtin = getBuiltinTheme(targetId);
     const custom = builtin ? undefined : customThemes.find((t) => t.id === targetId);
     const targetName = getThemeDisplayName(targetId, customThemes);
     const targetBase = builtin?.base ?? custom?.base ?? "dark";
     return `${targetName} (${targetBase === "light" ? "Light" : "Dark"})`;
-  }, [appearance.defaultDarkThemeId, appearance.defaultLightThemeId, baseTheme, customThemes]);
+  }, [appearance.defaultDarkThemeId, appearance.defaultLightThemeId, persistedBase, customThemes]);
 
   useEffect(() => {
     applyAppearanceToDocument(effectivePayload);
@@ -215,6 +223,7 @@ export function App() {
       }
       appearanceRef.current = nextAppearance;
       setAppearance(nextAppearance);
+      cachedPayloadRef.current = null;
       setCachedPayload(null);
       const nextPayload = resolveAppearancePayload(nextAppearance, nextThemes);
       persistAppearanceCache(nextPayload);
@@ -300,10 +309,17 @@ export function App() {
 
   const toggleBaseTheme = useCallback(() => {
     const current = appearanceRef.current;
+    if (previewDraftRef.current) {
+      previewDraftRef.current = null;
+      setPreviewDraft(null);
+    }
+    const currentBase =
+      cachedPayloadRef.current?.base ??
+      resolveAppearancePayload(current, customThemesRef.current).base;
     const targetId =
-      baseTheme === "dark" ? current.defaultLightThemeId : current.defaultDarkThemeId;
+      currentBase === "dark" ? current.defaultLightThemeId : current.defaultDarkThemeId;
     void updateAppearance({ activeThemeId: targetId });
-  }, [baseTheme, updateAppearance]);
+  }, [updateAppearance]);
 
   useEffect(() => {
     try {
@@ -536,24 +552,42 @@ export function App() {
       if (e.key === APPEARANCE_CACHE_KEY && e.newValue) {
         const cached = readAppearanceCache();
         if (!cached) return;
+        const themeKnownLocally =
+          Boolean(getBuiltinTheme(cached.themeId)) ||
+          customThemesRef.current.some((t) => t.id === cached.themeId);
+        // Ignore stale or duplicate storage echoes when a canonical revision is already newer/equal.
+        if (
+          themeKnownLocally &&
+          cached.updatedAt &&
+          appearanceRef.current.updatedAt &&
+          cached.updatedAt <= appearanceRef.current.updatedAt
+        ) {
+          return;
+        }
         appearanceMutationSeqRef.current += 1;
         const next: AppearanceSettings = {
           ...appearanceRef.current,
           activeThemeId: cached.themeId,
+          accentOverride:
+            cached.accentOverride !== undefined
+              ? cached.accentOverride
+              : appearanceRef.current.accentOverride,
           uiFont: cached.uiFont,
           timerFont: cached.timerFont,
           density: cached.density,
           surfaceContrast: cached.surfaceContrast,
           sidebarStyle: cached.sidebarStyle,
-          ...(cached.base === "light"
-            ? { defaultLightThemeId: cached.themeId }
-            : { defaultDarkThemeId: cached.themeId }),
+          updatedAt: cached.updatedAt ?? appearanceRef.current.updatedAt,
         };
         appearanceRef.current = next;
         setAppearance(next);
-        setCachedPayload(cached);
+        const nextCached = themeKnownLocally ? null : cached;
+        cachedPayloadRef.current = nextCached;
+        setCachedPayload(nextCached);
         if (!previewDraftRef.current) {
-          applyAppearanceToDocument(cached);
+          applyAppearanceToDocument(
+            themeKnownLocally ? resolveAppearancePayload(next, customThemesRef.current) : cached,
+          );
         }
       }
     };
@@ -640,6 +674,13 @@ export function App() {
           register(
             api.onAppearanceChanged((incoming) => {
               if (!mounted || !incoming || typeof incoming.activeThemeId !== "string") return;
+              if (
+                incoming.activeThemeId.startsWith("custom:") &&
+                !customThemesRef.current.some((t) => t.id === incoming.activeThemeId)
+              ) {
+                void syncAppearanceFromDesktop();
+                return;
+              }
               commitAppearance(incoming, { bumpSeq: true });
             }),
           ),
@@ -1036,7 +1077,8 @@ export function App() {
         timerRunning={Boolean(timer?.isRunning)}
         timerDisplaySecs={displaySecs}
         onGoToToday={() => navigateTo("today", null)}
-        theme={baseTheme}
+        theme={persistedBase}
+        nextThemeLabel={nextThemeLabel}
         onToggleTheme={toggleBaseTheme}
         onToggleFloat={() => void handleToggleFloat()}
         onOpenAnalytics={() => navigateTo("analytics", null)}
@@ -1252,6 +1294,8 @@ export function App() {
         {screen === "settings" && (
           <SettingsScreen
             settings={settings}
+            initialTab={initialSettingsTab}
+            onConsumeInitialTab={() => setInitialSettingsTab(null)}
             timerActive={Boolean(timer && timer.phase !== "idle")}
             appearance={appearance}
             customThemes={customThemes}
@@ -1267,6 +1311,7 @@ export function App() {
               return list;
             }}
             onPreviewChange={setPreviewDraft}
+            previewActive={previewDraft !== null}
             streakPrefs={streakPrefs}
             onStreakPrefsChange={setStreakPrefs}
             onDirtyChange={setSettingsDirty}
@@ -1348,9 +1393,13 @@ export function App() {
             .then(() => pushToast("Backups synced."))
             .catch((err) => setErrorBanner(formatError(err)));
         }}
-        theme={baseTheme}
+        theme={persistedBase}
         nextThemeLabel={nextThemeLabel}
         onToggleTheme={toggleBaseTheme}
+        onOpenAppearance={() => {
+          setInitialSettingsTab("appearance");
+          navigateTo("settings", null);
+        }}
         onFocusTopic={(topic) => void handleFocusTopic(topic)}
         onAddQuickTask={async (title, time, date) => {
           const added = await handleCreateOneOff(title, time, date);

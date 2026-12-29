@@ -168,8 +168,6 @@ fn all_commands<R: tauri::Runtime>(
         appearance::delete_custom_theme,
         appearance::import_custom_theme_file,
         appearance::export_custom_theme_file,
-        desktop::open_themes_folder,
-        desktop::get_starter_theme_template,
         desktop::get_diagnostics_info,
         desktop::open_logs_folder,
         desktop::toggle_float_window,

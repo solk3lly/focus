@@ -526,6 +526,8 @@ export interface AppearancePreviewDraft {
 export interface ResolvedAppearancePayload {
   themeId: string;
   base: "dark" | "light";
+  accentOverride?: string | null;
+  updatedAt?: string;
   colors: Record<string, string>;
   swatches: Record<string, string>;
   derived: {

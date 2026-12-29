@@ -202,28 +202,9 @@ pub fn list_installed_themes(app_config_dir: &std::path::Path) -> Vec<InstalledT
     out
 }
 
-pub(crate) fn safe_focustheme_filename_from_name(file_name: &str, fallback_name: &str) -> String {
-    let stem_source = std::path::Path::new(file_name)
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or(fallback_name);
-    let mut slug: String = stem_source
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                c.to_ascii_lowercase()
-            } else {
-                '-'
-            }
-        })
-        .collect();
-    while slug.contains("--") {
-        slug = slug.replace("--", "-");
-    }
-    let slug: String = slug.trim_matches('-').chars().take(64).collect();
-    let slug = slug.trim_matches('-');
-    let is_reserved_win_name = matches!(
-        slug.to_ascii_uppercase().as_str(),
+fn is_reserved_windows_stem(stem: &str) -> bool {
+    matches!(
+        stem.to_ascii_uppercase().as_str(),
         "CON"
             | "PRN"
             | "AUX"
@@ -246,13 +227,68 @@ pub(crate) fn safe_focustheme_filename_from_name(file_name: &str, fallback_name:
             | "LPT7"
             | "LPT8"
             | "LPT9"
-    );
-    let safe_stem = if slug.is_empty() || is_reserved_win_name {
-        "custom-theme"
+    )
+}
+
+fn slugify_ascii_stem(source: &str) -> String {
+    let mut slug: String = source
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    while slug.contains("--") {
+        slug = slug.replace("--", "-");
+    }
+    let trimmed: String = slug.trim_matches('-').chars().take(64).collect();
+    let trimmed = trimmed.trim_matches('-');
+    if trimmed.is_empty() || is_reserved_windows_stem(trimmed) {
+        String::new()
     } else {
-        slug
-    };
-    format!("{safe_stem}.focustheme")
+        trimmed.to_string()
+    }
+}
+
+pub(crate) fn safe_focustheme_filename_from_name(file_name: &str, fallback_name: &str) -> String {
+    use sha2::{Digest, Sha256};
+
+    let stem_source = std::path::Path::new(file_name)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .map(str::trim)
+        .unwrap_or("");
+
+    let primary = slugify_ascii_stem(stem_source);
+    if !primary.is_empty() {
+        return format!("{primary}.focustheme");
+    }
+
+    // If the file stem itself is non-empty and not a reserved Windows device name, it is a
+    // non-ASCII filename (e.g. `桜.focustheme`). Hash the file stem directly so re-importing
+    // the same file remains idempotent even if the theme's display name changes inside JSON.
+    if !stem_source.is_empty() && !is_reserved_windows_stem(stem_source) {
+        let digest = Sha256::digest(stem_source.as_bytes());
+        return format!(
+            "custom-theme-{:02x}{:02x}{:02x}{:02x}.focustheme",
+            digest[0], digest[1], digest[2], digest[3]
+        );
+    }
+
+    let secondary = slugify_ascii_stem(fallback_name);
+    if !secondary.is_empty() {
+        return format!("{secondary}.focustheme");
+    }
+
+    let hash_input = fallback_name.trim();
+    let digest = Sha256::digest(hash_input.as_bytes());
+    format!(
+        "custom-theme-{:02x}{:02x}{:02x}{:02x}.focustheme",
+        digest[0], digest[1], digest[2], digest[3]
+    )
 }
 
 pub fn install_custom_theme(

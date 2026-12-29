@@ -305,6 +305,20 @@ describe("ThemesGalleryView", () => {
     await user.type(hexInput, "#A18CD1");
     expect(onUpdateAppearance).toHaveBeenCalledWith({ accentOverride: "#A18CD1" });
 
+    // Supports #RGB and bare RGB shorthand expansion on Enter/Blur without committing mid-typing
+    onUpdateAppearance.mockClear();
+    await user.clear(hexInput);
+    await user.type(hexInput, "#5a8");
+    expect(onUpdateAppearance).not.toHaveBeenCalled();
+    await user.keyboard("{Enter}");
+    expect(onUpdateAppearance).toHaveBeenCalledWith({ accentOverride: "#55AA88" });
+
+    onUpdateAppearance.mockClear();
+    await user.clear(hexInput);
+    await user.type(hexInput, "abc");
+    await user.tab();
+    expect(onUpdateAppearance).toHaveBeenCalledWith({ accentOverride: "#AABBCC" });
+
     // Switching base to dark renders darkHex for preset buttons
     rerender(
       <ThemesGalleryView
@@ -485,5 +499,41 @@ describe("ThemesGalleryView", () => {
     expect(onSelectTheme).toHaveBeenCalledTimes(1);
     expect(onSelectTheme).toHaveBeenCalledWith("matcha-cream");
     expect(onUpdateAppearance).not.toHaveBeenCalled();
+  });
+
+  it("shows Open Theme Studio CTA in empty Custom tab, guards redundant active-card clicks, and reverts hex on Escape", async () => {
+    const user = userEvent.setup();
+    const onOpenStudio = vi.fn();
+    const onSelectTheme = vi.fn<(themeId: string) => void>();
+    const onPreviewTheme = vi.fn<(themeId: string | null) => void>();
+
+    render(
+      <ThemesGalleryView
+        appearance={BASE_APPEARANCE}
+        customThemes={[]}
+        previewThemeId={null}
+        onSelectTheme={onSelectTheme}
+        onPreviewTheme={onPreviewTheme}
+        onUpdateAppearance={vi.fn()}
+        onOpenStudio={onOpenStudio}
+      />,
+    );
+
+    // Clicking already-active theme with no accentOverride is a clean no-op
+    await user.click(screen.getByRole("button", { name: /warm carbon/i }));
+    expect(onSelectTheme).not.toHaveBeenCalled();
+
+    // Pressing Escape in accent hex input reverts partial edit cleanly
+    const hexInput = screen.getByRole("textbox", { name: /custom accent hex/i });
+    await user.clear(hexInput);
+    await user.type(hexInput, "#12");
+    await user.keyboard("{Escape}");
+    expect(hexInput).toHaveValue("#DF7443");
+
+    // Empty Custom filter shows Open Theme Studio CTA
+    const filterGroup = screen.getByRole("group", { name: /filter themes/i });
+    await user.click(within(filterGroup).getByRole("button", { name: "Custom" }));
+    await user.click(screen.getByRole("button", { name: /open theme studio/i }));
+    expect(onOpenStudio).toHaveBeenCalledTimes(1);
   });
 });

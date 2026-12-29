@@ -57,7 +57,11 @@ export function ConfirmButton({
         onClick={onClick}
         onBlur={disarm}
         onKeyDown={(e) => {
-          if (e.key === "Escape") disarm();
+          if (e.key === "Escape" && asking) {
+            e.preventDefault();
+            e.stopPropagation();
+            disarm();
+          }
           onKeyDown(e);
         }}
       >

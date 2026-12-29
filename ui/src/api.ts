@@ -328,8 +328,6 @@ export const api = {
     invoke<CustomThemeRecord>("import_custom_theme_file", { fileName, rawJson }),
   exportCustomThemeFile: (themeId: string) =>
     invoke<string>("export_custom_theme_file", { themeId }),
-  openThemesFolder: () => invoke<void>("open_themes_folder"),
-  getStarterThemeTemplate: () => invoke<string>("get_starter_theme_template"),
   getDiagnosticsInfo: () => invoke<DiagnosticsInfo>("get_diagnostics_info"),
   openLogsFolder: () => invoke<void>("open_logs_folder"),
   setDisplayAwake: (awake: boolean) => invoke<void>("set_display_awake", { awake }),

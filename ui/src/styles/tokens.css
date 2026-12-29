@@ -14,7 +14,7 @@
   --border-strong: #474741;
   --raw-border-subtle: #33332F;
   --raw-border-strong: #474741;
-  --chk-border: #7A7A71;
+  --chk-border: color-mix(in srgb, var(--border-strong) 55%, var(--text-muted));
 
   --text-primary: #ECEAE4;
   --text-main: var(--text-primary);
@@ -115,7 +115,7 @@
   --border-strong: #C6C1B5;
   --raw-border-subtle: #E5E1D8;
   --raw-border-strong: #C6C1B5;
-  --chk-border: #8C877B;
+  --chk-border: color-mix(in srgb, var(--border-strong) 55%, var(--text-muted));
 
   --text-primary: #181817;
   --text-main: #181817;
@@ -229,7 +229,12 @@
   --section-gap: clamp(28px, 4cqi, 56px);
 }
 
-/* Surface Contrast (applied on body so inline root tokens never shadow it) */
+/* Surface Contrast & Derived Tokens (evaluated on body so theme & contrast overrides both apply) */
+body {
+  --chk-border: color-mix(in srgb, var(--border-strong) 55%, var(--text-muted));
+  --heat-0: color-mix(in srgb, var(--surface) 70%, var(--border-subtle));
+}
+
 [data-contrast="soft"] body {
   --border-subtle: color-mix(in srgb, var(--raw-border-subtle) 55%, var(--surface));
   --border: color-mix(in srgb, var(--raw-border-subtle) 55%, var(--surface));

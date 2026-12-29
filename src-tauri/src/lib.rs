@@ -78,6 +78,7 @@ pub fn run() {
                     tauri_plugin_log::log::warn!("Legacy appearance migration failed: {err}");
                 }
             }
+            let active_canvas_rgb = db::appearance_repo::resolve_active_canvas_rgb(db.conn());
             let _ = db::today_repo::cleanup_completed_one_off_tasks(db.conn(), chrono::Utc::now());
             let state = AppState::new(db).map_err(std::io::Error::other)?;
             let db_arc = state.db_arc();
@@ -87,6 +88,7 @@ pub fn run() {
             desktop::spawn_reminder_worker(app.handle().clone(), db_arc.clone());
             commands::timetable::spawn_ics_auto_refresh(app.handle().clone(), db_arc);
             desktop::setup_tray(app)?;
+            desktop::sync_window_backgrounds(app.handle(), active_canvas_rgb);
 
             tauri_plugin_log::log::info!(
                 "Focus v{} initialized on {} ({})",

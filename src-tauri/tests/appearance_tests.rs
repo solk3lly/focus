@@ -702,3 +702,342 @@ fn clear_all_local_data_isolation_respects_delete_themes_flag() {
     assert_eq!(reset.active_theme_id, "dark");
     assert_eq!(reset.ui_font, "inter");
 }
+
+#[test]
+fn non_ascii_and_reserved_theme_imports_do_not_collide() {
+    let db = Database::open_in_memory().expect("open in-memory db");
+    let conn = db.conn();
+
+    let sakura_json = r##"{"name":"桜","base":"light","colors":{"--accent":"#A14D6E"}}"##;
+    let matcha_json = r##"{"name":"抹茶","base":"dark","colors":{"--accent":"#94D1B0"}}"##;
+    let reserved_json = r##"{"name":"Warm Sage","base":"dark","colors":{"--accent":"#7CC7BD"}}"##;
+
+    let (sakura, _) = appearance_repo::import_custom_theme_file(conn, "桜.focustheme", sakura_json)
+        .expect("import sakura");
+    let (matcha, _) =
+        appearance_repo::import_custom_theme_file(conn, "抹茶.focustheme", matcha_json)
+            .expect("import matcha");
+    let (reserved, _) =
+        appearance_repo::import_custom_theme_file(conn, "CON.focustheme", reserved_json)
+            .expect("import reserved Windows filename");
+
+    assert_ne!(
+        sakura.id, matcha.id,
+        "distinct non-ASCII files must not collide"
+    );
+    assert_eq!(reserved.id, "custom:warm-sage.focustheme");
+    assert_eq!(appearance_repo::list_custom_themes(conn).unwrap().len(), 3);
+
+    // Re-importing the exact same non-ASCII file updates it idempotently without duplicating.
+    let sakura_v2 = r##"{"name":"桜 v2","base":"light","colors":{"--accent":"#AD534D"}}"##;
+    let (sakura_updated, _) =
+        appearance_repo::import_custom_theme_file(conn, "桜.focustheme", sakura_v2)
+            .expect("re-import sakura");
+    assert_eq!(sakura_updated.id, sakura.id);
+    assert_eq!(sakura_updated.name, "桜 v2");
+    assert_eq!(sakura_updated.created_at, sakura.created_at);
+    assert_eq!(appearance_repo::list_custom_themes(conn).unwrap().len(), 3);
+}
+
+#[test]
+fn default_slot_polarity_is_enforced_on_update_and_backup_restore() {
+    let db = Database::open_in_memory().expect("open in-memory db");
+    let conn = db.conn();
+
+    // Reject light theme in default_dark_theme_id and dark theme in default_light_theme_id.
+    assert!(appearance_repo::update_appearance_settings(
+        conn,
+        UpdateAppearanceInput {
+            default_dark_theme_id: Some("matcha-cream".to_string()),
+            ..Default::default()
+        }
+    )
+    .is_err());
+    assert!(appearance_repo::update_appearance_settings(
+        conn,
+        UpdateAppearanceInput {
+            default_light_theme_id: Some("lavender-dusk".to_string()),
+            ..Default::default()
+        }
+    )
+    .is_err());
+
+    let dark_custom = appearance_repo::create_custom_theme_with_id(
+        conn,
+        "custom:flipper.focustheme",
+        sample_theme("Flipper Dark", "dark", "#94D1B0"),
+        Some("2026-12-01T00:00:00Z"),
+        Some("2026-12-01T00:00:00Z"),
+    )
+    .expect("create dark custom");
+    appearance_repo::update_appearance_settings(
+        conn,
+        UpdateAppearanceInput {
+            default_dark_theme_id: Some(dark_custom.id.clone()),
+            ..Default::default()
+        },
+    )
+    .expect("assign dark custom to dark slot");
+    // Assigning dark custom to light slot must fail.
+    assert!(appearance_repo::update_appearance_settings(
+        conn,
+        UpdateAppearanceInput {
+            default_light_theme_id: Some(dark_custom.id.clone()),
+            ..Default::default()
+        }
+    )
+    .is_err());
+
+    // Merge restore with a newer revision that flips base dark -> light must reconcile default_dark_theme_id.
+    let flipped_incoming = BackupCustomTheme {
+        filename: "flipper.focustheme".to_string(),
+        content: r##"{"name":"Flipper Light","base":"light","colors":{"--accent":"#3E7659"}}"##
+            .to_string(),
+        updated_at: Some("2026-12-05T00:00:00Z".to_string()),
+    };
+    let reconciled = appearance_repo::restore_db_themes_and_appearance_from_backup(
+        conn,
+        Some(&[flipped_incoming]),
+        None,
+        None,
+        false,
+    )
+    .expect("merge restore with base flip")
+    .expect("reconciled appearance should be returned");
+    assert_eq!(reconciled.default_dark_theme_id, "dark");
+
+    // Replace restore with corrupted polarity defaults ignores invalid polarity assignments.
+    let corrupted_backup_app = focus_lib::db::appearance_repo::BackupAppearanceSettings {
+        accent_override: None,
+        ui_font: "inter".to_string(),
+        timer_font: "jetbrains-mono".to_string(),
+        density: "comfortable".to_string(),
+        surface_contrast: "default".to_string(),
+        sidebar_style: "tinted".to_string(),
+        default_dark_theme_id: "matcha-cream".to_string(),
+        default_light_theme_id: "lavender-dusk".to_string(),
+    };
+    let _ = appearance_repo::restore_db_themes_and_appearance_from_backup(
+        conn,
+        None,
+        Some("matcha-cream"),
+        Some(&corrupted_backup_app),
+        true,
+    )
+    .expect("replace restore");
+    let final_settings = appearance_repo::get_appearance_settings(conn).unwrap();
+    assert_eq!(final_settings.active_theme_id, "matcha-cream");
+    assert_eq!(final_settings.default_dark_theme_id, "dark");
+    assert_eq!(final_settings.default_light_theme_id, "light");
+}
+
+#[test]
+fn resolve_active_canvas_rgb_covers_builtins_and_custom_themes() {
+    let db = Database::open_in_memory().expect("open in-memory db");
+    let conn = db.conn();
+
+    assert_eq!(
+        appearance_repo::resolve_active_canvas_rgb(conn),
+        (0x16, 0x16, 0x15)
+    );
+
+    appearance_repo::update_appearance_settings(
+        conn,
+        UpdateAppearanceInput {
+            active_theme_id: Some("matcha-cream".to_string()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        appearance_repo::resolve_active_canvas_rgb(conn),
+        (0xF4, 0xF8, 0xF5)
+    );
+
+    let mut custom_input = sample_theme("Short Hex Canvas", "dark", "#88C0D0");
+    custom_input.colors.remove("canvasBg");
+    custom_input
+        .colors
+        .insert("--canvas-bg".to_string(), "#123".to_string());
+    let custom = appearance_repo::create_custom_theme(conn, custom_input).unwrap();
+    appearance_repo::update_appearance_settings(
+        conn,
+        UpdateAppearanceInput {
+            active_theme_id: Some(custom.id),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        appearance_repo::resolve_active_canvas_rgb(conn),
+        (0x11, 0x22, 0x33)
+    );
+}
+
+#[test]
+fn stress_100_custom_themes_rapid_mutations_and_backup_roundtrip() {
+    let db = Database::open_in_memory().expect("open stress db");
+    let conn = db.conn();
+
+    let builtins = appearance_repo::BUILTIN_THEME_IDS;
+    let presets = appearance_repo::ACCENT_PRESET_IDS;
+    let ui_fonts = ["inter", "plus-jakarta-sans", "nunito", "lora", "system"];
+    let timer_fonts = ["jetbrains-mono", "ibm-plex-mono", "match-ui"];
+    let densities = ["compact", "comfortable", "spacious"];
+    let contrasts = ["soft", "default", "crisp"];
+    let sidebars = ["tinted", "flat"];
+
+    let mut created_ids = Vec::with_capacity(100);
+    for i in 0..100usize {
+        let base = if i % 2 == 0 { "dark" } else { "light" };
+        let mut colors = BTreeMap::new();
+        let accent = match i % 4 {
+            0 => format!(
+                "#{:02X}{:02X}{:02X}",
+                (i * 19) % 256,
+                (i * 37) % 256,
+                (i * 53) % 256
+            ),
+            1 => format!(
+                "rgb({}, {}, {})",
+                (i * 13) % 256,
+                (i * 29) % 256,
+                (i * 47) % 256
+            ),
+            2 => format!("hsl({}, 45%, 60%)", (i * 17) % 360),
+            _ => format!(
+                "#{:02X}{:02X}{:02X}CC",
+                (i * 23) % 256,
+                (i * 41) % 256,
+                (i * 61) % 256
+            ),
+        };
+        colors.insert("--accent".to_string(), accent);
+        colors.insert(
+            "--canvas-bg".to_string(),
+            if base == "dark" { "#181A1F" } else { "#F7F5F0" }.to_string(),
+        );
+        let mut swatches = BTreeMap::new();
+        for s in 1..=8 {
+            swatches.insert(
+                format!("--swatch-{s}"),
+                format!("#{:02X}{:02X}{:02X}", (i * 7 + s * 29) % 256, 120, 160),
+            );
+        }
+        let name = if i % 10 == 0 {
+            format!("🌸 テーマ {i}")
+        } else {
+            format!("Stress Theme {i:03}")
+        };
+        let rec = appearance_repo::create_custom_theme(
+            conn,
+            SaveCustomThemeInput {
+                name,
+                author: Some(format!("Author {i}")),
+                base: base.to_string(),
+                colors,
+                swatches,
+            },
+        )
+        .expect("create stress theme");
+        created_ids.push(rec.id);
+    }
+
+    assert_eq!(
+        appearance_repo::list_custom_themes(conn).unwrap().len(),
+        100
+    );
+
+    // 200 rapid appearance mutations cycling across built-ins, custom themes, presets, hex, and enums.
+    for step in 0..200usize {
+        let active_id = if step % 3 == 0 {
+            created_ids[step % created_ids.len()].clone()
+        } else {
+            builtins[step % builtins.len()].to_string()
+        };
+        let accent_override = match step % 3 {
+            0 => Some(None),
+            1 => Some(Some(presets[step % presets.len()].to_string())),
+            _ => Some(Some(format!("#{:02x}{:02x}{:02x}", step % 256, 128, 200))),
+        };
+        let dark_slot = created_ids[(step * 2) % 100].clone(); // even index -> dark
+        let light_slot = created_ids[((step * 2) % 98) + 1].clone(); // odd index -> light
+
+        let saved = appearance_repo::update_appearance_settings(
+            conn,
+            UpdateAppearanceInput {
+                active_theme_id: Some(active_id.clone()),
+                default_dark_theme_id: Some(dark_slot),
+                default_light_theme_id: Some(light_slot),
+                accent_override,
+                ui_font: Some(ui_fonts[step % ui_fonts.len()].to_string()),
+                timer_font: Some(timer_fonts[step % timer_fonts.len()].to_string()),
+                density: Some(densities[step % densities.len()].to_string()),
+                surface_contrast: Some(contrasts[step % contrasts.len()].to_string()),
+                sidebar_style: Some(sidebars[step % sidebars.len()].to_string()),
+            },
+        )
+        .expect("stress appearance mutation");
+        assert_eq!(saved.active_theme_id, active_id);
+        let _ = appearance_repo::resolve_active_canvas_rgb(conn);
+    }
+
+    // Export all 100 themes + appearance to a focus-1.0 backup and restore into a fresh DB.
+    let (themes, active, appearance) =
+        appearance_repo::collect_db_themes_and_appearance_for_backup(conn)
+            .expect("collect 100 themes for backup");
+    assert_eq!(themes.len(), 100);
+    let backup_json = backup_repo::export_backup_json_with_appearance(
+        conn,
+        Utc::now(),
+        Some(themes),
+        Some(active.clone()),
+        Some(appearance.clone()),
+    )
+    .expect("export 100-theme backup");
+
+    let mut target_db = Database::open_in_memory().expect("open target db");
+    backup_repo::import_backup_json(
+        target_db.conn_mut(),
+        &backup_json,
+        ImportMode::Replace,
+        Utc::now(),
+    )
+    .expect("import backup");
+    let (ext_themes, ext_active, ext_app) =
+        backup_repo::extract_backup_themes_and_appearance(&backup_json);
+    let restored_app = appearance_repo::restore_db_themes_and_appearance_from_backup(
+        target_db.conn(),
+        ext_themes.as_deref(),
+        ext_active.as_deref(),
+        ext_app.as_ref(),
+        true,
+    )
+    .expect("restore 100 themes")
+    .expect("appearance restored");
+
+    assert_eq!(
+        appearance_repo::list_custom_themes(target_db.conn())
+            .unwrap()
+            .len(),
+        100
+    );
+    assert_eq!(restored_app.active_theme_id, active);
+    assert_eq!(restored_app.ui_font, appearance.ui_font);
+    assert_eq!(restored_app.density, appearance.density);
+
+    // Delete all 100 themes sequentially; final state must cleanly fall back with zero dangling refs.
+    for id in &created_ids {
+        let _ = appearance_repo::delete_custom_theme(target_db.conn(), id)
+            .expect("delete stress theme");
+    }
+    let after_all_deleted = appearance_repo::get_appearance_settings(target_db.conn()).unwrap();
+    assert!(appearance_repo::list_custom_themes(target_db.conn())
+        .unwrap()
+        .is_empty());
+    assert_eq!(after_all_deleted.default_dark_theme_id, "dark");
+    assert_eq!(after_all_deleted.default_light_theme_id, "light");
+    assert!(
+        appearance_repo::BUILTIN_THEME_IDS.contains(&after_all_deleted.active_theme_id.as_str())
+    );
+}

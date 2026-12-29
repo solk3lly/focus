@@ -26,6 +26,8 @@ export type { StreakPrefs };
 
 interface SettingsScreenProps {
   settings: SettingsRecord | null;
+  initialTab?: "general" | "appearance" | "focus" | "streaks" | "system" | "data" | null;
+  onConsumeInitialTab?: () => void;
   timerActive?: boolean;
   appearance: AppearanceSettings;
   customThemes: CustomThemeRecord[];
@@ -33,6 +35,7 @@ interface SettingsScreenProps {
   onSelectTheme: (themeId: string, installedOverride?: CustomThemeRecord[]) => void;
   onRefreshThemes: () => Promise<CustomThemeRecord[]>;
   onPreviewChange: (draft: AppearancePreviewDraft | null) => void;
+  previewActive?: boolean;
   streakPrefs: StreakPrefs;
   onStreakPrefsChange: (next: StreakPrefs) => void;
   onDirtyChange?: (dirty: boolean) => void;
@@ -50,6 +53,8 @@ function keepSpaces(draft: string, saved: string | null): string {
 
 export function SettingsScreen({
   settings,
+  initialTab = null,
+  onConsumeInitialTab,
   timerActive = false,
   appearance,
   customThemes,
@@ -57,6 +62,7 @@ export function SettingsScreen({
   onSelectTheme,
   onRefreshThemes,
   onPreviewChange,
+  previewActive,
   streakPrefs,
   onStreakPrefsChange,
   onDirtyChange,
@@ -68,7 +74,13 @@ export function SettingsScreen({
 }: SettingsScreenProps) {
   const [settingsTab, setSettingsTab] = useState<
     "general" | "appearance" | "focus" | "streaks" | "system" | "data"
-  >("general");
+  >(initialTab ?? "general");
+
+  useEffect(() => {
+    if (!initialTab) return;
+    setSettingsTab(initialTab);
+    onConsumeInitialTab?.();
+  }, [initialTab, onConsumeInitialTab]);
   const [name, setName] = useState("");
   const [nickname, setNickname] = useState("");
   const [timezone, setTimezone] = useState("UTC");
@@ -566,6 +578,7 @@ export function SettingsScreen({
             onSelectTheme={onSelectTheme}
             onRefreshThemes={onRefreshThemes}
             onPreviewChange={onPreviewChange}
+            previewActive={previewActive}
             onNotify={onNotify}
             onError={onError}
           />

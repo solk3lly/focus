@@ -11,8 +11,15 @@ interface AccentOverrideStripProps {
 }
 
 const FULL_HEX_RE = /^#[0-9a-fA-F]{6}$/;
+const SHORT_HEX_RE = /^#[0-9a-fA-F]{3}$/;
 const BARE_HEX_RE = /^[0-9a-fA-F]{6}$/;
+const BARE_SHORT_HEX_RE = /^[0-9a-fA-F]{3}$/;
 const PICKER_DEBOUNCE_MS = 150;
+
+function expandShortHex(digits: string): string {
+  const upper = digits.toUpperCase();
+  return `#${upper[0]}${upper[0]}${upper[1]}${upper[1]}${upper[2]}${upper[2]}`;
+}
 
 function toColorPickerHex(hex: string): string {
   const rgb = parseHexRgb(hex);
@@ -105,6 +112,22 @@ export function AccentOverrideStrip({
       }
       return;
     }
+    if (SHORT_HEX_RE.test(trimmed)) {
+      const normalized = expandShortHex(trimmed.slice(1));
+      setDraftHex(normalized);
+      if (normalized !== resolvedHex) {
+        commitImmediate(normalized);
+      }
+      return;
+    }
+    if (BARE_SHORT_HEX_RE.test(trimmed)) {
+      const normalized = expandShortHex(trimmed);
+      setDraftHex(normalized);
+      if (normalized !== resolvedHex) {
+        commitImmediate(normalized);
+      }
+      return;
+    }
     setDraftHex(resolvedHex);
   }
 
@@ -112,6 +135,12 @@ export function AccentOverrideStrip({
     if (e.key === "Enter") {
       e.preventDefault();
       finalizeHexDraft();
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      clearPendingDebounce();
+      setDraftHex(resolvedHex);
+      e.currentTarget.blur();
     }
   }
 

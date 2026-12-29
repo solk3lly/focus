@@ -188,17 +188,6 @@ pub fn update_desktop_prefs<R: Runtime>(
 }
 
 #[tauri::command]
-pub fn open_themes_folder<R: Runtime>(app: AppHandle<R>) -> Result<(), CommandError> {
-    let config_dir = app.path().app_config_dir().map_err(err_internal)?;
-    desktop::open_folder_in_os(&desktop::themes_dir(&config_dir)).map_err(err_internal)
-}
-
-#[tauri::command]
-pub fn get_starter_theme_template() -> String {
-    desktop::starter_theme_template_json()
-}
-
-#[tauri::command]
 pub fn get_diagnostics_info<R: Runtime>(
     app: AppHandle<R>,
 ) -> Result<DiagnosticsInfo, CommandError> {

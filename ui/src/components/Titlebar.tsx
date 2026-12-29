@@ -27,6 +27,7 @@ interface TitlebarProps {
   timerDisplaySecs?: number;
   onGoToToday?: () => void;
   theme: "light" | "dark";
+  nextThemeLabel?: string;
   onToggleTheme: () => void;
   onToggleFloat: () => void;
   onOpenAnalytics: () => void;
@@ -45,6 +46,7 @@ export function Titlebar({
   timerDisplaySecs = 0,
   onGoToToday,
   theme,
+  nextThemeLabel,
   onToggleTheme,
   onToggleFloat,
   onOpenAnalytics,
@@ -114,7 +116,7 @@ export function Titlebar({
               }}
               aria-hidden="true"
             />
-            <span className="font-mono text-[0.75rem]">{formatClock(timerDisplaySecs)}</span>
+            <span className="focus-timer-font text-[0.75rem]">{formatClock(timerDisplaySecs)}</span>
           </button>
         )}
         {(showStreakPill || showFreezes) && (
@@ -175,7 +177,11 @@ export function Titlebar({
         <button
           type="button"
           className="focus-topbar-icon-btn"
-          data-tip={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
+          data-tip={
+            nextThemeLabel
+              ? `Switch to ${nextThemeLabel}`
+              : `Switch to ${theme === "dark" ? "light" : "dark"} theme`
+          }
           aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
           onClick={onToggleTheme}
         >

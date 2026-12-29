@@ -346,6 +346,36 @@ describe("AppearanceTab", () => {
     expect(onUpdateDesktopPref).toHaveBeenCalledWith({ zoomFactor: 1.0 });
   });
 
+  it("shows Reset display defaults when display settings differ from defaults and navigates from empty Custom tab to Theme Studio", () => {
+    const { onUpdateAppearance } = renderTab({
+      appearance: {
+        ...BASE_APPEARANCE,
+        uiFont: "lora",
+        density: "compact",
+        sidebarStyle: "flat",
+      },
+      customThemes: [],
+    });
+
+    // Empty Custom tab CTA opens Theme Studio
+    const filterGroup = screen.getByRole("group", { name: /filter themes/i });
+    fireEvent.click(within(filterGroup).getByRole("button", { name: "Custom" }));
+    fireEvent.click(screen.getByRole("button", { name: /open theme studio/i }));
+    expect(screen.getByLabelText("Theme name")).toBeInTheDocument();
+
+    // Display tab offers Reset display defaults
+    const nav = screen.getByRole("group", { name: "Appearance views" });
+    fireEvent.click(within(nav).getByRole("button", { name: "Display" }));
+    fireEvent.click(screen.getByRole("button", { name: /reset display defaults/i }));
+    expect(onUpdateAppearance).toHaveBeenCalledWith({
+      uiFont: "inter",
+      timerFont: "jetbrains-mono",
+      density: "comfortable",
+      surfaceContrast: "default",
+      sidebarStyle: "tinted",
+    });
+  });
+
   it("wires Theme Studio create/export through api and refreshes themes", async () => {
     const created: CustomThemeRecord = {
       ...CUSTOM_THEME,
